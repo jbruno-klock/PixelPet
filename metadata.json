@@ -1,0 +1,6 @@
+{
+  "name": "PixelPet Studio",
+  "description": "Plataforma de venda e geração automática de Desktop Pets interativos em Pixel Art com painel administrativo completo, cupons de desconto e acompanhamento de vendas.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

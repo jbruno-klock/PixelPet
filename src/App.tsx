@@ -1,0 +1,468 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { onAuthStateChanged, type User } from 'firebase/auth';
+import { auth, signInWithGoogle } from './firebase';
+import { ErrorBoundary } from './components/ErrorBoundary';
+import { StorefrontHero } from './components/StorefrontHero';
+import { PetConfigurator, type CheckoutSubmission } from './components/PetConfigurator';
+import { OrdersTracker } from './components/OrdersTracker';
+import { LiveDesktopPet } from './components/LiveDesktopPet';
+import { HiddenAdminGate } from './components/admin/HiddenAdminGate';
+import {
+  SECRET_ADMIN_PATH,
+  createRapidClickDetector,
+  isSecretAdminRoute,
+} from './lib/adminOrders';
+import { DEFAULT_PALETTES, DEFAULT_STORE_CONFIG, SECONDARY_DUO_PALETTE } from './lib/defaults';
+import {
+  createCloudOrder,
+  fetchStoreConfig,
+  listUserOrders,
+  updateCloudOrderPipeline,
+} from './lib/firestoreService';
+import { calculateOrderPricing } from './lib/pricing';
+import {
+  fetchPublicStoreSettingsFromSupabase,
+  syncOrderToSupabase,
+} from './lib/supabaseAdminService';
+import type { HiddenAdminQuickSettings, Order, PetPalette, StoreConfig } from './types';
+
+type PublicView = 'home' | 'configurator' | 'orders';
+
+function generateOrderNumber(): string {
+  const num = Math.floor(1000 + Math.random() * 9000);
+  return `PP-${new Date().getFullYear()}-${num}`;
+}
+
+function sleep(ms: number) {
+  return new Promise((resolve) => window.setTimeout(resolve, ms));
+}
+
+function PixelPetApp() {
+  const [isSecretRoute, setIsSecretRoute] = useState<boolean>(() =>
+    isSecretAdminRoute(window.location.pathname, window.location.hash)
+  );
+  const [view, setView] = useState<PublicView>('home');
+  const [bannerDismissed, setBannerDismissed] = useState(false);
+
+  const [storeConfig, setStoreConfig] = useState<StoreConfig>(DEFAULT_STORE_CONFIG);
+  const [user, setUser] = useState<User | null>(null);
+
+  const [userOrders, setUserOrders] = useState<Order[]>([]);
+  const [activeOrderId, setActiveOrderId] = useState<string | null>(null);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+
+  // Discreet 5-click shortcut detector on the footer brand name (navigation only, still requires login)
+  const footerShortcutRef = useRef(createRapidClickDetector(5, 2500));
+
+  // Sync hidden route with browser pathname / hash navigation
+  useEffect(() => {
+    const syncRoute = () => {
+      setIsSecretRoute(isSecretAdminRoute(window.location.pathname, window.location.hash));
+    };
+    window.addEventListener('popstate', syncRoute);
+    window.addEventListener('hashchange', syncRoute);
+    return () => {
+      window.removeEventListener('popstate', syncRoute);
+      window.removeEventListener('hashchange', syncRoute);
+    };
+  }, []);
+
+  // Support ?autostart=1 to jump directly to configurator on public store
+  useEffect(() => {
+    if (isSecretRoute) return;
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('autostart') === '1') {
+      setView('configurator');
+    }
+  }, [isSecretRoute]);
+
+  // Load store config (Firestore + optional Supabase quick settings override)
+  useEffect(() => {
+    let active = true;
+    void Promise.all([fetchStoreConfig(), fetchPublicStoreSettingsFromSupabase()]).then(
+      ([cfg, supaQuick]) => {
+        if (!active) return;
+        if (supaQuick) {
+          setStoreConfig({
+            ...cfg,
+            acceptingOrders: supaQuick.acceptingOrders,
+            pricing: {
+              ...cfg.pricing,
+              individualPrice: supaQuick.individualPrice,
+              duoPrice: supaQuick.duoPrice,
+            },
+          });
+        } else {
+          setStoreConfig(cfg);
+        }
+      }
+    );
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  // Public customer auth listener (for saving customer order history)
+  useEffect(() => {
+    const unsub = onAuthStateChanged(auth, async (nextUser) => {
+      setUser(nextUser);
+      if (nextUser) {
+        try {
+          const cloudOrders = await listUserOrders(nextUser.uid);
+          setUserOrders((prev) => {
+            const localOnly = prev.filter((o) => o.isLocalDemo);
+            return [...localOnly, ...cloudOrders];
+          });
+        } catch (err) {
+          console.warn('Unable to load user orders:', err);
+        }
+      }
+    });
+    return unsub;
+  }, []);
+
+  const handleSyncQuickSettings = useCallback((settings: HiddenAdminQuickSettings) => {
+    setStoreConfig((prev) => ({
+      ...prev,
+      acceptingOrders: settings.acceptingOrders,
+      pricing: {
+        ...prev.pricing,
+        individualPrice: settings.individualPrice,
+        duoPrice: settings.duoPrice,
+      },
+    }));
+  }, []);
+
+  const handleFooterBrandClick = () => {
+    if (footerShortcutRef.current(Date.now())) {
+      window.history.pushState({}, '', SECRET_ADMIN_PATH);
+      setIsSecretRoute(true);
+      window.scrollTo({ top: 0 });
+    }
+  };
+
+  const handleSignIn = async () => {
+    try {
+      await signInWithGoogle();
+    } catch (err) {
+      console.error('Google sign-in error:', err);
+    }
+  };
+
+  const runAiGenerationPipeline = async (
+    order: Order,
+    photos: Array<{ mimeType: string; base64: string }>,
+    isCloud: boolean
+  ) => {
+    const patchLocal = (updates: Partial<Order>) => {
+      setUserOrders((prev) => prev.map((o) => (o.id === order.id ? { ...o, ...updates } : o)));
+    };
+
+    try {
+      patchLocal({ status: 'analyzing', pipelineStep: 1, errorMessage: undefined });
+      if (isCloud) {
+        await updateCloudOrderPipeline(order.id, { status: 'analyzing', pipelineStep: 1 });
+      }
+
+      const res = await fetch('/api/pipeline/analyze', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          packageType: order.packageType,
+          pets: order.pets,
+          photos,
+        }),
+      });
+
+      const body = (await res.json()) as {
+        characterSheet?: string;
+        palette?: PetPalette;
+        secondaryPalette?: PetPalette;
+        error?: string;
+      };
+
+      if (!res.ok || !body.palette) {
+        throw new Error(body.error || 'Falha na análise das fotos pela IA.');
+      }
+
+      patchLocal({
+        status: 'generating',
+        pipelineStep: 2,
+        characterSheet: body.characterSheet,
+        palette: body.palette,
+        secondaryPalette: body.secondaryPalette,
+      });
+      if (isCloud) {
+        await updateCloudOrderPipeline(order.id, {
+          status: 'generating',
+          pipelineStep: 2,
+          characterSheet: body.characterSheet,
+          palette: body.palette,
+          secondaryPalette: body.secondaryPalette,
+        });
+      }
+      await sleep(550);
+
+      patchLocal({ status: 'cleaning', pipelineStep: 3 });
+      if (isCloud) {
+        await updateCloudOrderPipeline(order.id, { status: 'cleaning', pipelineStep: 3 });
+      }
+      await sleep(500);
+
+      patchLocal({ status: 'packaging', pipelineStep: 4 });
+      if (isCloud) {
+        await updateCloudOrderPipeline(order.id, { status: 'packaging', pipelineStep: 4 });
+      }
+      await sleep(450);
+
+      patchLocal({ status: 'ready', pipelineStep: 5 });
+      if (isCloud) {
+        await updateCloudOrderPipeline(order.id, { status: 'ready', pipelineStep: 5 });
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Erro inesperado no pipeline.';
+      patchLocal({ status: 'error', errorMessage: msg });
+      if (isCloud) {
+        await updateCloudOrderPipeline(order.id, {
+          status: 'error',
+          pipelineStep: 1,
+          errorMessage: msg,
+        });
+      }
+    }
+  };
+
+  const handleSubmitOrder = async (submission: CheckoutSubmission) => {
+    if (storeConfig.acceptingOrders === false) {
+      return;
+    }
+
+    setIsSubmitting(true);
+    try {
+      const breakdown = calculateOrderPricing({
+        packageType: submission.packageType,
+        selectedToyIds: submission.toys,
+        paymentMethod: submission.paymentMethod,
+        coupon: submission.appliedCoupon,
+        config: storeConfig,
+      });
+
+      const orderId = `ord_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+      const isCloud = Boolean(user && user.emailVerified);
+
+      const newOrder: Order = {
+        id: orderId,
+        orderNumber: generateOrderNumber(),
+        userId: user?.uid || 'guest_session',
+        customerName: submission.customerName,
+        customerEmail: submission.customerEmail,
+        packageType: submission.packageType,
+        pets: submission.pets,
+        toys: submission.toys,
+        paymentMethod: submission.paymentMethod,
+        paymentStatus: 'paid',
+        status: 'queued',
+        pipelineStep: 0,
+        subtotal: breakdown.subtotal,
+        couponCode: submission.appliedCoupon?.code,
+        discountAmount: breakdown.couponDiscount,
+        pixDiscountAmount: breakdown.pixDiscount,
+        totalAmount: breakdown.total,
+        palette: DEFAULT_PALETTES[submission.pets[0].animalType],
+        secondaryPalette: submission.packageType === 'duo' ? SECONDARY_DUO_PALETTE : undefined,
+        createdAtIso: new Date().toISOString(),
+        isLocalDemo: !isCloud,
+        photoUrls: submission.photos.map((p) => ({ name: p.name, url: p.dataUrl })),
+      };
+
+      if (isCloud) {
+        await createCloudOrder(newOrder, submission.appliedCoupon);
+      }
+
+      void syncOrderToSupabase(
+        newOrder,
+        submission.photos.map((p) => ({ name: p.name, url: p.dataUrl }))
+      );
+
+      setUserOrders((prev) => [newOrder, ...prev]);
+      setActiveOrderId(orderId);
+      setView('orders');
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+
+      void runAiGenerationPipeline(
+        newOrder,
+        submission.photos.map((p) => ({ mimeType: p.mimeType, base64: p.base64 })),
+        isCloud
+      );
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const handleRetryOrder = async (order: Order) => {
+    await runAiGenerationPipeline(order, [], !order.isLocalDemo);
+  };
+
+  const navigate = (next: PublicView) => {
+    setView(next);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  // Exclusive hidden admin route (/mostardafofinho or #/mostardafofinho)
+  if (isSecretRoute) {
+    return (
+      <HiddenAdminGate
+        storeConfig={storeConfig}
+        onSyncStoreSettings={handleSyncQuickSettings}
+      />
+    );
+  }
+
+  return (
+    <div className="min-h-screen flex flex-col bg-[#F8F9FA] text-[#111318]">
+      {/* Slim Dismissible Promotional Banner */}
+      {storeConfig.announcementEnabled &&
+        storeConfig.announcementText.trim().length > 0 &&
+        !bannerDismissed && (
+          <div className="bg-[#111318] text-white text-xs px-4 py-2 flex items-center justify-center gap-4">
+            <p className="truncate">{storeConfig.announcementText}</p>
+            <button
+              type="button"
+              onClick={() => setBannerDismissed(true)}
+              aria-label="Fechar aviso promocional"
+              className="text-white/70 hover:text-white whitespace-nowrap shrink-0"
+            >
+              Fechar
+            </button>
+          </div>
+        )}
+
+      {/* Public 3-Zone Top Bar — strictly no links to admin or login */}
+      <header className="sticky top-0 z-30 bg-white/95 backdrop-blur border-b border-[#E4E6EB]">
+        <div className="max-w-7xl mx-auto px-6 h-16 flex items-center justify-between gap-8">
+          <button
+            type="button"
+            onClick={() => navigate('home')}
+            className="font-display text-lg font-bold tracking-tight text-[#111318] whitespace-nowrap shrink-0 bg-transparent border-0 p-0 cursor-pointer"
+          >
+            {storeConfig.brandName}
+          </button>
+
+          <nav
+            aria-label="Navegação principal"
+            className="flex items-center gap-5 sm:gap-7 text-sm font-medium overflow-x-auto"
+          >
+            <button
+              type="button"
+              onClick={() => navigate('home')}
+              className={`whitespace-nowrap shrink-0 py-1 transition-colors ${
+                view === 'home'
+                  ? 'text-[#111318] border-b-2 border-[#111318]'
+                  : 'text-[#525866] hover:text-[#111318]'
+              }`}
+            >
+              Início
+            </button>
+            <button
+              type="button"
+              onClick={() => navigate('configurator')}
+              className={`whitespace-nowrap shrink-0 py-1 transition-colors ${
+                view === 'configurator'
+                  ? 'text-[#111318] border-b-2 border-[#111318]'
+                  : 'text-[#525866] hover:text-[#111318]'
+              }`}
+            >
+              Criar Pet
+            </button>
+            <button
+              type="button"
+              onClick={() => navigate('orders')}
+              className={`whitespace-nowrap shrink-0 py-1 transition-colors ${
+                view === 'orders'
+                  ? 'text-[#111318] border-b-2 border-[#111318]'
+                  : 'text-[#525866] hover:text-[#111318]'
+              }`}
+            >
+              Meus Pedidos{userOrders.length > 0 ? ` (${userOrders.length})` : ''}
+            </button>
+          </nav>
+
+          <div className="hidden md:flex items-center shrink-0">
+            <button
+              type="button"
+              onClick={() => navigate('configurator')}
+              className="px-4 py-2 text-xs font-semibold text-white bg-[#2563EB] hover:bg-[#1D4ED8] rounded-lg transition-colors whitespace-nowrap shrink-0"
+            >
+              Personalizar Agora
+            </button>
+          </div>
+        </div>
+      </header>
+
+      {/* Main Content */}
+      <main className="flex-1 pb-28">
+        {view === 'home' && (
+          <StorefrontHero
+            config={storeConfig}
+            onStartConfigurator={() => navigate('configurator')}
+          />
+        )}
+
+        {view === 'configurator' && (
+          <PetConfigurator
+            config={storeConfig}
+            user={user}
+            onSignIn={handleSignIn}
+            onSubmitOrder={handleSubmitOrder}
+            isSubmitting={isSubmitting}
+          />
+        )}
+
+        {view === 'orders' && (
+          <OrdersTracker
+            orders={userOrders}
+            activeOrderId={activeOrderId}
+            onSelectOrder={setActiveOrderId}
+            onStartNewOrder={() => navigate('configurator')}
+            onRetryOrder={handleRetryOrder}
+          />
+        )}
+      </main>
+
+      {/* Quiet Editorial Footer — zero public admin links; discreet 5-click shortcut on logo */}
+      <footer className="border-t border-[#E4E6EB] bg-white">
+        <div className="max-w-7xl mx-auto px-6 py-8 pb-20 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 text-xs text-[#525866]">
+          <div>
+            <p
+              onClick={handleFooterBrandClick}
+              className="font-semibold text-[#111318] select-none"
+            >
+              {storeConfig.brandName}
+            </p>
+            <p className="mt-1">{storeConfig.footerNote}</p>
+          </div>
+          <div className="flex flex-wrap items-center gap-4">
+            <span>{storeConfig.supportEmail}</span>
+            {storeConfig.supportWhatsapp && (
+              <>
+                <span aria-hidden="true">·</span>
+                <span>{storeConfig.supportWhatsapp}</span>
+              </>
+            )}
+          </div>
+        </div>
+      </footer>
+
+      {/* Live Interactive Desktop Pet */}
+      <LiveDesktopPet />
+    </div>
+  );
+}
+
+export default function App() {
+  return (
+    <ErrorBoundary>
+      <PixelPetApp />
+    </ErrorBoundary>
+  );
+}

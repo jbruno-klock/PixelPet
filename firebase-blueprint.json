@@ -1,0 +1,149 @@
+{
+  "entities": {
+    "StoreConfig": {
+      "title": "StoreConfig",
+      "description": "Customizable storefront branding, copy, pricing, and catalog configuration managed by admins.",
+      "type": "object",
+      "properties": {
+        "brandName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "heroTitle": { "type": "string", "minLength": 1, "maxLength": 220 },
+        "heroSubtitle": { "type": "string", "minLength": 1, "maxLength": 500 },
+        "heroCtaText": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "announcementEnabled": { "type": "boolean" },
+        "announcementText": { "type": "string", "maxLength": 180 },
+        "supportEmail": { "type": "string", "maxLength": 120 },
+        "supportWhatsapp": { "type": "string", "maxLength": 40 },
+        "footerNote": { "type": "string", "maxLength": 240 },
+        "pricing": { "type": "object" },
+        "animalTypes": { "type": "array" },
+        "accessories": { "type": "array" },
+        "personalities": { "type": "array" },
+        "toys": { "type": "array" },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "updatedBy": { "type": "string", "maxLength": 128 }
+      },
+      "required": [
+        "brandName",
+        "heroTitle",
+        "heroSubtitle",
+        "heroCtaText",
+        "announcementEnabled",
+        "announcementText",
+        "supportEmail",
+        "pricing",
+        "updatedAt"
+      ]
+    },
+    "Coupon": {
+      "title": "Coupon",
+      "description": "Discount coupon created by admin for checkout price reductions.",
+      "type": "object",
+      "properties": {
+        "code": { "type": "string", "minLength": 2, "maxLength": 32, "pattern": "^[A-Z0-9_\\-]+$" },
+        "description": { "type": "string", "maxLength": 200 },
+        "discountType": { "type": "string", "enum": ["percentage", "fixed"] },
+        "discountValue": { "type": "number" },
+        "minOrderAmount": { "type": "number" },
+        "maxUses": { "type": "integer" },
+        "usedCount": { "type": "integer" },
+        "totalDiscountGiven": { "type": "number" },
+        "active": { "type": "boolean" },
+        "expiresAt": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "code",
+        "discountType",
+        "discountValue",
+        "minOrderAmount",
+        "maxUses",
+        "usedCount",
+        "totalDiscountGiven",
+        "active",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Order": {
+      "title": "Order",
+      "description": "Customer desktop pet order, configuration details, payment summary, and AI generation status.",
+      "type": "object",
+      "properties": {
+        "orderNumber": { "type": "string", "minLength": 4, "maxLength": 32, "pattern": "^[A-Z0-9\\-]+$" },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "customerName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "customerEmail": { "type": "string", "minLength": 3, "maxLength": 160 },
+        "packageType": { "type": "string", "enum": ["individual", "duo"] },
+        "pets": { "type": "array" },
+        "toys": { "type": "array" },
+        "paymentMethod": { "type": "string", "enum": ["pix", "card"] },
+        "paymentStatus": { "type": "string", "enum": ["pending", "paid", "refunded"] },
+        "status": { "type": "string", "enum": ["queued", "analyzing", "generating", "cleaning", "packaging", "ready", "error", "refunded"] },
+        "pipelineStep": { "type": "integer" },
+        "subtotal": { "type": "number" },
+        "couponCode": { "type": "string", "maxLength": 32 },
+        "discountAmount": { "type": "number" },
+        "pixDiscountAmount": { "type": "number" },
+        "totalAmount": { "type": "number" },
+        "characterSheet": { "type": "string", "maxLength": 4000 },
+        "palette": { "type": "object" },
+        "secondaryPalette": { "type": "object" },
+        "reprocessCount": { "type": "integer" },
+        "errorMessage": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "orderNumber",
+        "userId",
+        "customerName",
+        "customerEmail",
+        "packageType",
+        "pets",
+        "toys",
+        "paymentMethod",
+        "paymentStatus",
+        "status",
+        "pipelineStep",
+        "subtotal",
+        "discountAmount",
+        "pixDiscountAmount",
+        "totalAmount",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AdminUser": {
+      "title": "AdminUser",
+      "description": "Authorized administrator role document keyed by Firebase Auth UID.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "email": { "type": "string", "minLength": 3, "maxLength": 160 },
+        "displayName": { "type": "string", "maxLength": 120 },
+        "role": { "type": "string", "enum": ["admin"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "role", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/storeConfig/{configId}": {
+      "schema": { "$ref": "#/entities/StoreConfig" },
+      "description": "Global customizable store branding, texts, pricing, and catalog configuration."
+    },
+    "/coupons/{couponId}": {
+      "schema": { "$ref": "#/entities/Coupon" },
+      "description": "Discount coupons keyed by uppercase coupon code."
+    },
+    "/orders/{orderId}": {
+      "schema": { "$ref": "#/entities/Order" },
+      "description": "Customer desktop pet orders and real-time generation status."
+    },
+    "/admins/{adminUid}": {
+      "schema": { "$ref": "#/entities/AdminUser" },
+      "description": "Authorized admin accounts for store customization and sales management."
+    }
+  }
+}

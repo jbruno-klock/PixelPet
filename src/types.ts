@@ -1,0 +1,212 @@
+export type PackageType = 'individual' | 'duo';
+
+export type AnimalTypeId = 'gato' | 'cachorro' | 'coelho' | 'passaro' | 'hamster' | 'outro';
+
+export type PersonalityId =
+  | 'carinhoso'
+  | 'brabo'
+  | 'eletrico'
+  | 'dorminhoco'
+  | 'personalizado';
+
+export type PaymentMethod = 'pix' | 'card';
+export type PaymentStatus = 'pending' | 'paid' | 'refunded';
+export type OrderStatus =
+  | 'queued'
+  | 'analyzing'
+  | 'generating'
+  | 'cleaning'
+  | 'packaging'
+  | 'ready'
+  | 'error'
+  | 'refunded';
+
+export type DiscountType = 'percentage' | 'fixed';
+
+export interface PricingConfig {
+  individualPrice: number;
+  duoPrice: number;
+  pixDiscountPercent: number;
+  currency?: string;
+}
+
+export interface CatalogItem {
+  id: string;
+  label: string;
+  description?: string;
+  enabled: boolean;
+}
+
+export interface ToyCatalogItem extends CatalogItem {
+  price: number;
+  includedByDefault?: boolean;
+  isBundle?: boolean;
+}
+
+export interface PersonalityCatalogItem extends CatalogItem {
+  tagline: string;
+  sprites: string[];
+  speedMultiplier: number;
+}
+
+export interface StoreConfig {
+  brandName: string;
+  heroTitle: string;
+  heroSubtitle: string;
+  heroCtaText: string;
+  announcementEnabled: boolean;
+  announcementText: string;
+  supportEmail: string;
+  supportWhatsapp: string;
+  footerNote: string;
+  pricing: PricingConfig;
+  animalTypes: CatalogItem[];
+  accessories: CatalogItem[];
+  personalities: PersonalityCatalogItem[];
+  toys: ToyCatalogItem[];
+  acceptingOrders?: boolean;
+  updatedAt?: string | unknown;
+  updatedBy?: string;
+}
+
+export interface PetPalette {
+  primary: string;
+  secondary: string;
+  accent: string;
+  belly: string;
+  outline: string;
+  eyes: string;
+  nose: string;
+  collar: string;
+  pattern: 'solid' | 'tabby' | 'spotted' | 'tuxedo' | 'calico';
+}
+
+export interface PetConfigInput {
+  name: string;
+  animalType: AnimalTypeId;
+  customAnimalLabel?: string;
+  accessories: string[];
+  personality: PersonalityId;
+  customDescription: string;
+  photoCount: number;
+}
+
+export interface Coupon {
+  code: string;
+  description: string;
+  discountType: DiscountType;
+  discountValue: number;
+  minOrderAmount: number;
+  maxUses: number; // 0 = unlimited
+  usedCount: number;
+  totalDiscountGiven: number;
+  active: boolean;
+  expiresAt: string; // YYYY-MM-DD or ''
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface Order {
+  id: string;
+  orderNumber: string;
+  userId: string;
+  customerName: string;
+  customerEmail: string;
+  packageType: PackageType;
+  pets: PetConfigInput[];
+  toys: string[];
+  paymentMethod: PaymentMethod;
+  paymentStatus: PaymentStatus;
+  status: OrderStatus;
+  pipelineStep: number; // 0..5
+  subtotal: number;
+  couponCode?: string;
+  discountAmount: number;
+  pixDiscountAmount: number;
+  totalAmount: number;
+  characterSheet?: string;
+  palette?: PetPalette;
+  secondaryPalette?: PetPalette;
+  reprocessCount?: number;
+  errorMessage?: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+  createdAtIso?: string;
+  isLocalDemo?: boolean;
+  photoUrls?: Array<{ name: string; url: string }>;
+}
+
+export type HiddenAdminOrderStatus =
+  | 'aguardando_pagamento'
+  | 'gerando_sprites'
+  | 'pronto'
+  | 'enviado';
+
+export interface HiddenAdminOrderPhoto {
+  name: string;
+  url: string;
+}
+
+export interface HiddenAdminOrder {
+  id: string;
+  orderNumber?: string;
+  customerName: string;
+  customerEmail?: string;
+  petName: string;
+  species: string;
+  personality: string;
+  packageType: PackageType;
+  photos: HiddenAdminOrderPhoto[];
+  status: HiddenAdminOrderStatus;
+  totalAmount: number;
+  createdAtIso: string;
+}
+
+export interface HiddenAdminQuickSettings {
+  individualPrice: number;
+  duoPrice: number;
+  acceptingOrders: boolean;
+}
+
+export interface HiddenAdminMetrics {
+  totalOrders: number;
+  pendingOrders: number;
+  monthlyRevenue: number;
+}
+
+export interface AdminUserRecord {
+  uid: string;
+  email: string;
+  displayName?: string;
+  role: 'admin';
+  createdAt?: unknown;
+}
+
+export interface PriceBreakdown {
+  basePrice: number;
+  toysTotal: number;
+  subtotal: number;
+  couponDiscount: number;
+  pixDiscount: number;
+  total: number;
+}
+
+export interface CouponValidationResult {
+  valid: boolean;
+  reason?: string;
+  discountAmount: number;
+}
+
+export interface SalesSummary {
+  totalOrders: number;
+  paidOrders: number;
+  grossRevenue: number;
+  totalDiscounts: number;
+  netRevenue: number;
+  averageTicket: number;
+  duoSharePercent: number;
+  couponUsageRatePercent: number;
+  byAnimal: Array<{ animal: string; count: number }>;
+  byPersonality: Array<{ personality: string; count: number }>;
+  dailyRevenue: Array<{ date: string; revenue: number; orders: number }>;
+}
