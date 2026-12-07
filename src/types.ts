@@ -81,10 +81,13 @@ export interface PetPalette {
   pattern: 'solid' | 'tabby' | 'spotted' | 'tuxedo' | 'calico';
 }
 
+export type PetSizeId = 'pequeno' | 'medio' | 'grande';
+
 export interface PetConfigInput {
   name: string;
   animalType: AnimalTypeId;
   customAnimalLabel?: string;
+  size?: PetSizeId;
   accessories: string[];
   personality: PersonalityId;
   customDescription: string;
@@ -140,37 +143,62 @@ export type HiddenAdminOrderStatus =
   | 'aguardando_pagamento'
   | 'gerando_sprites'
   | 'pronto'
-  | 'enviado';
+  | 'enviado'
+  | 'cancelado';
 
-export interface HiddenAdminOrderPhoto {
-  name: string;
-  url: string;
-}
+export type SupabasePlanType = '1_pet' | '2_pets';
 
 export interface HiddenAdminOrder {
   id: string;
-  orderNumber?: string;
   customerName: string;
-  customerEmail?: string;
+  customerEmail: string;
+  customerWhatsapp: string;
+  planType: SupabasePlanType;
+  totalPrice: number;
   petName: string;
-  species: string;
-  personality: string;
-  packageType: PackageType;
-  photos: HiddenAdminOrderPhoto[];
+  petSpecies: string;
+  petSize: string;
+  petPersonality: string;
+  petNotes: string;
+  secondPetName: string | null;
+  secondPetSpecies: string | null;
+  secondPetPersonality: string | null;
+  secondPetNotes: string | null;
+  photoPaths: string[];
   status: HiddenAdminOrderStatus;
-  totalAmount: number;
+  adminNotes: string;
   createdAtIso: string;
 }
 
+export interface SupabaseOrderInsertPayload {
+  customer_name: string;
+  customer_email: string;
+  customer_whatsapp: string;
+  plan_type: SupabasePlanType;
+  total_price: number;
+  pet_name: string;
+  pet_species: string;
+  pet_size: string;
+  pet_personality: string;
+  pet_notes: string;
+  second_pet_name: string | null;
+  second_pet_species: string | null;
+  second_pet_personality: string | null;
+  second_pet_notes: string | null;
+  photo_paths: string[];
+  status: 'aguardando_pagamento';
+}
+
 export interface HiddenAdminQuickSettings {
-  individualPrice: number;
-  duoPrice: number;
+  priceOnePet: number;
+  priceTwoPets: number;
   acceptingOrders: boolean;
 }
 
 export interface HiddenAdminMetrics {
   totalOrders: number;
   pendingOrders: number;
+  totalRevenue: number;
   monthlyRevenue: number;
 }
 

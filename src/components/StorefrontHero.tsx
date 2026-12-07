@@ -59,7 +59,7 @@ export function StorefrontHero({ config, onStartConfigurator }: StorefrontHeroPr
                 {config.heroSubtitle}
               </p>
 
-              <div className="flex flex-wrap items-center gap-4 mb-8">
+              <div className="flex flex-wrap items-center gap-4 mb-6">
                 <button
                   type="button"
                   onClick={onStartConfigurator}
@@ -75,6 +75,15 @@ export function StorefrontHero({ config, onStartConfigurator }: StorefrontHeroPr
                   Ver como funciona
                 </a>
               </div>
+
+              {config.acceptingOrders === false && (
+                <p
+                  role="status"
+                  className="mb-6 text-xs font-medium text-[#92400E] bg-[#FEF3C7] border border-[#FDE68A] rounded-lg px-3.5 py-2.5 max-w-xl"
+                >
+                  Novos pedidos estão temporariamente pausados. Voltaremos em breve!
+                </p>
+              )}
             </div>
 
             <div className="pt-6 border-t border-[#E4E6EB] grid grid-cols-2 sm:grid-cols-3 gap-4">

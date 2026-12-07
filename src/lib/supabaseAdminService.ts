@@ -1,129 +1,201 @@
-import { supabase } from './supabaseClient';
+import { isSupabaseConfigured, supabase, supabaseConfigError } from './supabaseClient';
 import {
-  normalizeAdminOrderStatus,
+  buildSupabaseOrderInsertPayload,
+  isSafeImageUrl,
   normalizeSupabaseOrderRow,
 } from './adminOrders';
 import { roundCurrency } from './pricing';
 import type {
   HiddenAdminOrder,
-  HiddenAdminOrderPhoto,
   HiddenAdminOrderStatus,
   HiddenAdminQuickSettings,
-  Order,
+  PackageType,
+  PetConfigInput,
 } from '../types';
 
-export interface SupabaseFetchResult<T> {
+export const PET_PHOTOS_BUCKET = 'pet-photos';
+export const STORE_SETTINGS_ROW_ID = 1;
+
+export interface SupabaseResult<T> {
   data: T;
   error?: string;
-  missingTable?: boolean;
+  notConfigured?: boolean;
 }
 
-function isMissingTableError(err: { code?: string; message?: string } | null): boolean {
-  if (!err) return false;
-  const code = String(err.code || '');
-  const msg = String(err.message || '').toLowerCase();
+export interface SignedPetPhoto {
+  path: string;
+  signedUrl: string;
+}
+
+function getMissingEnvMessage(): string {
   return (
-    code === '42P01' ||
-    code === 'PGRST205' ||
-    msg.includes('could not find the table') ||
-    msg.includes('does not exist')
+    supabaseConfigError ||
+    'Variáveis VITE_SUPABASE_URL e VITE_SUPABASE_ANON_KEY não configuradas no ambiente.'
   );
 }
 
 async function requireActiveSupabaseSession() {
-  if (!supabase) {
-    throw new Error('Supabase não configurado no ambiente.');
+  if (!supabase || !isSupabaseConfigured) {
+    throw new Error(getMissingEnvMessage());
   }
   const { data, error } = await supabase.auth.getSession();
   if (error || !data.session) {
-    throw new Error('Sessão administrativa inválida ou expirada.');
+    throw new Error('Sessão administrativa inválida ou expirada. Faça login novamente.');
   }
   return data.session;
 }
 
+function dataUrlToJpegBlob(dataUrl: string, mimeType = 'image/jpeg'): Blob {
+  const parts = dataUrl.split(',');
+  const base64 = parts.length > 1 ? parts[1] : parts[0];
+  const binary = window.atob(base64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return new Blob([bytes], { type: mimeType || 'image/jpeg' });
+}
+
+function generateUniqueFolderId(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+  return `ord-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
 /**
- * Public storefront sync: reads active pricing and pause state from Supabase
- * if configured and accessible. Fails silently so the public store stays intact.
+ * 1. Public Store Settings (table "store_settings", single row id = 1)
  */
-export async function fetchPublicStoreSettingsFromSupabase(): Promise<HiddenAdminQuickSettings | null> {
-  if (!supabase) return null;
+export async function fetchPublicStoreSettingsFromSupabase(): Promise<
+  SupabaseResult<HiddenAdminQuickSettings | null>
+> {
+  if (!supabase || !isSupabaseConfigured) {
+    return {
+      data: null,
+      notConfigured: true,
+      error: getMissingEnvMessage(),
+    };
+  }
+
   try {
     const { data, error } = await supabase
       .from('store_settings')
-      .select('individual_price, duo_price, accepting_orders')
-      .eq('id', 'main')
+      .select('id, price_one_pet, price_two_pets, accepting_orders')
+      .eq('id', STORE_SETTINGS_ROW_ID)
       .maybeSingle();
 
-    if (error || !data) return null;
+    if (error) {
+      return { data: null, error: error.message };
+    }
+    if (!data) {
+      return { data: null };
+    }
 
     return {
-      individualPrice: roundCurrency(Number(data.individual_price) || 39.9),
-      duoPrice: roundCurrency(Number(data.duo_price) || 64.9),
-      acceptingOrders: data.accepting_orders !== false,
+      data: {
+        priceOnePet: roundCurrency(Number(data.price_one_pet) || 0),
+        priceTwoPets: roundCurrency(Number(data.price_two_pets) || 0),
+        acceptingOrders: data.accepting_orders !== false,
+      },
     };
-  } catch {
-    return null;
+  } catch (err) {
+    return {
+      data: null,
+      error: err instanceof Error ? err.message : 'Erro ao carregar configurações da loja.',
+    };
   }
 }
 
 /**
- * Best-effort persistence of public storefront orders to Supabase so orders
- * appear inside the authenticated hidden admin panel.
+ * 2. Checkout: Upload pet photos to private bucket "pet-photos" and INSERT into "orders"
+ *    IMPORTANT: Never chain .select() after .insert(), as visitors do not have SELECT permission on "orders".
  */
-export async function syncOrderToSupabase(
-  order: Order,
-  photos: HiddenAdminOrderPhoto[]
-): Promise<void> {
-  if (!supabase) return;
-  try {
-    const petName = order.pets.map((p) => p.name).filter(Boolean).join(' & ') || 'Pet';
-    const species =
-      order.pets
-        .map((p) => p.customAnimalLabel || p.animalType)
-        .filter(Boolean)
-        .join(' / ') || 'gato';
-    const personality =
-      order.pets.map((p) => p.personality).filter(Boolean).join(' / ') || 'carinhoso';
+export async function submitPublicOrderToSupabase(input: {
+  customerName: string;
+  customerEmail: string;
+  customerWhatsapp: string;
+  packageType: PackageType;
+  totalPrice: number;
+  pets: PetConfigInput[];
+  photos: Array<{ dataUrl: string; mimeType: string }>;
+}): Promise<{ ok: boolean; photoPaths: string[]; error?: string; notConfigured?: boolean }> {
+  if (!supabase || !isSupabaseConfigured) {
+    return {
+      ok: false,
+      photoPaths: [],
+      notConfigured: true,
+      error: getMissingEnvMessage(),
+    };
+  }
 
-    await supabase.from('orders').insert({
-      id: order.id,
-      order_number: order.orderNumber,
-      customer_name: order.customerName.trim().slice(0, 120),
-      customer_email: order.customerEmail.trim().slice(0, 160),
-      pet_name: petName.slice(0, 120),
-      species: species.slice(0, 80),
-      personality: personality.slice(0, 80),
-      package_type: order.packageType,
-      photos: photos.slice(0, 6),
-      status: normalizeAdminOrderStatus(
-        order.paymentStatus === 'pending' ? 'aguardando_pagamento' : 'gerando_sprites'
-      ),
-      total_amount: roundCurrency(order.totalAmount),
-      created_at: order.createdAtIso || new Date().toISOString(),
+  try {
+    const folderId = generateUniqueFolderId();
+    const uploadedPaths: string[] = [];
+
+    for (let index = 0; index < input.photos.length; index++) {
+      const photo = input.photos[index];
+      const blob = dataUrlToJpegBlob(photo.dataUrl, 'image/jpeg');
+      const uniquePath = `${folderId}/${Date.now()}-${index}.jpg`;
+
+      const { data: uploadData, error: uploadError } = await supabase.storage
+        .from(PET_PHOTOS_BUCKET)
+        .upload(uniquePath, blob, {
+          contentType: 'image/jpeg',
+          upsert: false,
+        });
+
+      if (uploadError || !uploadData?.path) {
+        throw new Error(
+          uploadError?.message || `Falha ao enviar a foto ${index + 1} para o armazenamento.`
+        );
+      }
+
+      uploadedPaths.push(uploadData.path);
+    }
+
+    const insertPayload = buildSupabaseOrderInsertPayload({
+      customerName: input.customerName,
+      customerEmail: input.customerEmail,
+      customerWhatsapp: input.customerWhatsapp,
+      packageType: input.packageType,
+      totalPrice: input.totalPrice,
+      pets: input.pets,
+      photoPaths: uploadedPaths,
     });
-  } catch {
-    // Non-blocking for public storefront checkout
+
+    // Strictly INSERT without .select() (visitors do not have SELECT RLS on "orders")
+    const { error: insertError } = await supabase.from('orders').insert(insertPayload);
+
+    if (insertError) {
+      throw new Error(insertError.message || 'Erro ao registrar pedido no banco de dados.');
+    }
+
+    return { ok: true, photoPaths: uploadedPaths };
+  } catch (err) {
+    return {
+      ok: false,
+      photoPaths: [],
+      error: err instanceof Error ? err.message : 'Erro inesperado ao enviar pedido.',
+    };
   }
 }
 
+/**
+ * 3A. Hidden Admin: List all orders ordered by created_at DESC (requires authenticated session)
+ */
 export async function fetchAdminOrdersFromSupabase(): Promise<
-  SupabaseFetchResult<HiddenAdminOrder[]>
+  SupabaseResult<HiddenAdminOrder[]>
 > {
   await requireActiveSupabaseSession();
-  if (!supabase) return { data: [], error: 'Supabase não configurado.' };
+  if (!supabase) return { data: [], notConfigured: true, error: getMissingEnvMessage() };
 
   const { data, error } = await supabase
     .from('orders')
     .select('*')
-    .order('created_at', { ascending: false })
-    .limit(200);
+    .order('created_at', { ascending: false });
 
   if (error) {
-    return {
-      data: [],
-      error: error.message,
-      missingTable: isMissingTableError(error),
-    };
+    return { data: [], error: error.message };
   }
 
   const normalized = (data || []).map((row) =>
@@ -132,16 +204,64 @@ export async function fetchAdminOrdersFromSupabase(): Promise<
   return { data: normalized };
 }
 
-export async function updateAdminOrderStatusInSupabase(
+/**
+ * 3B. Hidden Admin: Generate 1-hour temporary signed URLs for private "pet-photos" bucket
+ */
+export async function createSignedPetPhotoUrls(
+  photoPaths: string[]
+): Promise<{ photos: SignedPetPhoto[]; error?: string }> {
+  await requireActiveSupabaseSession();
+  if (!supabase) {
+    return { photos: [], error: getMissingEnvMessage() };
+  }
+
+  const validPaths = photoPaths.filter(
+    (p) => typeof p === 'string' && p.trim().length > 0 && !p.includes('..') && !p.startsWith('/')
+  );
+
+  if (validPaths.length === 0) {
+    return { photos: [] };
+  }
+
+  const results: SignedPetPhoto[] = [];
+  let firstError: string | undefined;
+
+  for (const path of validPaths) {
+    const { data, error } = await supabase.storage
+      .from(PET_PHOTOS_BUCKET)
+      .createSignedUrl(path, 3600);
+
+    if (error || !data?.signedUrl) {
+      if (!firstError) {
+        firstError = error?.message || `Não foi possível gerar link temporário para ${path}.`;
+      }
+      continue;
+    }
+
+    if (isSafeImageUrl(data.signedUrl)) {
+      results.push({ path, signedUrl: data.signedUrl });
+    }
+  }
+
+  return { photos: results, error: results.length === 0 ? firstError : undefined };
+}
+
+/**
+ * 3C. Hidden Admin: Update "status" and "admin_notes" on "orders"
+ */
+export async function updateAdminOrderInSupabase(
   orderId: string,
-  status: HiddenAdminOrderStatus
+  updates: { status: HiddenAdminOrderStatus; adminNotes: string }
 ): Promise<{ ok: boolean; error?: string }> {
   await requireActiveSupabaseSession();
-  if (!supabase) return { ok: false, error: 'Supabase não configurado.' };
+  if (!supabase) return { ok: false, error: getMissingEnvMessage() };
 
   const { error } = await supabase
     .from('orders')
-    .update({ status })
+    .update({
+      status: updates.status,
+      admin_notes: updates.adminNotes.trim().slice(0, 2000),
+    })
     .eq('id', orderId);
 
   if (error) {
@@ -150,32 +270,32 @@ export async function updateAdminOrderStatusInSupabase(
   return { ok: true };
 }
 
+/**
+ * 3D. Hidden Admin: Read and update "store_settings" where id = 1
+ */
 export async function fetchAdminSettingsFromSupabase(): Promise<
-  SupabaseFetchResult<HiddenAdminQuickSettings | null>
+  SupabaseResult<HiddenAdminQuickSettings | null>
 > {
   await requireActiveSupabaseSession();
-  if (!supabase) return { data: null, error: 'Supabase não configurado.' };
+  if (!supabase) return { data: null, notConfigured: true, error: getMissingEnvMessage() };
 
   const { data, error } = await supabase
     .from('store_settings')
-    .select('individual_price, duo_price, accepting_orders')
-    .eq('id', 'main')
+    .select('id, price_one_pet, price_two_pets, accepting_orders')
+    .eq('id', STORE_SETTINGS_ROW_ID)
     .maybeSingle();
 
   if (error) {
-    return {
-      data: null,
-      error: error.message,
-      missingTable: isMissingTableError(error),
-    };
+    return { data: null, error: error.message };
   }
-
-  if (!data) return { data: null };
+  if (!data) {
+    return { data: null };
+  }
 
   return {
     data: {
-      individualPrice: roundCurrency(Number(data.individual_price) || 39.9),
-      duoPrice: roundCurrency(Number(data.duo_price) || 64.9),
+      priceOnePet: roundCurrency(Number(data.price_one_pet) || 0),
+      priceTwoPets: roundCurrency(Number(data.price_two_pets) || 0),
       acceptingOrders: data.accepting_orders !== false,
     },
   };
@@ -185,19 +305,18 @@ export async function saveAdminSettingsToSupabase(
   settings: HiddenAdminQuickSettings
 ): Promise<{ ok: boolean; error?: string }> {
   await requireActiveSupabaseSession();
-  if (!supabase) return { ok: false, error: 'Supabase não configurado.' };
+  if (!supabase) return { ok: false, error: getMissingEnvMessage() };
 
   const payload = {
-    id: 'main',
-    individual_price: roundCurrency(Math.max(0, Math.min(100000, Number(settings.individualPrice) || 0))),
-    duo_price: roundCurrency(Math.max(0, Math.min(100000, Number(settings.duoPrice) || 0))),
+    price_one_pet: roundCurrency(Math.max(0, Math.min(100000, Number(settings.priceOnePet) || 0))),
+    price_two_pets: roundCurrency(Math.max(0, Math.min(100000, Number(settings.priceTwoPets) || 0))),
     accepting_orders: Boolean(settings.acceptingOrders),
-    updated_at: new Date().toISOString(),
   };
 
   const { error } = await supabase
     .from('store_settings')
-    .upsert(payload, { onConflict: 'id' });
+    .update(payload)
+    .eq('id', STORE_SETTINGS_ROW_ID);
 
   if (error) {
     return { ok: false, error: error.message };

@@ -20,9 +20,10 @@ import {
   updateCloudOrderPipeline,
 } from './lib/firestoreService';
 import { calculateOrderPricing } from './lib/pricing';
+import { isSupabaseConfigured, supabaseConfigError } from './lib/supabaseClient';
 import {
   fetchPublicStoreSettingsFromSupabase,
-  syncOrderToSupabase,
+  submitPublicOrderToSupabase,
 } from './lib/supabaseAdminService';
 import type { HiddenAdminQuickSettings, Order, PetPalette, StoreConfig } from './types';
 
@@ -50,6 +51,7 @@ function PixelPetApp() {
   const [userOrders, setUserOrders] = useState<Order[]>([]);
   const [activeOrderId, setActiveOrderId] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [checkoutError, setCheckoutError] = useState<string | null>(null);
 
   // Discreet 5-click shortcut detector on the footer brand name (navigation only, still requires login)
   const footerShortcutRef = useRef(createRapidClickDetector(5, 2500));
@@ -76,20 +78,20 @@ function PixelPetApp() {
     }
   }, [isSecretRoute]);
 
-  // Load store config (Firestore + optional Supabase quick settings override)
+  // Load store config + public row id = 1 from Supabase "store_settings"
   useEffect(() => {
     let active = true;
     void Promise.all([fetchStoreConfig(), fetchPublicStoreSettingsFromSupabase()]).then(
-      ([cfg, supaQuick]) => {
+      ([cfg, supaRes]) => {
         if (!active) return;
-        if (supaQuick) {
+        if (supaRes.data) {
           setStoreConfig({
             ...cfg,
-            acceptingOrders: supaQuick.acceptingOrders,
+            acceptingOrders: supaRes.data.acceptingOrders,
             pricing: {
               ...cfg.pricing,
-              individualPrice: supaQuick.individualPrice,
-              duoPrice: supaQuick.duoPrice,
+              individualPrice: supaRes.data.priceOnePet,
+              duoPrice: supaRes.data.priceTwoPets,
             },
           });
         } else {
@@ -102,7 +104,7 @@ function PixelPetApp() {
     };
   }, []);
 
-  // Public customer auth listener (for saving customer order history)
+  // Public customer auth listener (optional customer order history)
   useEffect(() => {
     const unsub = onAuthStateChanged(auth, async (nextUser) => {
       setUser(nextUser);
@@ -127,8 +129,8 @@ function PixelPetApp() {
       acceptingOrders: settings.acceptingOrders,
       pricing: {
         ...prev.pricing,
-        individualPrice: settings.individualPrice,
-        duoPrice: settings.duoPrice,
+        individualPrice: settings.priceOnePet,
+        duoPrice: settings.priceTwoPets,
       },
     }));
   }, []);
@@ -233,7 +235,10 @@ function PixelPetApp() {
   };
 
   const handleSubmitOrder = async (submission: CheckoutSubmission) => {
+    setCheckoutError(null);
+
     if (storeConfig.acceptingOrders === false) {
+      setCheckoutError('Novos pedidos estão temporariamente pausados no momento.');
       return;
     }
 
@@ -246,6 +251,24 @@ function PixelPetApp() {
         coupon: submission.appliedCoupon,
         config: storeConfig,
       });
+
+      // 1. Upload pet photos to private bucket "pet-photos" & INSERT into "orders" (no .select())
+      const supaRes = await submitPublicOrderToSupabase({
+        customerName: submission.customerName,
+        customerEmail: submission.customerEmail,
+        customerWhatsapp: submission.customerWhatsapp,
+        packageType: submission.packageType,
+        totalPrice: breakdown.total,
+        pets: submission.pets,
+        photos: submission.photos.map((p) => ({ dataUrl: p.dataUrl, mimeType: p.mimeType })),
+      });
+
+      if (!supaRes.ok) {
+        setCheckoutError(
+          supaRes.error || 'Não foi possível registrar seu pedido. Tente novamente.'
+        );
+        return;
+      }
 
       const orderId = `ord_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
       const isCloud = Boolean(user && user.emailVerified);
@@ -260,7 +283,7 @@ function PixelPetApp() {
         pets: submission.pets,
         toys: submission.toys,
         paymentMethod: submission.paymentMethod,
-        paymentStatus: 'paid',
+        paymentStatus: 'pending',
         status: 'queued',
         pipelineStep: 0,
         subtotal: breakdown.subtotal,
@@ -276,13 +299,12 @@ function PixelPetApp() {
       };
 
       if (isCloud) {
-        await createCloudOrder(newOrder, submission.appliedCoupon);
+        try {
+          await createCloudOrder(newOrder, submission.appliedCoupon);
+        } catch (err) {
+          console.warn('Optional secondary order sync skipped:', err);
+        }
       }
-
-      void syncOrderToSupabase(
-        newOrder,
-        submission.photos.map((p) => ({ name: p.name, url: p.dataUrl }))
-      );
 
       setUserOrders((prev) => [newOrder, ...prev]);
       setActiveOrderId(orderId);
@@ -304,6 +326,7 @@ function PixelPetApp() {
   };
 
   const navigate = (next: PublicView) => {
+    setCheckoutError(null);
     setView(next);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
@@ -415,6 +438,9 @@ function PixelPetApp() {
             onSignIn={handleSignIn}
             onSubmitOrder={handleSubmitOrder}
             isSubmitting={isSubmitting}
+            submitError={checkoutError}
+            supabaseMissingEnv={!isSupabaseConfigured}
+            supabaseConfigError={supabaseConfigError}
           />
         )}
 

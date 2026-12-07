@@ -1,7 +1,7 @@
 import React, { Suspense, lazy, useEffect, useState } from 'react';
 import type { Session } from '@supabase/supabase-js';
 import { Lock } from 'lucide-react';
-import { isSupabaseConfigured, supabase } from '../../lib/supabaseClient';
+import { isSupabaseConfigured, supabase, supabaseConfigError } from '../../lib/supabaseClient';
 import type { HiddenAdminQuickSettings, StoreConfig } from '../../types';
 
 // Lazy-loaded ONLY after a verified active Supabase session exists
@@ -169,8 +169,8 @@ export function HiddenAdminGate({
 
           {!isSupabaseConfigured && (
             <div className="mb-4 p-3 rounded-lg bg-[#FEF3C7] border border-[#FDE68A] text-xs text-[#92400E] leading-relaxed">
-              Variáveis <span className="font-mono">VITE_SUPABASE_URL</span> e{' '}
-              <span className="font-mono">VITE_SUPABASE_ANON_KEY</span> não configuradas no ambiente.
+              {supabaseConfigError ||
+                'Variáveis VITE_SUPABASE_URL e VITE_SUPABASE_ANON_KEY não configuradas no ambiente.'}
             </div>
           )}
 

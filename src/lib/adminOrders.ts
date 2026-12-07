@@ -1,10 +1,11 @@
 import type {
   HiddenAdminMetrics,
   HiddenAdminOrder,
-  HiddenAdminOrderPhoto,
   HiddenAdminOrderStatus,
-  Order,
   PackageType,
+  PetConfigInput,
+  SupabaseOrderInsertPayload,
+  SupabasePlanType,
 } from '../types';
 import { roundCurrency } from './pricing';
 
@@ -19,6 +20,7 @@ export const HIDDEN_ADMIN_STATUSES: Array<{
   { value: 'gerando_sprites', label: 'Gerando sprites' },
   { value: 'pronto', label: 'Pronto' },
   { value: 'enviado', label: 'Enviado' },
+  { value: 'cancelado', label: 'Cancelado' },
 ];
 
 export function isSecretAdminRoute(pathname: string, hash: string): boolean {
@@ -57,6 +59,11 @@ export function normalizeAdminOrderStatus(raw: unknown): HiddenAdminOrderStatus 
     case 'delivered':
     case 'shipped':
       return 'enviado';
+    case 'cancelado':
+    case 'canceled':
+    case 'cancelled':
+    case 'refunded':
+      return 'cancelado';
     default:
       return 'aguardando_pagamento';
   }
@@ -85,7 +92,7 @@ export function isSafeImageUrl(url: string): boolean {
 export function sanitizeDownloadFilename(
   petName: string,
   index: number,
-  urlOrMime?: string
+  urlOrPath?: string
 ): string {
   const safeBase =
     (petName || 'pet')
@@ -96,7 +103,7 @@ export function sanitizeDownloadFilename(
       .slice(0, 32) || 'pet';
 
   let ext = 'jpg';
-  const hint = (urlOrMime || '').toLowerCase();
+  const hint = (urlOrPath || '').split('?')[0].toLowerCase();
   if (hint.includes('image/png') || hint.endsWith('.png')) ext = 'png';
   else if (hint.includes('image/webp') || hint.endsWith('.webp')) ext = 'webp';
   else if (hint.includes('image/gif') || hint.endsWith('.gif')) ext = 'gif';
@@ -104,116 +111,107 @@ export function sanitizeDownloadFilename(
   return `${safeBase}-foto-${index + 1}.${ext}`;
 }
 
-export function extractSafePhotos(raw: unknown): HiddenAdminOrderPhoto[] {
+export function formatPetNotes(pet: PetConfigInput): string {
+  const parts: string[] = [];
+  const accs = (pet.accessories || []).filter((a) => a && a !== 'nenhum');
+  if (accs.length > 0) {
+    parts.push(`Acessórios: ${accs.join(', ')}`);
+  }
+  const desc = (pet.customDescription || '').trim();
+  if (desc) {
+    parts.push(desc);
+  }
+  return parts.join(' | ').slice(0, 1000);
+}
+
+export function buildSupabaseOrderInsertPayload(input: {
+  customerName: string;
+  customerEmail: string;
+  customerWhatsapp: string;
+  packageType: PackageType;
+  totalPrice: number;
+  pets: PetConfigInput[];
+  photoPaths: string[];
+}): SupabaseOrderInsertPayload {
+  const pet1 = input.pets[0];
+  const isTwoPets = input.packageType === 'duo';
+  const pet2 = isTwoPets ? input.pets[1] : undefined;
+
+  const planType: SupabasePlanType = isTwoPets ? '2_pets' : '1_pet';
+  const species1 = (pet1?.customAnimalLabel || pet1?.animalType || 'gato').trim().slice(0, 80);
+  const species2 = pet2
+    ? (pet2.customAnimalLabel || pet2.animalType || 'gato').trim().slice(0, 80)
+    : null;
+
+  return {
+    customer_name: input.customerName.trim().slice(0, 120),
+    customer_email: input.customerEmail.trim().slice(0, 160),
+    customer_whatsapp: input.customerWhatsapp.trim().slice(0, 40),
+    plan_type: planType,
+    total_price: roundCurrency(Math.max(0, Number(input.totalPrice) || 0)),
+    pet_name: (pet1?.name || 'Pet').trim().slice(0, 80),
+    pet_species: species1,
+    pet_size: (pet1?.size || 'medio').trim().slice(0, 40),
+    pet_personality: (pet1?.personality || 'carinhoso').trim().slice(0, 80),
+    pet_notes: pet1 ? formatPetNotes(pet1) : '',
+    second_pet_name: isTwoPets && pet2 ? pet2.name.trim().slice(0, 80) : null,
+    second_pet_species: isTwoPets ? species2 : null,
+    second_pet_personality: isTwoPets && pet2 ? pet2.personality.trim().slice(0, 80) : null,
+    second_pet_notes: isTwoPets && pet2 ? formatPetNotes(pet2) : null,
+    photo_paths: input.photoPaths.filter((p) => typeof p === 'string' && p.trim().length > 0),
+    status: 'aguardando_pagamento',
+  };
+}
+
+export function extractPhotoPaths(raw: unknown): string[] {
   if (!Array.isArray(raw)) return [];
-  const result: HiddenAdminOrderPhoto[] = [];
-  raw.forEach((entry, idx) => {
-    if (typeof entry === 'string') {
-      if (isSafeImageUrl(entry)) {
-        result.push({ name: `foto-${idx + 1}`, url: entry });
-      }
-      return;
-    }
-    if (entry && typeof entry === 'object') {
-      const rec = entry as Record<string, unknown>;
-      const candidateUrl = String(rec.url || rec.dataUrl || rec.src || '').trim();
-      if (isSafeImageUrl(candidateUrl)) {
-        result.push({
-          name: String(rec.name || `foto-${idx + 1}`).slice(0, 80),
-          url: candidateUrl,
-        });
-      }
-    }
-  });
-  return result;
+  return raw
+    .map((item) => (typeof item === 'string' ? item.trim() : ''))
+    .filter((item) => item.length > 0 && !item.includes('..') && !item.startsWith('/'));
 }
 
 export function normalizeSupabaseOrderRow(row: Record<string, unknown>): HiddenAdminOrder {
-  const rawPets = Array.isArray(row.pets)
-    ? (row.pets as Array<Record<string, unknown>>)
-    : [];
+  const planRaw = String(row.plan_type || '').trim().toLowerCase();
+  const planType: SupabasePlanType =
+    planRaw === '2_pets' || planRaw === 'duo' || Boolean(row.second_pet_name)
+      ? '2_pets'
+      : '1_pet';
 
-  const petName =
-    String(row.pet_name || row.petName || '').trim() ||
-    rawPets
-      .map((p) => String(p?.name || '').trim())
-      .filter(Boolean)
-      .join(' & ') ||
-    'Pet sem nome';
-
-  const species =
-    String(row.species || row.especie || row.animal_type || '').trim() ||
-    rawPets
-      .map((p) => String(p?.customAnimalLabel || p?.animalType || '').trim())
-      .filter(Boolean)
-      .join(' / ') ||
-    'Não informado';
-
-  const personality =
-    String(row.personality || row.personalidade || '').trim() ||
-    rawPets
-      .map((p) => String(p?.personality || '').trim())
-      .filter(Boolean)
-      .join(' / ') ||
-    'Carinhoso';
-
-  const packageRaw = String(row.package_type || row.packageType || '').toLowerCase();
-  const packageType: PackageType =
-    packageRaw === 'duo' || rawPets.length > 1 ? 'duo' : 'individual';
-
-  const photos = extractSafePhotos(row.photos ?? row.photo_urls ?? row.photoUrls);
-
-  const amount = Number(row.total_amount ?? row.totalAmount ?? row.amount ?? 0);
-  const createdRaw = String(row.created_at || row.createdAtIso || row.createdAt || '');
+  const totalNum = Number(row.total_price ?? row.total_amount ?? 0);
+  const createdRaw = String(row.created_at || '');
   const createdDate = createdRaw ? new Date(createdRaw) : new Date();
   const createdAtIso = Number.isNaN(createdDate.getTime())
     ? new Date().toISOString()
     : createdDate.toISOString();
 
   return {
-    id: String(row.id || `ord_${Date.now()}`),
-    orderNumber: row.order_number
-      ? String(row.order_number)
-      : row.orderNumber
-        ? String(row.orderNumber)
-        : undefined,
-    customerName: String(row.customer_name || row.customerName || 'Cliente').trim(),
-    customerEmail: row.customer_email
-      ? String(row.customer_email)
-      : row.customerEmail
-        ? String(row.customerEmail)
-        : undefined,
-    petName,
-    species,
-    personality,
-    packageType,
-    photos,
+    id: String(row.id ?? ''),
+    customerName: String(row.customer_name || 'Cliente').trim(),
+    customerEmail: String(row.customer_email || '').trim(),
+    customerWhatsapp: String(row.customer_whatsapp || '').trim(),
+    planType,
+    totalPrice: Number.isFinite(totalNum) && totalNum >= 0 ? roundCurrency(totalNum) : 0,
+    petName: String(row.pet_name || 'Pet').trim(),
+    petSpecies: String(row.pet_species || 'Não informado').trim(),
+    petSize: String(row.pet_size || 'medio').trim(),
+    petPersonality: String(row.pet_personality || 'carinhoso').trim(),
+    petNotes: String(row.pet_notes || '').trim(),
+    secondPetName:
+      planType === '2_pets' && row.second_pet_name ? String(row.second_pet_name).trim() : null,
+    secondPetSpecies:
+      planType === '2_pets' && row.second_pet_species
+        ? String(row.second_pet_species).trim()
+        : null,
+    secondPetPersonality:
+      planType === '2_pets' && row.second_pet_personality
+        ? String(row.second_pet_personality).trim()
+        : null,
+    secondPetNotes:
+      planType === '2_pets' && row.second_pet_notes ? String(row.second_pet_notes).trim() : null,
+    photoPaths: extractPhotoPaths(row.photo_paths),
     status: normalizeAdminOrderStatus(row.status),
-    totalAmount: Number.isFinite(amount) && amount >= 0 ? roundCurrency(amount) : 0,
+    adminNotes: String(row.admin_notes || '').trim(),
     createdAtIso,
-  };
-}
-
-export function mapLocalOrderToHiddenAdminOrder(order: Order): HiddenAdminOrder {
-  return {
-    id: order.id,
-    orderNumber: order.orderNumber,
-    customerName: order.customerName,
-    customerEmail: order.customerEmail,
-    petName: order.pets.map((p) => p.name).filter(Boolean).join(' & ') || 'Pet',
-    species:
-      order.pets
-        .map((p) => p.customAnimalLabel || p.animalType)
-        .filter(Boolean)
-        .join(' / ') || 'gato',
-    personality: order.pets.map((p) => p.personality).filter(Boolean).join(' / ') || 'carinhoso',
-    packageType: order.packageType,
-    photos: extractSafePhotos(order.photoUrls),
-    status: normalizeAdminOrderStatus(
-      order.paymentStatus === 'pending' ? 'aguardando_pagamento' : order.status
-    ),
-    totalAmount: roundCurrency(order.totalAmount || 0),
-    createdAtIso: order.createdAtIso || new Date().toISOString(),
   };
 }
 
@@ -225,6 +223,7 @@ export function computeHiddenAdminMetrics(
   const refMonth = referenceDate.getMonth();
 
   let pendingOrders = 0;
+  let totalRevenue = 0;
   let monthlyRevenue = 0;
 
   for (const order of orders) {
@@ -232,19 +231,25 @@ export function computeHiddenAdminMetrics(
       pendingOrders += 1;
     }
 
-    const dt = new Date(order.createdAtIso);
-    if (
-      !Number.isNaN(dt.getTime()) &&
-      dt.getFullYear() === refYear &&
-      dt.getMonth() === refMonth
-    ) {
-      monthlyRevenue += Number(order.totalAmount) || 0;
+    if (order.status !== 'cancelado') {
+      const price = Number(order.totalPrice) || 0;
+      totalRevenue += price;
+
+      const dt = new Date(order.createdAtIso);
+      if (
+        !Number.isNaN(dt.getTime()) &&
+        dt.getFullYear() === refYear &&
+        dt.getMonth() === refMonth
+      ) {
+        monthlyRevenue += price;
+      }
     }
   }
 
   return {
     totalOrders: orders.length,
     pendingOrders,
+    totalRevenue: roundCurrency(totalRevenue),
     monthlyRevenue: roundCurrency(monthlyRevenue),
   };
 }

@@ -45,6 +45,7 @@ export interface CheckoutSubmission {
   paymentMethod: PaymentMethod;
   customerName: string;
   customerEmail: string;
+  customerWhatsapp: string;
   appliedCoupon: Coupon | null;
   photos: UploadedPhotoItem[];
 }
@@ -55,6 +56,9 @@ interface PetConfiguratorProps {
   onSignIn: () => Promise<void>;
   onSubmitOrder: (submission: CheckoutSubmission) => Promise<void>;
   isSubmitting: boolean;
+  submitError?: string | null;
+  supabaseMissingEnv?: boolean;
+  supabaseConfigError?: string | null;
 }
 
 const STEPS = [
@@ -108,6 +112,9 @@ export function PetConfigurator({
   onSignIn,
   onSubmitOrder,
   isSubmitting,
+  submitError,
+  supabaseMissingEnv = false,
+  supabaseConfigError = null,
 }: PetConfiguratorProps) {
   const [step, setStep] = useState(1);
   const [packageType, setPackageType] = useState<PackageType>('individual');
@@ -120,6 +127,7 @@ export function PetConfigurator({
     name: '',
     animalType: 'gato',
     customAnimalLabel: '',
+    size: 'medio',
     accessories: ['coleira'],
     personality: 'carinhoso',
     customDescription: '',
@@ -130,6 +138,7 @@ export function PetConfigurator({
     name: '',
     animalType: 'cachorro',
     customAnimalLabel: '',
+    size: 'medio',
     accessories: ['bandana'],
     personality: 'eletrico',
     customDescription: '',
@@ -140,6 +149,7 @@ export function PetConfigurator({
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('pix');
   const [customerName, setCustomerName] = useState(user?.displayName || '');
   const [customerEmail, setCustomerEmail] = useState(user?.email || '');
+  const [customerWhatsapp, setCustomerWhatsapp] = useState('');
 
   // Card inputs (client-side validation)
   const [cardNumber, setCardNumber] = useState('');
@@ -303,12 +313,20 @@ export function PetConfigurator({
       }
     }
     if (targetStep === 5) {
+      if (config.acceptingOrders === false) {
+        setStepError('Novos pedidos estão temporariamente pausados no momento.');
+        return false;
+      }
       if (!customerName.trim()) {
         setStepError('Informe seu nome completo.');
         return false;
       }
       if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(customerEmail.trim())) {
         setStepError('Informe um e-mail válido para receber o link de download.');
+        return false;
+      }
+      if (customerWhatsapp.replace(/\D/g, '').length < 8) {
+        setStepError('Informe seu WhatsApp com DDD para acompanhamento do pedido.');
         return false;
       }
       if (paymentMethod === 'card') {
@@ -346,6 +364,7 @@ export function PetConfigurator({
       paymentMethod,
       customerName: customerName.trim(),
       customerEmail: customerEmail.trim(),
+      customerWhatsapp: customerWhatsapp.trim(),
       appliedCoupon,
       photos: packageType === 'duo' ? [...photosPet1, ...photosPet2] : photosPet1,
     });
@@ -360,6 +379,17 @@ export function PetConfigurator({
         <p className="text-sm text-[#525866] mt-1.5">
           Personalize cada detalhe em 5 passos rápidos. Seu pacote Windows é gerado automaticamente após a confirmação.
         </p>
+        {config.acceptingOrders === false && (
+          <div
+            role="status"
+            className="mt-4 p-4 rounded-xl bg-[#FEF3C7] border border-[#FDE68A] text-sm text-[#92400E]"
+          >
+            <p className="font-semibold">Novos pedidos temporariamente pausados</p>
+            <p className="text-xs mt-1">
+              Estamos finalizando a fila atual de artes personalizadas. Você pode montar a prévia do seu pet, mas a finalização de compra está temporariamente desativada.
+            </p>
+          </div>
+        )}
       </div>
 
       {/* Step Navigation Bar */}
@@ -635,6 +665,35 @@ export function PetConfigurator({
               </div>
 
               <div>
+                <p className="text-sm font-medium text-[#111318] mb-2">Porte do Pet</p>
+                <div className="grid grid-cols-3 gap-2.5">
+                  {(
+                    [
+                      { id: 'pequeno', label: 'Pequeno' },
+                      { id: 'medio', label: 'Médio' },
+                      { id: 'grande', label: 'Grande' },
+                    ] as const
+                  ).map((sz) => {
+                    const selected = (currentPet.size || 'medio') === sz.id;
+                    return (
+                      <button
+                        key={sz.id}
+                        type="button"
+                        onClick={() => setCurrentPet((prev) => ({ ...prev, size: sz.id }))}
+                        className={`px-3 py-2 text-xs font-medium rounded-lg border transition-colors ${
+                          selected
+                            ? 'bg-[#111318] text-white border-[#111318]'
+                            : 'bg-white text-[#525866] border-[#E4E6EB] hover:border-[#111318] hover:text-[#111318]'
+                        }`}
+                      >
+                        {sz.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div>
                 <p className="text-sm font-medium text-[#111318] mb-2">Tipo de Animal</p>
                 <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
                   {enabledAnimals.map((animal) => {
@@ -894,7 +953,41 @@ export function PetConfigurator({
                     className="w-full px-3.5 py-2.5 text-sm border border-[#D0D5DD] rounded-lg focus:outline-none focus:border-[#2563EB]"
                   />
                 </div>
+                <div className="sm:col-span-2">
+                  <label htmlFor="checkout-whatsapp" className="block text-sm font-medium text-[#111318] mb-1.5">
+                    WhatsApp (com DDD)
+                  </label>
+                  <input
+                    id="checkout-whatsapp"
+                    type="tel"
+                    required
+                    maxLength={25}
+                    value={customerWhatsapp}
+                    onChange={(e) => setCustomerWhatsapp(e.target.value)}
+                    placeholder="(11) 99999-9999"
+                    className="w-full px-3.5 py-2.5 text-sm border border-[#D0D5DD] rounded-lg focus:outline-none focus:border-[#2563EB]"
+                  />
+                </div>
               </div>
+
+              {supabaseMissingEnv && (
+                <div
+                  role="alert"
+                  className="p-3.5 rounded-xl bg-[#FEF3C7] border border-[#FDE68A] text-xs text-[#92400E]"
+                >
+                  {supabaseConfigError ||
+                    'Atenção: configure VITE_SUPABASE_URL e VITE_SUPABASE_ANON_KEY no ambiente para enviar pedidos e fotos.'}
+                </div>
+              )}
+
+              {submitError && (
+                <div
+                  role="alert"
+                  className="p-3.5 rounded-xl bg-[#FEF2F2] border border-[#FECACA] text-xs text-[#991B1B]"
+                >
+                  {submitError}
+                </div>
+              )}
 
               {/* Discount Coupon Box */}
               <div className="pt-2">
@@ -1094,7 +1187,7 @@ export function PetConfigurator({
                 {config.acceptingOrders === false
                   ? 'Novos pedidos pausados temporariamente'
                   : isSubmitting
-                    ? 'Confirmando e iniciando IA...'
+                    ? 'Enviando fotos e registrando pedido...'
                     : `Finalizar Pedido · ${formatBRL(pricing.total)}`}
               </button>
             )}
