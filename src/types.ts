@@ -55,7 +55,21 @@ export type PersonalityId =
   | 'personalizado';
 
 export type PaymentMethod = 'pix' | 'card';
-export type PaymentStatus = 'pending' | 'paid' | 'refunded';
+export type PaymentStatus =
+  | 'pending'
+  | 'approved'
+  | 'paid'
+  | 'rejected'
+  | 'cancelled'
+  | 'refunded';
+
+export interface PixPaymentInfo {
+  paymentId: string;
+  qrCode: string;
+  qrCodeBase64: string;
+  ticketUrl?: string;
+  expiresAt?: string | null;
+}
 export type OrderStatus =
   | 'queued'
   | 'analyzing'
@@ -249,10 +263,19 @@ export interface Order {
   createdAtIso?: string;
   isLocalDemo?: boolean;
   photoUrls?: Array<{ name: string; url: string }>;
+  accessToken?: string;
+  paymentId?: string;
+  paidAt?: string | null;
+  pix?: PixPaymentInfo;
+  checkoutUrl?: string;
+  generationAttempts?: number;
+  maxGenerationAttempts?: number;
+  paymentReturnState?: 'success' | 'pending' | 'failure' | null;
 }
 
 export type HiddenAdminOrderStatus =
   | 'aguardando_pagamento'
+  | 'pago'
   | 'gerando_sprites'
   | 'pronto'
   | 'enviado'
@@ -280,6 +303,12 @@ export interface HiddenAdminOrder {
   status: HiddenAdminOrderStatus;
   adminNotes: string;
   createdAtIso: string;
+  paymentStatus?: string;
+  paymentMethod?: string;
+  paymentId?: string | null;
+  paidAt?: string | null;
+  generationAttempts?: number;
+  maxGenerationAttempts?: number;
 }
 
 export interface SupabaseOrderInsertPayload {

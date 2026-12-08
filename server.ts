@@ -7,6 +7,9 @@ import healthHandler from './api/health.js';
 import analyzeHandler from './api/pipeline/analyze.js';
 import generateSheetHandler from './api/pipeline/generate-sheet.js';
 import packageHandler from './api/pipeline/package.js';
+import createPaymentHandler from './api/payments/create.js';
+import paymentWebhookHandler from './api/payments/webhook.js';
+import paymentStatusHandler from './api/payments/status.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -18,6 +21,18 @@ async function createApp() {
   // Mount the exact same serverless function handlers used on Vercel
   app.all('/api/health', (req, res) => {
     void healthHandler(req, res);
+  });
+
+  app.all('/api/payments/create', (req, res) => {
+    void createPaymentHandler(req, res);
+  });
+
+  app.all('/api/payments/webhook', (req, res) => {
+    void paymentWebhookHandler(req, res);
+  });
+
+  app.all('/api/payments/status', (req, res) => {
+    void paymentStatusHandler(req, res);
   });
 
   app.all('/api/pipeline/analyze', (req, res) => {

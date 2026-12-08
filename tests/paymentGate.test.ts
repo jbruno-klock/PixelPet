@@ -1,0 +1,583 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import type { SupabaseClient } from '@supabase/supabase-js';
+import {
+  assertOrderAuthorizedForPipeline,
+  timingSafeTokenEqual,
+  verifyAdmin,
+} from '../api/_lib/orderGuard.js';
+import { processCreatePayment } from '../api/payments/create.js';
+import { processPaymentWebhook } from '../api/payments/webhook.js';
+import { processPaymentStatus } from '../api/payments/status.js';
+
+interface MockOrderRow {
+  id: string;
+  access_token: string | null;
+  status: string;
+  payment_status: string;
+  payment_provider?: string | null;
+  payment_method?: string | null;
+  payment_id?: string | null;
+  paid_at?: string | null;
+  total_price: number;
+  generation_attempts?: number | null;
+  max_generation_attempts?: number | null;
+  customer_name?: string;
+  customer_email?: string;
+  plan_type?: string;
+  pet_name?: string;
+  pet_species?: string;
+  pet_size?: string;
+  pet_personality?: string;
+  pet_notes?: string;
+  second_pet_name?: string | null;
+  second_pet_species?: string | null;
+  second_pet_personality?: string | null;
+  second_pet_notes?: string | null;
+  created_at?: string;
+}
+
+interface MockStoreSettingsRow {
+  id: number;
+  price_one_pet: number;
+  price_two_pets: number;
+  accepting_orders: boolean;
+}
+
+function createMockSupabase(initial: {
+  settings?: MockStoreSettingsRow;
+  orders?: MockOrderRow[];
+  adminJwtMap?: Record<string, string>;
+}) {
+  const settings: MockStoreSettingsRow = initial.settings || {
+    id: 1,
+    price_one_pet: 29.9,
+    price_two_pets: 49.9,
+    accepting_orders: true,
+  };
+  const orders = new Map<string, MockOrderRow>();
+  for (const row of initial.orders || []) {
+    orders.set(row.id, { ...row });
+  }
+  const adminJwtMap = initial.adminJwtMap || {};
+  let insertSeq = 1;
+
+  const client = {
+    auth: {
+      async getUser(jwt: string) {
+        const email = adminJwtMap[jwt];
+        if (!email) {
+          return { data: { user: null }, error: { message: 'Invalid JWT' } };
+        }
+        return { data: { user: { id: 'admin-uid', email } }, error: null };
+      },
+    },
+    from(table: string) {
+      if (table === 'store_settings') {
+        return {
+          select() {
+            return {
+              eq(_col: string, val: unknown) {
+                return {
+                  async maybeSingle() {
+                    if (Number(val) === settings.id) {
+                      return { data: { ...settings }, error: null };
+                    }
+                    return { data: null, error: null };
+                  },
+                };
+              },
+            };
+          },
+        };
+      }
+
+      if (table === 'orders') {
+        return {
+          insert(payload: Record<string, unknown>) {
+            const newId = `ord-db-${insertSeq++}`;
+            const row: MockOrderRow = {
+              id: newId,
+              access_token: String(payload.access_token || ''),
+              status: String(payload.status || 'aguardando_pagamento'),
+              payment_status: String(payload.payment_status || 'pending'),
+              payment_provider: String(payload.payment_provider || 'mercadopago'),
+              payment_method: String(payload.payment_method || 'pix'),
+              payment_id: null,
+              paid_at: null,
+              total_price: Number(payload.total_price ?? 0),
+              generation_attempts: 0,
+              max_generation_attempts: 3,
+              customer_name: String(payload.customer_name || ''),
+              customer_email: String(payload.customer_email || ''),
+              plan_type: String(payload.plan_type || '1_pet'),
+              pet_name: String(payload.pet_name || 'Pet'),
+              pet_species: String(payload.pet_species || 'gato'),
+              pet_size: String(payload.pet_size || 'medio'),
+              pet_personality: String(payload.pet_personality || 'carinhoso'),
+              pet_notes: String(payload.pet_notes || ''),
+              created_at: new Date().toISOString(),
+            };
+            orders.set(newId, row);
+            return {
+              select() {
+                return {
+                  async single() {
+                    return {
+                      data: { id: row.id, access_token: row.access_token },
+                      error: null,
+                    };
+                  },
+                };
+              },
+            };
+          },
+
+          select() {
+            return {
+              eq(_col: string, val: unknown) {
+                return {
+                  async maybeSingle() {
+                    const found = orders.get(String(val));
+                    return { data: found ? { ...found } : null, error: null };
+                  },
+                };
+              },
+            };
+          },
+
+          update(updates: Record<string, unknown>) {
+            const filters: Array<{ col: string; val: unknown; isNull?: boolean }> = [];
+            const apply = () => {
+              const matched: MockOrderRow[] = [];
+              for (const [id, row] of orders.entries()) {
+                const ok = filters.every((f) => {
+                  const rec = row as unknown as Record<string, unknown>;
+                  if (f.isNull) return rec[f.col] === null || rec[f.col] === undefined;
+                  return rec[f.col] === f.val;
+                });
+                if (ok) {
+                  const next = { ...row, ...updates } as MockOrderRow;
+                  orders.set(id, next);
+                  matched.push(next);
+                }
+              }
+              return matched;
+            };
+
+            const builder: Record<string, unknown> = {
+              eq(col: string, val: unknown) {
+                filters.push({ col, val });
+                return builder;
+              },
+              is(col: string, val: unknown) {
+                filters.push({ col, val, isNull: val === null });
+                return builder;
+              },
+              select() {
+                const matched = apply();
+                return Promise.resolve({ data: matched, error: null });
+              },
+              then(
+                resolve: (value: { data: MockOrderRow[]; error: null }) => unknown,
+                reject?: (reason?: unknown) => unknown
+              ) {
+                const matched = apply();
+                return Promise.resolve({ data: matched, error: null }).then(resolve, reject);
+              },
+            };
+            return builder;
+          },
+        };
+      }
+
+      throw new Error(`Unexpected table: ${table}`);
+    },
+  };
+
+  return {
+    client: client as unknown as SupabaseClient,
+    getOrder(id: string) {
+      return orders.get(id);
+    },
+  };
+}
+
+function jsonResponse(payload: unknown, status = 200): Response {
+  return new Response(JSON.stringify(payload), {
+    status,
+    headers: { 'Content-Type': 'application/json' },
+  });
+}
+
+test('timingSafeTokenEqual compares secrets safely', () => {
+  assert.equal(timingSafeTokenEqual('abc-123', 'abc-123'), true);
+  assert.equal(timingSafeTokenEqual('abc-123', 'abc-124'), false);
+  assert.equal(timingSafeTokenEqual('abc-123', 'abc-12'), false);
+  assert.equal(timingSafeTokenEqual('', ''), false);
+  assert.equal(timingSafeTokenEqual(null, 'abc'), false);
+});
+
+test('orderGuard enforces 404, 403 invalid token, 402 unpaid, 429 quota, and admin bypass', async () => {
+  const prevAdminEmail = process.env.ADMIN_EMAIL;
+  process.env.ADMIN_EMAIL = 'admin@pixelpet.test';
+  try {
+    const mock = createMockSupabase({
+      adminJwtMap: { 'valid-admin-jwt': 'ADMIN@pixelpet.test' },
+      orders: [
+        {
+          id: 'ord-pending',
+          access_token: 'tok-pending',
+          status: 'aguardando_pagamento',
+          payment_status: 'pending',
+          total_price: 29.9,
+          generation_attempts: 0,
+          max_generation_attempts: 3,
+        },
+        {
+          id: 'ord-paid',
+          access_token: 'tok-paid',
+          status: 'pago',
+          payment_status: 'approved',
+          total_price: 29.9,
+          generation_attempts: 0,
+          max_generation_attempts: 2,
+        },
+      ],
+    });
+
+    // 404 missing order
+    const r404 = await assertOrderAuthorizedForPipeline(
+      { headers: {} },
+      'ord-nonexistent',
+      'tok',
+      { isNewRun: true, supabaseClient: mock.client }
+    );
+    assert.equal(r404.authorized, false);
+    assert.equal(r404.statusCode, 404);
+
+    // 403 wrong token
+    const r403 = await assertOrderAuthorizedForPipeline(
+      { headers: {} },
+      'ord-paid',
+      'wrong-token',
+      { isNewRun: true, supabaseClient: mock.client }
+    );
+    assert.equal(r403.authorized, false);
+    assert.equal(r403.statusCode, 403);
+
+    // 402 unpaid order
+    const r402 = await assertOrderAuthorizedForPipeline(
+      { headers: {} },
+      'ord-pending',
+      'tok-pending',
+      { isNewRun: true, supabaseClient: mock.client }
+    );
+    assert.equal(r402.authorized, false);
+    assert.equal(r402.statusCode, 402);
+    assert.match(r402.error || '', /Pagamento ainda não confirmado/);
+
+    // 200 paid order + isNewRun increments generation_attempts and sets gerando_sprites
+    const rOk1 = await assertOrderAuthorizedForPipeline(
+      { headers: {} },
+      'ord-paid',
+      'tok-paid',
+      { isNewRun: true, supabaseClient: mock.client }
+    );
+    assert.equal(rOk1.authorized, true);
+    assert.equal(mock.getOrder('ord-paid')?.generation_attempts, 1);
+    assert.equal(mock.getOrder('ord-paid')?.status, 'gerando_sprites');
+
+    // isNewRun: false does NOT increment attempts
+    const rFollowUp = await assertOrderAuthorizedForPipeline(
+      { headers: {} },
+      'ord-paid',
+      'tok-paid',
+      { isNewRun: false, supabaseClient: mock.client }
+    );
+    assert.equal(rFollowUp.authorized, true);
+    assert.equal(mock.getOrder('ord-paid')?.generation_attempts, 1);
+
+    // Second run succeeds (2/2), third run returns 429
+    const rOk2 = await assertOrderAuthorizedForPipeline(
+      { headers: {} },
+      'ord-paid',
+      'tok-paid',
+      { isNewRun: true, supabaseClient: mock.client }
+    );
+    assert.equal(rOk2.authorized, true);
+    assert.equal(mock.getOrder('ord-paid')?.generation_attempts, 2);
+
+    const r429 = await assertOrderAuthorizedForPipeline(
+      { headers: {} },
+      'ord-paid',
+      'tok-paid',
+      { isNewRun: true, supabaseClient: mock.client }
+    );
+    assert.equal(r429.authorized, false);
+    assert.equal(r429.statusCode, 429);
+    assert.match(r429.error || '', /Limite de gerações atingido/);
+
+    // Admin bypasses payment_status & quota check
+    const isAdmin = await verifyAdmin(
+      { headers: { authorization: 'Bearer valid-admin-jwt' } },
+      mock.client
+    );
+    assert.equal(isAdmin, true);
+
+    const rAdmin = await assertOrderAuthorizedForPipeline(
+      { headers: { authorization: 'Bearer valid-admin-jwt' } },
+      'ord-pending',
+      '',
+      { isNewRun: true, supabaseClient: mock.client }
+    );
+    assert.equal(rAdmin.authorized, true);
+    assert.equal(rAdmin.isAdmin, true);
+  } finally {
+    if (prevAdminEmail === undefined) delete process.env.ADMIN_EMAIL;
+    else process.env.ADMIN_EMAIL = prevAdminEmail;
+  }
+});
+
+test('payments/create blocks paused store, enforces server-side price, and creates Pix & Card Checkout Pro', async () => {
+  // Paused store -> 403
+  const pausedMock = createMockSupabase({
+    settings: { id: 1, price_one_pet: 29.9, price_two_pets: 49.9, accepting_orders: false },
+  });
+  const pausedRes = await processCreatePayment(
+    {
+      body: {
+        customerName: 'Ana Silva',
+        customerEmail: 'ana@example.com',
+        packageType: 'individual',
+        paymentMethod: 'pix',
+      },
+    },
+    { supabaseClient: pausedMock.client, mpAccessToken: 'TEST-MP-TOKEN' }
+  );
+  assert.equal(pausedRes.statusCode, 403);
+
+  // Active store -> Pix creation ignores tampered client total_price
+  const activeMock = createMockSupabase({
+    settings: { id: 1, price_one_pet: 34.9, price_two_pets: 59.9, accepting_orders: true },
+  });
+  let capturedPixBody: Record<string, unknown> = {};
+  let capturedIdempotency = '';
+
+  const pixRes = await processCreatePayment(
+    {
+      body: {
+        customerName: 'Ana Silva',
+        customerEmail: 'ana@example.com',
+        customerWhatsapp: '11999999999',
+        packageType: 'individual',
+        totalPrice: 0.01, // tampered client value MUST be ignored!
+        paymentMethod: 'pix',
+        pets: [{ name: 'Pipoca', animalType: 'dog', size: 'medium', personality: 'playful' }],
+        photoPaths: ['2026/photo1.jpg'],
+      },
+    },
+    {
+      supabaseClient: activeMock.client,
+      mpAccessToken: 'TEST-MP-TOKEN',
+      appUrl: 'https://pixelpetstudio.vercel.app',
+      fetchFn: (async (_url: string | URL | Request, init?: RequestInit) => {
+        const hdrs = (init?.headers || {}) as Record<string, string>;
+        capturedIdempotency = hdrs['X-Idempotency-Key'] || '';
+        capturedPixBody = JSON.parse(String(init?.body || '{}'));
+        return jsonResponse({
+          id: 987654321,
+          date_of_expiration: '2026-12-31T23:59:59Z',
+          point_of_interaction: {
+            transaction_data: {
+              qr_code: '00020126580014BR.GOV.BCB.PIX...',
+              qr_code_base64: 'iVBORw0KGgoAAAANSUhEUg==',
+              ticket_url: 'https://www.mercadopago.com.br/payments/987654321/ticket',
+            },
+          },
+        });
+      }) as typeof fetch,
+    }
+  );
+
+  assert.equal(pixRes.statusCode, 200);
+  assert.equal(pixRes.body.totalPrice, 34.9);
+  assert.equal(capturedPixBody.transaction_amount, 34.9);
+  assert.equal(capturedPixBody.payment_method_id, 'pix');
+  assert.ok(capturedIdempotency.startsWith('pix-'));
+  const savedPixOrder = activeMock.getOrder(String(pixRes.body.orderId));
+  assert.equal(savedPixOrder?.payment_id, '987654321');
+  assert.equal(savedPixOrder?.payment_status, 'pending');
+  assert.equal(savedPixOrder?.status, 'aguardando_pagamento');
+
+  // Card Checkout Pro for 2 pets uses authoritative price_two_pets (59.9)
+  let capturedCardBody: Record<string, unknown> = {};
+  const cardRes = await processCreatePayment(
+    {
+      body: {
+        customerName: 'Bruno Costa',
+        customerEmail: 'bruno@example.com',
+        packageType: 'duo',
+        paymentMethod: 'card',
+        pets: [
+          { name: 'Milo', animalType: 'cat', size: 'small', personality: 'calm' },
+          { name: 'Luna', animalType: 'bird', size: 'small', personality: 'curious' },
+        ],
+      },
+    },
+    {
+      supabaseClient: activeMock.client,
+      mpAccessToken: 'TEST-MP-TOKEN',
+      appUrl: 'https://pixelpetstudio.vercel.app',
+      fetchFn: (async (_url: string | URL | Request, init?: RequestInit) => {
+        capturedCardBody = JSON.parse(String(init?.body || '{}'));
+        return jsonResponse({
+          id: 'pref-123',
+          init_point: 'https://www.mercadopago.com.br/checkout/v1/redirect?pref_id=pref-123',
+        });
+      }) as typeof fetch,
+    }
+  );
+
+  assert.equal(cardRes.statusCode, 200);
+  assert.equal(cardRes.body.totalPrice, 59.9);
+  assert.equal(
+    cardRes.body.checkoutUrl,
+    'https://www.mercadopago.com.br/checkout/v1/redirect?pref_id=pref-123'
+  );
+  assert.equal(capturedCardBody.auto_return, 'approved');
+  const items = capturedCardBody.items as Array<{ unit_price: number }>;
+  assert.equal(items[0].unit_price, 59.9);
+  const backUrls = capturedCardBody.back_urls as Record<string, string>;
+  assert.ok(backUrls.success.includes('payment_return=success'));
+  assert.ok(backUrls.success.includes(String(cardRes.body.orderId)));
+});
+
+test('payments/webhook validates Mercado Pago API + amount and updates Supabase safely', async () => {
+  const mock = createMockSupabase({
+    orders: [
+      {
+        id: 'ord-wh-1',
+        access_token: 'tok-wh-1',
+        status: 'aguardando_pagamento',
+        payment_status: 'pending',
+        total_price: 29.9,
+      },
+      {
+        id: 'ord-wh-underpaid',
+        access_token: 'tok-wh-2',
+        status: 'aguardando_pagamento',
+        payment_status: 'pending',
+        total_price: 49.9,
+      },
+    ],
+  });
+
+  // Non-payment event ignored with HTTP 200
+  const ping = await processPaymentWebhook(
+    { body: { type: 'merchant_order', data: { id: '123' } } },
+    { supabaseClient: mock.client, mpAccessToken: 'TEST-MP-TOKEN' }
+  );
+  assert.equal(ping.statusCode, 200);
+  assert.deepEqual(ping.body, { received: true });
+
+  // Underpaid payment must NOT approve
+  const underpaid = await processPaymentWebhook(
+    { body: { type: 'payment', data: { id: '555001' } } },
+    {
+      supabaseClient: mock.client,
+      mpAccessToken: 'TEST-MP-TOKEN',
+      fetchFn: (async () =>
+        jsonResponse({
+          id: 555001,
+          status: 'approved',
+          transaction_amount: 10.0,
+          external_reference: 'ord-wh-underpaid',
+        })) as typeof fetch,
+    }
+  );
+  assert.equal(underpaid.statusCode, 200);
+  assert.equal(mock.getOrder('ord-wh-underpaid')?.payment_status, 'pending');
+
+  // Valid approved payment updates payment_status='approved' and status='pago'
+  const valid = await processPaymentWebhook(
+    { body: { action: 'payment.updated', data: { id: '555002' } } },
+    {
+      supabaseClient: mock.client,
+      mpAccessToken: 'TEST-MP-TOKEN',
+      fetchFn: (async () =>
+        jsonResponse({
+          id: 555002,
+          status: 'approved',
+          transaction_amount: 29.9,
+          external_reference: 'ord-wh-1',
+          date_approved: '2026-12-08T12:00:00Z',
+        })) as typeof fetch,
+    }
+  );
+  assert.equal(valid.statusCode, 200);
+  assert.equal(mock.getOrder('ord-wh-1')?.payment_status, 'approved');
+  assert.equal(mock.getOrder('ord-wh-1')?.status, 'pago');
+  assert.equal(mock.getOrder('ord-wh-1')?.payment_id, '555002');
+});
+
+test('payments/status validates token and reconciles pending Card payment via external_reference search', async () => {
+  const mock = createMockSupabase({
+    orders: [
+      {
+        id: 'ord-card-1',
+        access_token: 'tok-card-secret',
+        status: 'aguardando_pagamento',
+        payment_status: 'pending',
+        payment_method: 'card',
+        payment_id: null,
+        total_price: 49.9,
+        customer_name: 'Carla Mendes',
+        customer_email: 'carla@example.com',
+        plan_type: '2_pets',
+        pet_name: 'Thor',
+        pet_species: 'dog',
+        pet_size: 'large',
+        pet_personality: 'playful',
+      },
+    ],
+  });
+
+  // Invalid token -> 403
+  const badRes = await processPaymentStatus(
+    { query: { orderId: 'ord-card-1', token: 'bad-token' } },
+    { supabaseClient: mock.client, mpAccessToken: 'TEST-MP-TOKEN' }
+  );
+  assert.equal(badRes.statusCode, 403);
+
+  // Valid token -> reconciles via /v1/payments/search?external_reference=ord-card-1
+  let requestedUrl = '';
+  const okRes = await processPaymentStatus(
+    { query: { orderId: 'ord-card-1', token: 'tok-card-secret' } },
+    {
+      supabaseClient: mock.client,
+      mpAccessToken: 'TEST-MP-TOKEN',
+      fetchFn: (async (url: string | URL | Request) => {
+        requestedUrl = String(url);
+        return jsonResponse({
+          results: [
+            {
+              id: 777888,
+              status: 'approved',
+              transaction_amount: 49.9,
+              external_reference: 'ord-card-1',
+              date_approved: '2026-12-08T12:15:00Z',
+            },
+          ],
+        });
+      }) as typeof fetch,
+    }
+  );
+
+  assert.equal(okRes.statusCode, 200);
+  assert.ok(requestedUrl.includes('/v1/payments/search?external_reference=ord-card-1'));
+  assert.equal(okRes.body.paymentStatus, 'approved');
+  assert.equal(okRes.body.status, 'pago');
+  assert.equal(mock.getOrder('ord-card-1')?.payment_status, 'approved');
+  assert.equal(mock.getOrder('ord-card-1')?.payment_id, '777888');
+});

@@ -45,6 +45,7 @@ type AdminTab = 'orders' | 'settings';
 
 const STATUS_BADGE_CLASSES: Record<HiddenAdminOrderStatus, string> = {
   aguardando_pagamento: 'bg-[#FEF3C7] text-[#92400E] border-[#FDE68A]',
+  pago: 'bg-[#ECFDF5] text-[#047857] border-[#A7F3D0]',
   gerando_sprites: 'bg-[#DBEAFE] text-[#1E40AF] border-[#BFDBFE]',
   pronto: 'bg-[#DCFCE7] text-[#166534] border-[#BBF7D0]',
   enviado: 'bg-[#F3F4F6] text-[#1F2937] border-[#E5E7EB]',
@@ -547,6 +548,29 @@ export default function HiddenAdminDashboard({
                               {order.planType === '2_pets' ? '2 Pets' : '1 Pet'} ·{' '}
                               {new Date(order.createdAtIso).toLocaleDateString('pt-BR')}
                             </p>
+                            {(order.paymentMethod || order.paymentStatus) && (
+                              <p className="text-[11px] text-[#525866] mt-0.5">
+                                {order.paymentMethod === 'card' ? 'Cartão' : 'Pix'} ·{' '}
+                                <span
+                                  className={
+                                    order.paymentStatus === 'approved'
+                                      ? 'font-semibold text-[#166534]'
+                                      : 'text-[#92400E]'
+                                  }
+                                >
+                                  {order.paymentStatus === 'approved'
+                                    ? 'Pago'
+                                    : order.paymentStatus || 'pending'}
+                                </span>
+                                {typeof order.generationAttempts === 'number' &&
+                                  order.generationAttempts > 0 && (
+                                    <span className="text-[#667085]">
+                                      {' '}
+                                      · IA {order.generationAttempts}/{order.maxGenerationAttempts ?? 3}
+                                    </span>
+                                  )}
+                              </p>
+                            )}
                           </td>
 
                           <td className="py-3.5 px-4 min-w-[220px]">

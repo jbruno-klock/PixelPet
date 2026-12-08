@@ -1,10 +1,30 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Check, Download, Eye, EyeOff, Loader2, Package, Pause, Play, RefreshCw } from 'lucide-react';
+import {
+  AlertCircle,
+  Check,
+  CheckCircle2,
+  Clock,
+  Copy,
+  CreditCard,
+  Download,
+  ExternalLink,
+  Eye,
+  EyeOff,
+  Loader2,
+  Lock,
+  Package,
+  Pause,
+  Play,
+  QrCode,
+  RefreshCw,
+  ShieldCheck,
+} from 'lucide-react';
 import { OrderSpriteSimulator } from './OrderSpriteSimulator';
 import { PixelSpriteCanvas } from './PixelSpriteCanvas';
 import { DEFAULT_PALETTES, SECONDARY_DUO_PALETTE } from '../lib/defaults';
 import { extractApiErrorMessage } from '../lib/httpResponse';
 import { formatBRL } from '../lib/pricing';
+import { getSupabaseSessionAccessToken } from '../lib/supabaseAdminService';
 import type { SpritePoseName } from '../lib/pixelRenderer';
 import type {
   CustomActionDef,
@@ -20,6 +40,34 @@ interface OrdersTrackerProps {
   onSelectOrder: (orderId: string) => void;
   onStartNewOrder: () => void;
   onRetryOrder?: (order: Order) => Promise<void>;
+  onCheckPaymentStatus?: (order: Order) => Promise<void>;
+  checkingPaymentOrderId?: string | null;
+}
+
+function isOrderPaymentApproved(order: Order | null | undefined): boolean {
+  if (!order) return false;
+  return order.paymentStatus === 'approved' || order.paymentStatus === 'paid';
+}
+
+function isSafeMercadoPagoUrl(rawUrl: string | undefined): boolean {
+  if (!rawUrl || typeof rawUrl !== 'string') return false;
+  try {
+    const parsed = new URL(rawUrl.trim());
+    if (parsed.protocol !== 'https:') return false;
+    const host = parsed.hostname.toLowerCase();
+    return (
+      host === 'mercadopago.com' ||
+      host.endsWith('.mercadopago.com') ||
+      host === 'mercadopago.com.br' ||
+      host.endsWith('.mercadopago.com.br') ||
+      host === 'mercadolibre.com' ||
+      host.endsWith('.mercadolibre.com') ||
+      host === 'mercadolivre.com.br' ||
+      host.endsWith('.mercadolivre.com.br')
+    );
+  } catch {
+    return false;
+  }
 }
 
 const PIPELINE_STAGES = [
@@ -62,9 +110,12 @@ export function OrdersTracker({
   onSelectOrder,
   onStartNewOrder,
   onRetryOrder,
+  onCheckPaymentStatus,
+  checkingPaymentOrderId,
 }: OrdersTrackerProps) {
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
   const [downloadError, setDownloadError] = useState<string | null>(null);
+  const [copiedPixOrderId, setCopiedPixOrderId] = useState<string | null>(null);
   const [previewBgMode, setPreviewBgMode] = useState<PreviewBgMode>('split');
   const [sheetFilter, setSheetFilter] = useState<SheetFilterMode>('all');
   const [activePetTab, setActivePetTab] = useState<'pet1' | 'pet2'>('pet1');
@@ -76,6 +127,49 @@ export function OrdersTracker({
   const [cycleFrameIdx, setCycleFrameIdx] = useState<number>(0);
 
   const activeOrder = orders.find((o) => o.id === activeOrderId) || orders[0] || null;
+
+  // Automatic 4-second polling while payment is pending
+  useEffect(() => {
+    if (
+      !activeOrder ||
+      !onCheckPaymentStatus ||
+      activeOrder.paymentStatus !== 'pending' ||
+      !activeOrder.accessToken
+    ) {
+      return;
+    }
+
+    const timer = window.setInterval(() => {
+      void onCheckPaymentStatus(activeOrder);
+    }, 4000);
+
+    return () => window.clearInterval(timer);
+  }, [activeOrder?.id, activeOrder?.paymentStatus, activeOrder?.accessToken, onCheckPaymentStatus]);
+
+  const handleCopyPixCode = async (orderId: string, qrCode: string) => {
+    if (!qrCode) return;
+    try {
+      await navigator.clipboard.writeText(qrCode);
+      setCopiedPixOrderId(orderId);
+      window.setTimeout(() => {
+        setCopiedPixOrderId((prev) => (prev === orderId ? null : prev));
+      }, 3000);
+    } catch {
+      // Fallback for non-clipboard contexts
+      const textarea = document.createElement('textarea');
+      textarea.value = qrCode;
+      textarea.style.position = 'fixed';
+      textarea.style.opacity = '0';
+      document.body.appendChild(textarea);
+      textarea.select();
+      document.execCommand('copy');
+      textarea.remove();
+      setCopiedPixOrderId(orderId);
+      window.setTimeout(() => {
+        setCopiedPixOrderId((prev) => (prev === orderId ? null : prev));
+      }, 3000);
+    }
+  };
 
   const activeHdSprites: GeneratedSpriteAsset[] = useMemo(() => {
     if (!activeOrder?.generatedSprites) return [];
@@ -178,10 +272,19 @@ export function OrdersTracker({
       // Omit rawSheets debug previews from ZIP packaging request to keep payload lightweight
       const { rawSheets: _omitRawSheets, ...packageOrder } = order;
       void _omitRawSheets;
+      const adminToken = await getSupabaseSessionAccessToken();
+      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+      if (adminToken) {
+        headers.Authorization = `Bearer ${adminToken}`;
+      }
       const response = await fetch('/api/pipeline/package', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ order: packageOrder }),
+        headers,
+        body: JSON.stringify({
+          orderId: order.id,
+          accessToken: order.accessToken,
+          order: packageOrder,
+        }),
       });
       if (!response.ok) {
         throw new Error(
@@ -295,11 +398,17 @@ export function OrdersTracker({
                   {ord.pets.map((p) => p.name).join(' & ')}
                 </p>
                 <p className="text-xs text-[#525866] mt-1">
-                  {ord.status === 'ready'
-                    ? 'Pronto para download'
-                    : ord.status === 'error'
-                      ? 'Falha na geração'
-                      : `Etapa ${ord.pipelineStep}/5 em andamento`}
+                  {!isOrderPaymentApproved(ord)
+                    ? ord.paymentStatus === 'rejected' ||
+                      ord.paymentStatus === 'cancelled' ||
+                      ord.paymentStatus === 'refunded'
+                      ? 'Pagamento não aprovado'
+                      : 'Aguardando pagamento'
+                    : ord.status === 'ready'
+                      ? 'Pronto para download'
+                      : ord.status === 'error'
+                        ? 'Falha na geração'
+                        : `Etapa ${ord.pipelineStep}/5 em andamento`}
                   {ord.couponCode ? ` · Cupom ${ord.couponCode}` : ''}
                 </p>
               </button>
@@ -329,7 +438,7 @@ export function OrdersTracker({
                 </p>
               </div>
 
-              {activeOrder.status === 'ready' && (
+              {isOrderPaymentApproved(activeOrder) && activeOrder.status === 'ready' && (
                 <button
                   type="button"
                   disabled={downloadingId === activeOrder.id}
@@ -355,92 +464,344 @@ export function OrdersTracker({
               </div>
             )}
 
-            {activeOrder.status === 'error' && (
-              <div
-                role="alert"
-                className="p-4 rounded-xl bg-red-50 border border-red-200 flex flex-wrap items-center justify-between gap-3"
-              >
-                <div>
-                  <p className="text-sm font-semibold text-red-900">
-                    A geração encontrou um erro na fábrica de sprites
-                  </p>
-                  <p className="text-xs text-red-800 mt-0.5">
-                    {activeOrder.errorMessage || 'Tente reprocessar o pedido.'}
-                  </p>
-                </div>
-                {onRetryOrder && (
-                  <button
-                    type="button"
-                    onClick={() => void onRetryOrder(activeOrder)}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-red-700 hover:bg-red-800 rounded-lg"
+            {/* HARD PAYMENT GATE: While paymentStatus !== 'approved', lock Sprite Factory & show Pix / Card Mercado Pago flow */}
+            {!isOrderPaymentApproved(activeOrder) && (
+              <div className="space-y-5">
+                {activeOrder.paymentReturnState === 'success' && (
+                  <div className="p-3.5 rounded-xl bg-[#ECFDF5] border border-[#A7F3D0] text-xs text-[#065F46] flex items-center gap-2.5">
+                    <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+                    <span>
+                      Retorno do Mercado Pago recebido! Estamos confirmando a aprovação do seu pagamento para liberar a produção...
+                    </span>
+                  </div>
+                )}
+
+                {activeOrder.paymentReturnState === 'failure' && (
+                  <div className="p-3.5 rounded-xl bg-[#FEF2F2] border border-[#FECACA] text-xs text-[#991B1B] flex items-center gap-2.5">
+                    <AlertCircle className="w-4 h-4 shrink-0" />
+                    <span>
+                      O pagamento no Mercado Pago não foi finalizado. Você pode tentar novamente abaixo ou gerar um novo pedido.
+                    </span>
+                  </div>
+                )}
+
+                {activeOrder.paymentStatus === 'rejected' ||
+                activeOrder.paymentStatus === 'cancelled' ||
+                activeOrder.paymentStatus === 'refunded' ? (
+                  <div
+                    role="alert"
+                    className="p-6 rounded-2xl bg-[#FEF2F2] border border-[#FECACA] space-y-4"
                   >
-                    <RefreshCw className="w-3.5 h-3.5" />
-                    Reprocessar agora
-                  </button>
+                    <div className="flex items-start gap-3">
+                      <AlertCircle className="w-5 h-5 text-red-600 shrink-0 mt-0.5" />
+                      <div>
+                        <h3 className="text-base font-semibold text-red-900">
+                          Pagamento {activeOrder.paymentStatus === 'refunded' ? 'estornado' : activeOrder.paymentStatus === 'cancelled' ? 'cancelado' : 'recusado'}
+                        </h3>
+                        <p className="text-xs text-red-800 mt-1">
+                          A produção dos sprites permanece bloqueada porque o Mercado Pago não confirmou o pagamento deste pedido.
+                        </p>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={onStartNewOrder}
+                      className="px-4 py-2.5 text-xs font-semibold text-white bg-[#111318] hover:bg-[#272B36] rounded-lg"
+                    >
+                      Tentar novamente com novo pedido
+                    </button>
+                  </div>
+                ) : (
+                  <div className="p-6 rounded-2xl bg-[#F8F9FA] border border-[#E4E6EB] space-y-5">
+                    <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-[#E4E6EB]">
+                      <div className="flex items-center gap-2.5">
+                        <span className="w-8 h-8 rounded-lg bg-[#FEF3C7] text-[#B45309] flex items-center justify-center shrink-0">
+                          {activeOrder.paymentMethod === 'pix' ? (
+                            <QrCode className="w-4 h-4" />
+                          ) : (
+                            <CreditCard className="w-4 h-4" />
+                          )}
+                        </span>
+                        <div>
+                          <p className="text-sm font-semibold text-[#111318] flex items-center gap-2">
+                            <span>Aguardando pagamento...</span>
+                            <Loader2 className="w-3.5 h-3.5 text-[#2563EB] animate-spin" />
+                          </p>
+                          <p className="text-xs text-[#525866]">
+                            A fábrica de sprites é liberada automaticamente assim que o Mercado Pago confirmar.
+                          </p>
+                        </div>
+                      </div>
+                      <span className="font-mono text-base font-semibold text-[#111318] tabular-nums">
+                        {formatBRL(activeOrder.totalAmount)}
+                      </span>
+                    </div>
+
+                    {/* PIX TRANSPARENT VIEW */}
+                    {activeOrder.paymentMethod === 'pix' && (
+                      <div className="grid grid-cols-1 md:grid-cols-12 gap-6 items-center">
+                        <div className="md:col-span-5 flex flex-col items-center">
+                          <div className="p-3 bg-white rounded-xl border border-[#D0D5DD] shadow-sm">
+                            {activeOrder.pix?.qrCodeBase64 ? (
+                              <img
+                                src={`data:image/png;base64,${activeOrder.pix.qrCodeBase64}`}
+                                alt="QR Code Pix Mercado Pago"
+                                className="w-48 h-48 object-contain"
+                              />
+                            ) : (
+                              <div className="w-48 h-48 flex flex-col items-center justify-center text-xs text-[#525866] text-center p-4 bg-[#F8F9FA] rounded-lg">
+                                <QrCode className="w-8 h-8 mb-2 text-[#98A2B3]" />
+                                QR Code Pix indisponível — utilize o código Copia e Cola ou verifique o pagamento.
+                              </div>
+                            )}
+                          </div>
+                          <p className="text-[11px] text-[#525866] mt-2 text-center">
+                            Escaneie pelo app do seu banco
+                          </p>
+                        </div>
+
+                        <div className="md:col-span-7 space-y-3.5">
+                          <div>
+                            <label
+                              htmlFor="pix-copia-cola-box"
+                              className="block text-xs font-semibold text-[#111318] mb-1.5"
+                            >
+                              Pix Copia e Cola
+                            </label>
+                            <textarea
+                              id="pix-copia-cola-box"
+                              readOnly
+                              rows={3}
+                              value={activeOrder.pix?.qrCode || ''}
+                              onFocus={(e) => e.currentTarget.select()}
+                              className="w-full p-2.5 text-[11px] font-mono text-[#111318] bg-white border border-[#D0D5DD] rounded-lg resize-none"
+                            />
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-2.5">
+                            <button
+                              type="button"
+                              disabled={!activeOrder.pix?.qrCode}
+                              onClick={() =>
+                                void handleCopyPixCode(
+                                  activeOrder.id,
+                                  activeOrder.pix?.qrCode || ''
+                                )
+                              }
+                              className={`inline-flex items-center gap-2 px-4 py-2.5 text-xs font-semibold rounded-lg transition-colors ${
+                                copiedPixOrderId === activeOrder.id
+                                  ? 'bg-[#16A34A] text-white'
+                                  : 'bg-[#111318] hover:bg-[#272B36] text-white disabled:opacity-50'
+                              }`}
+                            >
+                              {copiedPixOrderId === activeOrder.id ? (
+                                <>
+                                  <Check className="w-3.5 h-3.5" />
+                                  Código Pix copiado!
+                                </>
+                              ) : (
+                                <>
+                                  <Copy className="w-3.5 h-3.5" />
+                                  Copiar código Pix (Copia e Cola)
+                                </>
+                              )}
+                            </button>
+
+                            {onCheckPaymentStatus && (
+                              <button
+                                type="button"
+                                disabled={checkingPaymentOrderId === activeOrder.id}
+                                onClick={() => void onCheckPaymentStatus(activeOrder)}
+                                className="inline-flex items-center gap-1.5 px-4 py-2.5 text-xs font-semibold text-[#2563EB] bg-white hover:bg-[#EFF6FF] border border-[#2563EB]/30 rounded-lg transition-colors disabled:opacity-60"
+                              >
+                                {checkingPaymentOrderId === activeOrder.id ? (
+                                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                ) : (
+                                  <RefreshCw className="w-3.5 h-3.5" />
+                                )}
+                                Já paguei, verificar agora
+                              </button>
+                            )}
+                          </div>
+
+                          {isSafeMercadoPagoUrl(activeOrder.pix?.ticketUrl) && (
+                            <a
+                              href={activeOrder.pix?.ticketUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1.5 text-xs font-medium text-[#2563EB] hover:underline"
+                            >
+                              Abrir tela de pagamento no Mercado Pago
+                              <ExternalLink className="w-3.5 h-3.5" />
+                            </a>
+                          )}
+
+                          <p className="text-[11px] text-[#525866] flex items-center gap-1.5">
+                            <Clock className="w-3.5 h-3.5 shrink-0" />
+                            Verificação automática ativa a cada 4 segundos.
+                          </p>
+                        </div>
+                      </div>
+                    )}
+
+                    {/* CARD CHECKOUT PRO VIEW */}
+                    {activeOrder.paymentMethod === 'card' && (
+                      <div className="space-y-4">
+                        <p className="text-sm text-[#525866] leading-relaxed">
+                          Clique no botão abaixo para concluir o pagamento no ambiente seguro do <strong>Mercado Pago (Checkout Pro)</strong>. Assim que o cartão for aprovado, você voltará automaticamente para esta página e a fábrica de sprites será liberada.
+                        </p>
+
+                        <div className="flex flex-wrap items-center gap-3">
+                          {isSafeMercadoPagoUrl(activeOrder.checkoutUrl) ? (
+                            <a
+                              href={activeOrder.checkoutUrl}
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-2 px-5 py-3 text-sm font-semibold text-white bg-[#2563EB] hover:bg-[#1D4ED8] rounded-lg transition-colors"
+                            >
+                              <ShieldCheck className="w-4 h-4" />
+                              Ir para pagamento seguro (Mercado Pago)
+                              <ExternalLink className="w-4 h-4" />
+                            </a>
+                          ) : (
+                            <span className="text-xs text-red-700">
+                              Link de pagamento indisponível. Clique em verificar ou crie um novo pedido.
+                            </span>
+                          )}
+
+                          {onCheckPaymentStatus && (
+                            <button
+                              type="button"
+                              disabled={checkingPaymentOrderId === activeOrder.id}
+                              onClick={() => void onCheckPaymentStatus(activeOrder)}
+                              className="inline-flex items-center gap-1.5 px-4 py-3 text-xs font-semibold text-[#111318] bg-white hover:bg-[#F1F3F5] border border-[#D0D5DD] rounded-lg transition-colors disabled:opacity-60"
+                            >
+                              {checkingPaymentOrderId === activeOrder.id ? (
+                                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                              ) : (
+                                <RefreshCw className="w-3.5 h-3.5" />
+                              )}
+                              Já paguei, verificar agora
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    )}
+
+                    <div className="pt-3 border-t border-[#E4E6EB] flex items-center gap-2 text-xs text-[#525866]">
+                      <Lock className="w-3.5 h-3.5 text-[#525866] shrink-0" />
+                      <span>
+                        Fábrica de sprites e download do pacote Windows bloqueados até a confirmação oficial do pagamento.
+                      </span>
+                    </div>
+                  </div>
                 )}
               </div>
             )}
 
-            {/* Real-time 5-step progress tracker */}
-            <div>
-              <div className="flex items-center justify-between gap-3 text-xs text-[#525866] mb-2">
-                <span>
-                  {activeOrder.pipelineStatusMessage || 'Progresso da Fábrica Automática HD'}
-                </span>
-                <span className="font-mono tabular-nums font-semibold text-[#111318] shrink-0">
-                  {Math.min(100, Math.round((activeOrder.pipelineStep / 5) * 100))}%
-                </span>
-              </div>
-              <div className="w-full h-2 bg-[#F1F3F5] rounded-full overflow-hidden mb-5">
-                <div
-                  className="h-full bg-[#2563EB] transition-all duration-500"
-                  style={{ width: `${Math.min(100, (activeOrder.pipelineStep / 5) * 100)}%` }}
-                />
-              </div>
-
-              <ol className="space-y-2.5">
-                {PIPELINE_STAGES.map((stage) => {
-                  const done = activeOrder.pipelineStep >= stage.step;
-                  const current =
-                    activeOrder.pipelineStep === stage.step - 1 &&
-                    activeOrder.status !== 'error';
-                  return (
-                    <li
-                      key={stage.step}
-                      className={`flex items-center gap-3 text-sm ${
-                        done
-                          ? 'text-[#111318] font-medium'
-                          : current
-                            ? 'text-[#2563EB] font-medium'
-                            : 'text-[#98A2B3]'
-                      }`}
-                    >
-                      <span
-                        className={`w-5 h-5 rounded-full flex items-center justify-center text-xs shrink-0 ${
-                          done
-                            ? 'bg-[#16A34A] text-white'
-                            : current
-                              ? 'bg-[#2563EB]/15 text-[#2563EB]'
-                              : 'bg-[#F1F3F5] text-[#98A2B3]'
-                        }`}
-                      >
-                        {done ? (
-                          <Check className="w-3 h-3" />
-                        ) : current ? (
-                          <Loader2 className="w-3 h-3 animate-spin" />
-                        ) : (
-                          stage.step
-                        )}
+            {/* APPROVED PAYMENT: Unlock Sprite Factory Progress & Controls */}
+            {isOrderPaymentApproved(activeOrder) && (
+              <>
+                <div className="p-3.5 rounded-xl bg-[#ECFDF5] border border-[#A7F3D0] flex flex-wrap items-center justify-between gap-2 text-xs text-[#065F46]">
+                  <div className="flex items-center gap-2 font-medium">
+                    <CheckCircle2 className="w-4 h-4 text-[#16A34A] shrink-0" />
+                    <span>Pagamento confirmado! Produção do seu Desktop Pet liberada.</span>
+                  </div>
+                  {typeof activeOrder.generationAttempts === 'number' &&
+                    typeof activeOrder.maxGenerationAttempts === 'number' && (
+                      <span className="font-mono text-[11px] text-[#047857]">
+                        Gerações: {activeOrder.generationAttempts}/{activeOrder.maxGenerationAttempts}
                       </span>
-                      <span>{stage.label}</span>
-                    </li>
-                  );
-                })}
-              </ol>
-            </div>
+                    )}
+                </div>
+
+                {activeOrder.status === 'error' && (
+                  <div
+                    role="alert"
+                    className="p-4 rounded-xl bg-red-50 border border-red-200 flex flex-wrap items-center justify-between gap-3"
+                  >
+                    <div>
+                      <p className="text-sm font-semibold text-red-900">
+                        A geração encontrou um erro na fábrica de sprites
+                      </p>
+                      <p className="text-xs text-red-800 mt-0.5">
+                        {activeOrder.errorMessage || 'Tente reprocessar o pedido.'}
+                      </p>
+                    </div>
+                    {onRetryOrder && (
+                      <button
+                        type="button"
+                        onClick={() => void onRetryOrder(activeOrder)}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-red-700 hover:bg-red-800 rounded-lg"
+                      >
+                        <RefreshCw className="w-3.5 h-3.5" />
+                        Reprocessar agora
+                      </button>
+                    )}
+                  </div>
+                )}
+
+                {/* Real-time 5-step progress tracker */}
+                <div>
+                  <div className="flex items-center justify-between gap-3 text-xs text-[#525866] mb-2">
+                    <span>
+                      {activeOrder.pipelineStatusMessage || 'Progresso da Fábrica Automática HD'}
+                    </span>
+                    <span className="font-mono tabular-nums font-semibold text-[#111318] shrink-0">
+                      {Math.min(100, Math.round((activeOrder.pipelineStep / 5) * 100))}%
+                    </span>
+                  </div>
+                  <div className="w-full h-2 bg-[#F1F3F5] rounded-full overflow-hidden mb-5">
+                    <div
+                      className="h-full bg-[#2563EB] transition-all duration-500"
+                      style={{ width: `${Math.min(100, (activeOrder.pipelineStep / 5) * 100)}%` }}
+                    />
+                  </div>
+
+                  <ol className="space-y-2.5">
+                    {PIPELINE_STAGES.map((stage) => {
+                      const done = activeOrder.pipelineStep >= stage.step;
+                      const current =
+                        activeOrder.pipelineStep === stage.step - 1 &&
+                        activeOrder.status !== 'error';
+                      return (
+                        <li
+                          key={stage.step}
+                          className={`flex items-center gap-3 text-sm ${
+                            done
+                              ? 'text-[#111318] font-medium'
+                              : current
+                                ? 'text-[#2563EB] font-medium'
+                                : 'text-[#98A2B3]'
+                          }`}
+                        >
+                          <span
+                            className={`w-5 h-5 rounded-full flex items-center justify-center text-xs shrink-0 ${
+                              done
+                                ? 'bg-[#16A34A] text-white'
+                                : current
+                                  ? 'bg-[#2563EB]/15 text-[#2563EB]'
+                                  : 'bg-[#F1F3F5] text-[#98A2B3]'
+                            }`}
+                          >
+                            {done ? (
+                              <Check className="w-3 h-3" />
+                            ) : current ? (
+                              <Loader2 className="w-3 h-3 animate-spin" />
+                            ) : (
+                              stage.step
+                            )}
+                          </span>
+                          <span>{stage.label}</span>
+                        </li>
+                      );
+                    })}
+                  </ol>
+                </div>
+              </>
+            )}
 
             {/* AI Character Sheet + Extracted Palette */}
-            {activeOrder.characterSheet && (
+            {isOrderPaymentApproved(activeOrder) && activeOrder.characterSheet && (
               <div className="pt-5 border-t border-[#E4E6EB] space-y-3">
                 <h3 className="text-sm font-semibold text-[#111318]">
                   Character Sheet gerado pela IA
@@ -520,7 +881,7 @@ export function OrdersTracker({
             )}
 
             {/* Real Generated HD Sprites Preview (Dark + Light Cutout Verification) */}
-            {hasHdSprites && inspectedSprite && (
+            {isOrderPaymentApproved(activeOrder) && hasHdSprites && inspectedSprite && (
               <div className="pt-5 border-t border-[#E4E6EB] space-y-5">
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div>
@@ -906,7 +1267,7 @@ export function OrdersTracker({
             )}
 
             {/* Legacy Fallback Preview (only for archived orders without generatedSprites) */}
-            {!hasHdSprites && activeOrder.status === 'ready' && (
+            {isOrderPaymentApproved(activeOrder) && !hasHdSprites && activeOrder.status === 'ready' && (
               <div className="pt-5 border-t border-[#E4E6EB] space-y-3">
                 <div className="flex items-center justify-between">
                   <h3 className="text-sm font-semibold text-[#111318]">

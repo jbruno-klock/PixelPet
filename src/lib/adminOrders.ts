@@ -17,6 +17,7 @@ export const HIDDEN_ADMIN_STATUSES: Array<{
   label: string;
 }> = [
   { value: 'aguardando_pagamento', label: 'Aguardando pagamento' },
+  { value: 'pago', label: 'Pago' },
   { value: 'gerando_sprites', label: 'Gerando sprites' },
   { value: 'pronto', label: 'Pronto' },
   { value: 'enviado', label: 'Enviado' },
@@ -43,6 +44,10 @@ export function normalizeAdminOrderStatus(raw: unknown): HiddenAdminOrderStatus 
     case 'awaiting_payment':
     case 'queued':
       return 'aguardando_pagamento';
+    case 'pago':
+    case 'paid':
+    case 'approved':
+      return 'pago';
     case 'gerando_sprites':
     case 'analyzing':
     case 'generating':
@@ -212,6 +217,18 @@ export function normalizeSupabaseOrderRow(row: Record<string, unknown>): HiddenA
     status: normalizeAdminOrderStatus(row.status),
     adminNotes: String(row.admin_notes || '').trim(),
     createdAtIso,
+    paymentStatus: row.payment_status ? String(row.payment_status).trim().toLowerCase() : undefined,
+    paymentMethod: row.payment_method ? String(row.payment_method).trim().toLowerCase() : undefined,
+    paymentId: row.payment_id ? String(row.payment_id).trim() : null,
+    paidAt: row.paid_at ? String(row.paid_at) : null,
+    generationAttempts:
+      row.generation_attempts !== undefined && row.generation_attempts !== null
+        ? Number(row.generation_attempts)
+        : undefined,
+    maxGenerationAttempts:
+      row.max_generation_attempts !== undefined && row.max_generation_attempts !== null
+        ? Number(row.max_generation_attempts)
+        : undefined,
   };
 }
 
@@ -227,7 +244,11 @@ export function computeHiddenAdminMetrics(
   let monthlyRevenue = 0;
 
   for (const order of orders) {
-    if (order.status === 'aguardando_pagamento' || order.status === 'gerando_sprites') {
+    if (
+      order.status === 'aguardando_pagamento' ||
+      order.status === 'pago' ||
+      order.status === 'gerando_sprites'
+    ) {
       pendingOrders += 1;
     }
 

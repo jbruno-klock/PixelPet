@@ -24,6 +24,10 @@ import {
   parseRequestBody,
   sanitizePalette,
 } from '../_lib/defaults.js';
+import {
+  assertOrderAuthorizedForPipeline,
+  markOrderStatusReady,
+} from '../_lib/orderGuard.js';
 import type {
   ApiRequest,
   ApiResponse,
@@ -278,14 +282,37 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
 
   try {
     const parsedBody = parseRequestBody(req.body);
-    const { order } = parsedBody as { order?: BackendOrderInput };
+    const { orderId, accessToken, order } = parsedBody as {
+      orderId?: string;
+      accessToken?: string;
+      order?: BackendOrderInput;
+    };
     if (!order || !Array.isArray(order.pets) || order.pets.length === 0) {
       res.setHeader('Content-Type', 'application/json; charset=utf-8');
       res.status(400).json({ error: 'Pedido inválido para empacotamento.' });
       return;
     }
 
+    const effectiveOrderId =
+      typeof orderId === 'string' && orderId.trim().length > 0 ? orderId.trim() : order.id;
+
+    // HARD PAYMENT GUARD: Must authorize before building & returning the Windows ZIP package
+    const auth = await assertOrderAuthorizedForPipeline(req, effectiveOrderId, accessToken, {
+      isNewRun: false,
+    });
+    if (!auth.authorized) {
+      res.setHeader('Content-Type', 'application/json; charset=utf-8');
+      res.status(auth.statusCode).json({
+        error: auth.error || 'Acesso não autorizado para empacotar este pedido.',
+      });
+      return;
+    }
+
     const zipBuffer = await buildOrderZipBuffer(order);
+    if (auth.order?.id) {
+      await markOrderStatusReady(auth.order.id);
+    }
+
     const pet1 = order.pets[0];
     const safeName =
       (pet1.name || 'PixelPet').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 24) || 'PixelPet';

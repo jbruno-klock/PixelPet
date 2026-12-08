@@ -107,18 +107,26 @@ export async function fetchPublicStoreSettingsFromSupabase(): Promise<
 }
 
 /**
- * 2. Checkout: Upload pet photos to private bucket "pet-photos" and INSERT into "orders"
- *    IMPORTANT: Never chain .select() after .insert(), as visitors do not have SELECT permission on "orders".
+ * Return current Supabase Auth JWT if an admin is logged in (otherwise null).
  */
-export async function submitPublicOrderToSupabase(input: {
-  customerName: string;
-  customerEmail: string;
-  customerWhatsapp: string;
-  packageType: PackageType;
-  totalPrice: number;
-  pets: PetConfigInput[];
-  photos: Array<{ dataUrl: string; mimeType: string }>;
-}): Promise<{ ok: boolean; photoPaths: string[]; error?: string; notConfigured?: boolean }> {
+export async function getSupabaseSessionAccessToken(): Promise<string | null> {
+  if (!supabase || !isSupabaseConfigured) return null;
+  try {
+    const { data, error } = await supabase.auth.getSession();
+    if (error || !data.session?.access_token) return null;
+    return data.session.access_token;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * 2A. Checkout: Upload pet photos ONLY to private bucket "pet-photos".
+ *     Order creation & pricing happen exclusively on the server via POST /api/payments/create.
+ */
+export async function uploadPetPhotosToSupabase(
+  photos: Array<{ dataUrl: string; mimeType: string }>
+): Promise<{ ok: boolean; photoPaths: string[]; error?: string; notConfigured?: boolean }> {
   if (!supabase || !isSupabaseConfigured) {
     return {
       ok: false,
@@ -132,8 +140,8 @@ export async function submitPublicOrderToSupabase(input: {
     const folderId = generateUniqueFolderId();
     const uploadedPaths: string[] = [];
 
-    for (let index = 0; index < input.photos.length; index++) {
-      const photo = input.photos[index];
+    for (let index = 0; index < photos.length; index++) {
+      const photo = photos[index];
       const blob = dataUrlToJpegBlob(photo.dataUrl, 'image/jpeg');
       const uniquePath = `${folderId}/${Date.now()}-${index}.jpg`;
 
@@ -153,6 +161,37 @@ export async function submitPublicOrderToSupabase(input: {
       uploadedPaths.push(uploadData.path);
     }
 
+    return { ok: true, photoPaths: uploadedPaths };
+  } catch (err) {
+    return {
+      ok: false,
+      photoPaths: [],
+      error: err instanceof Error ? err.message : 'Erro inesperado ao enviar fotos do pet.',
+    };
+  }
+}
+
+/**
+ * 2B. Legacy helper kept for compatibility (checkout now uses uploadPetPhotosToSupabase + POST /api/payments/create)
+ */
+export async function submitPublicOrderToSupabase(input: {
+  customerName: string;
+  customerEmail: string;
+  customerWhatsapp: string;
+  packageType: PackageType;
+  totalPrice: number;
+  pets: PetConfigInput[];
+  photos: Array<{ dataUrl: string; mimeType: string }>;
+}): Promise<{ ok: boolean; photoPaths: string[]; error?: string; notConfigured?: boolean }> {
+  const uploadRes = await uploadPetPhotosToSupabase(input.photos);
+  if (!uploadRes.ok) {
+    return uploadRes;
+  }
+
+  try {
+    if (!supabase) {
+      return { ok: false, photoPaths: [], notConfigured: true, error: getMissingEnvMessage() };
+    }
     const insertPayload = buildSupabaseOrderInsertPayload({
       customerName: input.customerName,
       customerEmail: input.customerEmail,
@@ -160,17 +199,16 @@ export async function submitPublicOrderToSupabase(input: {
       packageType: input.packageType,
       totalPrice: input.totalPrice,
       pets: input.pets,
-      photoPaths: uploadedPaths,
+      photoPaths: uploadRes.photoPaths,
     });
 
-    // Strictly INSERT without .select() (visitors do not have SELECT RLS on "orders")
     const { error: insertError } = await supabase.from('orders').insert(insertPayload);
 
     if (insertError) {
       throw new Error(insertError.message || 'Erro ao registrar pedido no banco de dados.');
     }
 
-    return { ok: true, photoPaths: uploadedPaths };
+    return { ok: true, photoPaths: uploadRes.photoPaths };
   } catch (err) {
     return {
       ok: false,

@@ -12,6 +12,11 @@ import {
   formatPipelineErrorResponse,
 } from '../_lib/geminiRetry.js';
 import {
+  assertOrderAuthorizedForPipeline,
+  downloadOrderPhotosFromStorage,
+  markOrderStatusReady,
+} from '../_lib/orderGuard.js';
+import {
   TARGET_BOTTOM_Y,
   TARGET_FRAME_HEIGHT,
   TARGET_FRAME_WIDTH,
@@ -94,6 +99,9 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
   try {
     const parsedBody = parseRequestBody(req.body);
     const {
+      orderId,
+      accessToken,
+      isFinalSheet,
       sheet,
       pet,
       characterSheet,
@@ -105,6 +113,9 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
       anchorSheetBase64,
       anchorSheetMimeType,
     } = parsedBody as {
+      orderId?: string;
+      accessToken?: string;
+      isFinalSheet?: boolean;
       sheet?: SpriteSheetKind;
       pet?: BackendPetInput;
       characterSheet?: string;
@@ -136,6 +147,19 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
       res.status(400).json({
         error:
           'A folha principal (anchorSheetBase64) é obrigatória como âncora visual para gerar a Folha 2 e a Folha 3.',
+      });
+      return;
+    }
+
+    // HARD PAYMENT GUARD: Must run BEFORE any Gemini image generation call
+    const auth = await assertOrderAuthorizedForPipeline(req, orderId, accessToken, {
+      isNewRun: false,
+    });
+    if (!auth.authorized) {
+      res.status(auth.statusCode).json({
+        error: auth.error || 'Acesso não autorizado para gerar sprites deste pedido.',
+        stage: stageLabel,
+        retryable: false,
       });
       return;
     }
@@ -215,9 +239,10 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
     }
 
     // Attach client pet reference photos (up to 3 for Sheet 1, 1 supplementary for Sheet 2/3)
+    const photoLimit = sheet === 'primary' ? 3 : 1;
+    let attachedClientPhotos = 0;
     if (Array.isArray(photos)) {
-      const limit = sheet === 'primary' ? 3 : 1;
-      for (const photo of photos.slice(0, limit)) {
+      for (const photo of photos.slice(0, photoLimit)) {
         if (
           photo &&
           typeof photo.mimeType === 'string' &&
@@ -232,7 +257,20 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
               data: photo.base64,
             },
           });
+          attachedClientPhotos++;
         }
+      }
+    }
+
+    if (attachedClientPhotos === 0 && auth.order?.photo_paths?.length) {
+      const storedPhotos = await downloadOrderPhotosFromStorage(auth.order.photo_paths, photoLimit);
+      for (const photo of storedPhotos) {
+        parts.push({
+          inlineData: {
+            mimeType: photo.mimeType,
+            data: photo.base64,
+          },
+        });
       }
     }
 
@@ -301,6 +339,11 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
     // Compact JPEG preview of the uncropped original sheet (also serves as Sheet 1 visual anchor for Sheets 2 & 3)
     const compactRaw = createCompactAnchorJpeg(rawSheetBuffer, 1024);
     const rawSheetDataUrl = `data:${compactRaw.mimeType};base64,${compactRaw.base64}`;
+
+    // Mark order status as "pronto" in Supabase once the final sheet of the order succeeds
+    if (isFinalSheet === true && auth.order?.id) {
+      await markOrderStatusReady(auth.order.id);
+    }
 
     res.status(200).json({
       sheet,

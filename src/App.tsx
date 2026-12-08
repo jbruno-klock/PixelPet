@@ -24,14 +24,21 @@ import { parseApiJsonResponse } from './lib/httpResponse';
 import { isSupabaseConfigured, supabaseConfigError } from './lib/supabaseClient';
 import {
   fetchPublicStoreSettingsFromSupabase,
-  submitPublicOrderToSupabase,
+  getSupabaseSessionAccessToken,
+  uploadPetPhotosToSupabase,
 } from './lib/supabaseAdminService';
 import type {
+  AnimalTypeId,
   CustomActionDef,
   GeneratedSpriteAsset,
   HiddenAdminQuickSettings,
   Order,
+  PaymentStatus,
+  PersonalityId,
+  PetConfigInput,
   PetPalette,
+  PetSizeId,
+  PixPaymentInfo,
   RawSpriteSheetPreview,
   SpeciesProfile,
   SpritePipelineMetrics,
@@ -41,9 +48,176 @@ import type {
 
 type PublicView = 'home' | 'configurator' | 'orders';
 
+const TRACKED_ORDERS_STORAGE_KEY = 'pixelpet_tracked_orders_v1';
+
+interface PaymentStatusApiResponse {
+  orderId?: string;
+  status?: string;
+  paymentStatus?: string;
+  paymentMethod?: string;
+  totalPrice?: number;
+  paidAt?: string | null;
+  generationAttempts?: number;
+  maxGenerationAttempts?: number;
+  orderSummary?: {
+    customerName?: string;
+    customerEmail?: string;
+    planType?: string;
+    petName?: string;
+    petSpecies?: string;
+    petSize?: string;
+    petPersonality?: string;
+    petNotes?: string;
+    secondPetName?: string | null;
+    secondPetSpecies?: string | null;
+    secondPetPersonality?: string | null;
+    secondPetNotes?: string | null;
+    createdAt?: string | null;
+  };
+  error?: string;
+}
+
 function generateOrderNumber(): string {
   const num = Math.floor(1000 + Math.random() * 9000);
   return `PP-${new Date().getFullYear()}-${num}`;
+}
+
+function mapSpeciesToAnimalType(rawSpecies?: string | null): AnimalTypeId {
+  const s = String(rawSpecies || '').trim().toLowerCase();
+  if (s === 'dog' || s.includes('cachorro') || s.includes('cão') || s.includes('cao')) return 'cachorro';
+  if (s === 'cat' || s.includes('gato')) return 'gato';
+  if (s === 'bird' || s.includes('ave') || s.includes('pássaro') || s.includes('passaro')) return 'passaro';
+  if (s === 'fish' || s.includes('peixe') || s.includes('aquát') || s.includes('aquat')) return 'peixe';
+  if (s === 'reptile' || s.includes('réptil') || s.includes('reptil') || s.includes('cobra') || s.includes('tartaruga')) return 'reptil';
+  if (s === 'rabbit' || s.includes('coelho')) return 'coelho';
+  if (s.includes('hamster') || s.includes('roedor')) return 'hamster';
+  return 'outro';
+}
+
+function normalizeClientPaymentStatus(raw?: string | null): PaymentStatus {
+  const v = String(raw || '').trim().toLowerCase();
+  if (v === 'approved' || v === 'paid') return 'approved';
+  if (v === 'rejected') return 'rejected';
+  if (v === 'cancelled') return 'cancelled';
+  if (v === 'refunded') return 'refunded';
+  return 'pending';
+}
+
+function normalizeClientPetSize(raw?: string | null): PetSizeId {
+  const v = String(raw || '').trim().toLowerCase();
+  if (v === 'small' || v === 'pequeno') return 'pequeno';
+  if (v === 'large' || v === 'grande') return 'grande';
+  return 'medio';
+}
+
+function normalizeClientPersonality(raw?: string | null): PersonalityId {
+  const v = String(raw || '').trim().toLowerCase();
+  if (v === 'brabo' || v === 'angry') return 'brabo';
+  if (v === 'eletrico' || v === 'elétrico' || v === 'playful') return 'eletrico';
+  if (v === 'dorminhoco' || v === 'lazy' || v === 'preguicoso') return 'dorminhoco';
+  if (v === 'personalizado' || v === 'custom') return 'personalizado';
+  return 'carinhoso';
+}
+
+function loadTrackedOrdersFromStorage(): Order[] {
+  try {
+    const raw = window.localStorage.getItem(TRACKED_ORDERS_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter(
+      (item): item is Order =>
+        Boolean(item) &&
+        typeof item === 'object' &&
+        typeof (item as Order).id === 'string' &&
+        Array.isArray((item as Order).pets) &&
+        (item as Order).pets.length > 0
+    );
+  } catch {
+    return [];
+  }
+}
+
+function saveTrackedOrdersToStorage(orders: Order[]): void {
+  try {
+    const compact = orders.slice(0, 20).map((o) => ({
+      ...o,
+      generatedSprites: undefined,
+      rawSheets: undefined,
+      photoUrls: undefined,
+    }));
+    window.localStorage.setItem(TRACKED_ORDERS_STORAGE_KEY, JSON.stringify(compact));
+  } catch {
+    // Ignore localStorage quota or private browsing errors
+  }
+}
+
+function buildOrderFromStatusResponse(
+  orderId: string,
+  accessToken: string,
+  data: PaymentStatusApiResponse,
+  paymentReturnState?: 'success' | 'pending' | 'failure' | null
+): Order {
+  const summary = data.orderSummary || {};
+  const isDuo = summary.planType === '2_pets' || Boolean(summary.secondPetName);
+  const animal1 = mapSpeciesToAnimalType(summary.petSpecies);
+  const pets: PetConfigInput[] = [
+    {
+      name: summary.petName || 'Seu Pet',
+      animalType: animal1,
+      customAnimalLabel: animal1 === 'outro' ? summary.petSpecies || '' : undefined,
+      size: normalizeClientPetSize(summary.petSize),
+      personality: normalizeClientPersonality(summary.petPersonality),
+      accessories: [],
+      customDescription: summary.petNotes || '',
+      photoCount: 1,
+    },
+  ];
+  if (isDuo && summary.secondPetName) {
+    const animal2 = mapSpeciesToAnimalType(summary.secondPetSpecies);
+    pets.push({
+      name: summary.secondPetName,
+      animalType: animal2,
+      customAnimalLabel: animal2 === 'outro' ? summary.secondPetSpecies || '' : undefined,
+      size: 'medio',
+      personality: normalizeClientPersonality(summary.secondPetPersonality),
+      accessories: [],
+      customDescription: summary.secondPetNotes || '',
+      photoCount: 1,
+    });
+  }
+
+  const totalPrice = Number(data.totalPrice ?? 0);
+  const paymentStatus = normalizeClientPaymentStatus(data.paymentStatus);
+  const shortCode = orderId.slice(-6).toUpperCase();
+
+  return {
+    id: orderId,
+    orderNumber: `PP-${shortCode}`,
+    accessToken,
+    userId: 'guest_session',
+    customerName: summary.customerName || 'Cliente',
+    customerEmail: summary.customerEmail || '',
+    packageType: isDuo ? 'duo' : 'individual',
+    pets,
+    toys: [],
+    paymentMethod: data.paymentMethod === 'card' ? 'card' : 'pix',
+    paymentStatus,
+    paidAt: data.paidAt || null,
+    generationAttempts: data.generationAttempts ?? 0,
+    maxGenerationAttempts: data.maxGenerationAttempts ?? 3,
+    paymentReturnState: paymentReturnState ?? undefined,
+    status: 'queued',
+    pipelineStep: 0,
+    subtotal: totalPrice,
+    discountAmount: 0,
+    pixDiscountAmount: 0,
+    totalAmount: totalPrice,
+    palette: DEFAULT_PALETTES[animal1],
+    secondaryPalette: isDuo ? SECONDARY_DUO_PALETTE : undefined,
+    createdAtIso: summary.createdAt || new Date().toISOString(),
+    isLocalDemo: true,
+  };
 }
 
 function PixelPetApp() {
@@ -56,14 +230,25 @@ function PixelPetApp() {
   const [storeConfig, setStoreConfig] = useState<StoreConfig>(DEFAULT_STORE_CONFIG);
   const [user, setUser] = useState<User | null>(null);
 
-  const [userOrders, setUserOrders] = useState<Order[]>([]);
-  const [activeOrderId, setActiveOrderId] = useState<string | null>(null);
+  const [userOrders, setUserOrders] = useState<Order[]>(() => loadTrackedOrdersFromStorage());
+  const [activeOrderId, setActiveOrderId] = useState<string | null>(
+    () => loadTrackedOrdersFromStorage()[0]?.id || null
+  );
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [checkoutError, setCheckoutError] = useState<string | null>(null);
+  const [checkingPaymentOrderId, setCheckingPaymentOrderId] = useState<string | null>(null);
 
   // Discreet 5-click shortcut detector on the footer brand name (navigation only, still requires login)
   const footerShortcutRef = useRef(createRapidClickDetector(5, 2500));
   const orderPhotosRef = useRef<Map<string, Array<{ mimeType: string; base64: string }>>>(new Map());
+  const ordersRef = useRef<Order[]>(userOrders);
+  const startedPipelineOrderIdsRef = useRef<Set<string>>(new Set());
+  const checkingPaymentRef = useRef<Set<string>>(new Set());
+
+  useEffect(() => {
+    ordersRef.current = userOrders;
+    saveTrackedOrdersToStorage(userOrders);
+  }, [userOrders]);
 
   // Sync hidden route with browser pathname / hash navigation
   useEffect(() => {
@@ -121,8 +306,9 @@ function PixelPetApp() {
         try {
           const cloudOrders = await listUserOrders(nextUser.uid);
           setUserOrders((prev) => {
-            const localOnly = prev.filter((o) => o.isLocalDemo);
-            return [...localOnly, ...cloudOrders];
+            const seen = new Set(prev.map((o) => o.id));
+            const uniqueCloud = cloudOrders.filter((o) => !seen.has(o.id));
+            return [...prev, ...uniqueCloud];
           });
         } catch (err) {
           console.warn('Unable to load user orders:', err);
@@ -160,74 +346,94 @@ function PixelPetApp() {
     }
   };
 
-  const runAiGenerationPipeline = async (
-    order: Order,
-    photos: Array<{ mimeType: string; base64: string }>,
-    isCloud: boolean
-  ) => {
-    const patchLocal = (updates: Partial<Order>) => {
-      setUserOrders((prev) => prev.map((o) => (o.id === order.id ? { ...o, ...updates } : o)));
-    };
-
-    const effectivePhotos =
-      photos.length > 0 ? photos : orderPhotosRef.current.get(order.id) || [];
-    if (photos.length > 0) {
-      orderPhotosRef.current.set(order.id, photos);
-    }
-
-    type SheetApiResponse = {
-      sheet: SpriteSheetKind;
-      model?: string;
-      expectedCount?: number;
-      anchorSheetBase64?: string;
-      anchorSheetMimeType?: string;
-      rawSheetDataUrl?: string;
-      sprites?: GeneratedSpriteAsset[];
-      metrics?: SpritePipelineMetrics;
-      error?: string;
-    };
-
-    const sheetMetaLabel = (sheet: SpriteSheetKind): string => {
-      if (sheet === 'primary') return 'Folha 1 — Base & Caminhada (Âncora)';
-      if (sheet === 'secondary') return 'Folha 2 — Corrida, Sono & Física';
-      return 'Folha 3 — Ações, Personalidade & Interação';
-    };
-
-    const makeRawPreview = (res: SheetApiResponse): RawSpriteSheetPreview | null => {
-      if (!res.rawSheetDataUrl) return null;
-      return {
-        sheet: res.sheet,
-        label: sheetMetaLabel(res.sheet),
-        dataUrl: res.rawSheetDataUrl,
-        model: res.model,
-        detectedIslands: res.metrics?.detectedIslands,
-        expectedCount: res.expectedCount,
-        detectedBgHex: res.metrics?.detectedBgHex,
+  const runAiGenerationPipeline = useCallback(
+    async (
+      order: Order,
+      photos: Array<{ mimeType: string; base64: string }>,
+      isCloud: boolean
+    ) => {
+      const patchLocal = (updates: Partial<Order>) => {
+        setUserOrders((prev) => prev.map((o) => (o.id === order.id ? { ...o, ...updates } : o)));
       };
-    };
 
-    try {
-      // Etapa 1: Análise multimodal das fotos + paleta fiel
-      patchLocal({
-        status: 'analyzing',
-        pipelineStep: 1,
-        pipelineStatusMessage: 'Analisando fotos e extraindo paleta de cores fiel do pet...',
-        errorMessage: undefined,
-      });
-      if (isCloud) {
-        await updateCloudOrderPipeline(order.id, { status: 'analyzing', pipelineStep: 1 });
+      const adminToken = await getSupabaseSessionAccessToken();
+      const isApproved = order.paymentStatus === 'approved' || order.paymentStatus === 'paid';
+      if (!adminToken && !isApproved) {
+        patchLocal({
+          errorMessage: 'Pagamento ainda não confirmado. Conclua o pagamento antes de gerar o seu PixelPet.',
+        });
+        return;
       }
 
-      const analyzeRes = await fetch('/api/pipeline/analyze', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          packageType: order.packageType,
-          pets: order.pets,
-          toys: order.toys,
-          photos: effectivePhotos,
-        }),
-      });
+      const authHeaders: Record<string, string> = {
+        'Content-Type': 'application/json',
+        ...(adminToken ? { Authorization: `Bearer ${adminToken}` } : {}),
+      };
+      const orderAuthPayload = {
+        orderId: order.id,
+        accessToken: order.accessToken || '',
+      };
+
+      const effectivePhotos =
+        photos.length > 0 ? photos : orderPhotosRef.current.get(order.id) || [];
+      if (photos.length > 0) {
+        orderPhotosRef.current.set(order.id, photos);
+      }
+
+      type SheetApiResponse = {
+        sheet: SpriteSheetKind;
+        model?: string;
+        expectedCount?: number;
+        anchorSheetBase64?: string;
+        anchorSheetMimeType?: string;
+        rawSheetDataUrl?: string;
+        sprites?: GeneratedSpriteAsset[];
+        metrics?: SpritePipelineMetrics;
+        error?: string;
+      };
+
+      const sheetMetaLabel = (sheet: SpriteSheetKind): string => {
+        if (sheet === 'primary') return 'Folha 1 — Base & Caminhada (Âncora)';
+        if (sheet === 'secondary') return 'Folha 2 — Corrida, Sono & Física';
+        return 'Folha 3 — Ações, Personalidade & Interação';
+      };
+
+      const makeRawPreview = (res: SheetApiResponse): RawSpriteSheetPreview | null => {
+        if (!res.rawSheetDataUrl) return null;
+        return {
+          sheet: res.sheet,
+          label: sheetMetaLabel(res.sheet),
+          dataUrl: res.rawSheetDataUrl,
+          model: res.model,
+          detectedIslands: res.metrics?.detectedIslands,
+          expectedCount: res.expectedCount,
+          detectedBgHex: res.metrics?.detectedBgHex,
+        };
+      };
+
+      try {
+        // Etapa 1: Análise multimodal das fotos + paleta fiel
+        patchLocal({
+          status: 'analyzing',
+          pipelineStep: 1,
+          pipelineStatusMessage: 'Analisando fotos e extraindo paleta de cores fiel do pet...',
+          errorMessage: undefined,
+        });
+        if (isCloud) {
+          await updateCloudOrderPipeline(order.id, { status: 'analyzing', pipelineStep: 1 });
+        }
+
+        const analyzeRes = await fetch('/api/pipeline/analyze', {
+          method: 'POST',
+          headers: authHeaders,
+          body: JSON.stringify({
+            ...orderAuthPayload,
+            packageType: order.packageType,
+            pets: order.pets,
+            toys: order.toys,
+            photos: effectivePhotos,
+          }),
+        });
 
       const analyzeBody = await parseApiJsonResponse<{
         characterSheet?: string;
@@ -295,8 +501,9 @@ function PixelPetApp() {
 
       const primaryRes = await fetch('/api/pipeline/generate-sheet', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: authHeaders,
         body: JSON.stringify({
+          ...orderAuthPayload,
           sheet: 'primary',
           pet: order.pets[0],
           characterSheet,
@@ -339,8 +546,9 @@ function PixelPetApp() {
 
       const secondaryRes = await fetch('/api/pipeline/generate-sheet', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: authHeaders,
         body: JSON.stringify({
+          ...orderAuthPayload,
           sheet: 'secondary',
           pet: order.pets[0],
           characterSheet,
@@ -391,11 +599,14 @@ function PixelPetApp() {
         await updateCloudOrderPipeline(order.id, { status: 'packaging', pipelineStep: 4 });
       }
 
+      const isSinglePetFinal = order.packageType !== 'duo' || !order.pets[1];
       const tertiaryRes = await fetch('/api/pipeline/generate-sheet', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: authHeaders,
         body: JSON.stringify({
+          ...orderAuthPayload,
           sheet: 'tertiary',
+          isFinalSheet: isSinglePetFinal,
           pet: order.pets[0],
           characterSheet,
           palette: palette1,
@@ -442,8 +653,9 @@ function PixelPetApp() {
 
         const pet2PrimaryRes = await fetch('/api/pipeline/generate-sheet', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: authHeaders,
           body: JSON.stringify({
+            ...orderAuthPayload,
             sheet: 'primary',
             pet: order.pets[1],
             characterSheet,
@@ -470,8 +682,9 @@ function PixelPetApp() {
 
           const pet2SecondaryRes = await fetch('/api/pipeline/generate-sheet', {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers: authHeaders,
             body: JSON.stringify({
+              ...orderAuthPayload,
               sheet: 'secondary',
               pet: order.pets[1],
               characterSheet,
@@ -501,9 +714,11 @@ function PixelPetApp() {
 
           const pet2TertiaryRes = await fetch('/api/pipeline/generate-sheet', {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers: authHeaders,
             body: JSON.stringify({
+              ...orderAuthPayload,
               sheet: 'tertiary',
+              isFinalSheet: true,
               pet: order.pets[1],
               characterSheet,
               palette: palette2,
@@ -555,18 +770,159 @@ function PixelPetApp() {
       if (isCloud) {
         await updateCloudOrderPipeline(order.id, { status: 'ready', pipelineStep: 5 });
       }
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Erro inesperado no pipeline.';
-      patchLocal({ status: 'error', errorMessage: msg, pipelineStatusMessage: undefined });
-      if (isCloud) {
-        await updateCloudOrderPipeline(order.id, {
-          status: 'error',
-          pipelineStep: 1,
-          errorMessage: msg,
-        });
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Erro inesperado no pipeline.';
+        patchLocal({ status: 'error', errorMessage: msg, pipelineStatusMessage: undefined });
+        if (isCloud) {
+          await updateCloudOrderPipeline(order.id, {
+            status: 'error',
+            pipelineStep: 1,
+            errorMessage: msg,
+          });
+        }
       }
+    },
+    []
+  );
+
+  const verifyOrderPaymentStatus = useCallback(
+    async (
+      orderId: string,
+      accessToken: string,
+      paymentReturnState?: 'success' | 'pending' | 'failure' | null
+    ) => {
+      if (!orderId || checkingPaymentRef.current.has(orderId)) return;
+      checkingPaymentRef.current.add(orderId);
+      setCheckingPaymentOrderId(orderId);
+
+      try {
+        const adminToken = await getSupabaseSessionAccessToken();
+        const headers: Record<string, string> = adminToken
+          ? { Authorization: `Bearer ${adminToken}` }
+          : {};
+
+        const query = `orderId=${encodeURIComponent(orderId)}&token=${encodeURIComponent(accessToken || '')}`;
+        const res = await fetch(`/api/payments/status?${query}`, {
+          method: 'GET',
+          headers,
+        });
+        const data = await parseApiJsonResponse<PaymentStatusApiResponse>(
+          res,
+          'Não foi possível verificar o status do pagamento.'
+        );
+
+        const nextPaymentStatus = normalizeClientPaymentStatus(data.paymentStatus);
+        const existing = ordersRef.current.find((o) => o.id === orderId);
+
+        let mergedOrder: Order;
+        if (existing) {
+          mergedOrder = {
+            ...existing,
+            accessToken: accessToken || existing.accessToken,
+            paymentStatus: nextPaymentStatus,
+            paymentMethod:
+              data.paymentMethod === 'card'
+                ? 'card'
+                : data.paymentMethod === 'pix'
+                  ? 'pix'
+                  : existing.paymentMethod,
+            totalAmount:
+              typeof data.totalPrice === 'number' && data.totalPrice > 0
+                ? data.totalPrice
+                : existing.totalAmount,
+            paidAt: data.paidAt ?? existing.paidAt,
+            generationAttempts:
+              typeof data.generationAttempts === 'number'
+                ? data.generationAttempts
+                : existing.generationAttempts,
+            maxGenerationAttempts:
+              typeof data.maxGenerationAttempts === 'number'
+                ? data.maxGenerationAttempts
+                : existing.maxGenerationAttempts,
+            paymentReturnState: paymentReturnState ?? existing.paymentReturnState,
+            errorMessage:
+              nextPaymentStatus === 'approved' ? undefined : existing.errorMessage,
+          };
+          setUserOrders((prev) =>
+            prev.map((o) => (o.id === orderId ? mergedOrder : o))
+          );
+        } else {
+          mergedOrder = buildOrderFromStatusResponse(
+            orderId,
+            accessToken,
+            data,
+            paymentReturnState
+          );
+          setUserOrders((prev) => [mergedOrder, ...prev.filter((o) => o.id !== orderId)]);
+          setActiveOrderId(orderId);
+        }
+
+        const alreadyRunningOrDone =
+          mergedOrder.status === 'analyzing' ||
+          mergedOrder.status === 'generating' ||
+          mergedOrder.status === 'cleaning' ||
+          mergedOrder.status === 'packaging' ||
+          mergedOrder.status === 'ready';
+
+        if (
+          nextPaymentStatus === 'approved' &&
+          !alreadyRunningOrDone &&
+          !startedPipelineOrderIdsRef.current.has(orderId)
+        ) {
+          startedPipelineOrderIdsRef.current.add(orderId);
+          void runAiGenerationPipeline(
+            mergedOrder,
+            orderPhotosRef.current.get(orderId) || [],
+            !mergedOrder.isLocalDemo
+          );
+        }
+      } catch (err) {
+        console.warn('Payment status verification warning:', err);
+      } finally {
+        checkingPaymentRef.current.delete(orderId);
+        setCheckingPaymentOrderId((curr) => (curr === orderId ? null : curr));
+      }
+    },
+    [runAiGenerationPipeline]
+  );
+
+  const handleCheckPaymentStatus = useCallback(
+    async (order: Order) => {
+      await verifyOrderPaymentStatus(order.id, order.accessToken || '', order.paymentReturnState);
+    },
+    [verifyOrderPaymentStatus]
+  );
+
+  // Restore ?orderId=...&token=...&payment_return=... when returning from Mercado Pago Checkout Pro
+  useEffect(() => {
+    if (isSecretRoute) return;
+    const params = new URLSearchParams(window.location.search);
+    const returnedOrderId = (params.get('orderId') || '').trim();
+    const returnedToken = (params.get('token') || '').trim();
+    const rawReturn = (params.get('payment_return') || '').trim().toLowerCase();
+    const paymentReturnState: 'success' | 'pending' | 'failure' | undefined =
+      rawReturn === 'success' || rawReturn === 'pending' || rawReturn === 'failure'
+        ? rawReturn
+        : undefined;
+
+    if (!returnedOrderId || !returnedToken) return;
+
+    setActiveOrderId(returnedOrderId);
+    setView('orders');
+    if (paymentReturnState) {
+      setUserOrders((prev) =>
+        prev.map((o) =>
+          o.id === returnedOrderId
+            ? { ...o, accessToken: returnedToken, paymentReturnState }
+            : o
+        )
+      );
     }
-  };
+
+    // Clean sensitive token from browser address bar after restoring
+    window.history.replaceState({}, '', window.location.pathname || '/');
+    void verifyOrderPaymentStatus(returnedOrderId, returnedToken, paymentReturnState);
+  }, [isSecretRoute, verifyOrderPaymentStatus]);
 
   const handleSubmitOrder = async (submission: CheckoutSubmission) => {
     setCheckoutError(null);
@@ -578,38 +934,66 @@ function PixelPetApp() {
 
     setIsSubmitting(true);
     try {
-      const breakdown = calculateOrderPricing({
-        packageType: submission.packageType,
-        selectedToyIds: submission.toys,
-        paymentMethod: submission.paymentMethod,
-        coupon: submission.appliedCoupon,
-        config: storeConfig,
-      });
+      // 1. Upload pet photos to private Supabase bucket "pet-photos" (NEVER insert orders from browser)
+      const uploadRes = await uploadPetPhotosToSupabase(
+        submission.photos.map((p) => ({ dataUrl: p.dataUrl, mimeType: p.mimeType }))
+      );
 
-      // 1. Upload pet photos to private bucket "pet-photos" & INSERT into "orders" (no .select())
-      const supaRes = await submitPublicOrderToSupabase({
-        customerName: submission.customerName,
-        customerEmail: submission.customerEmail,
-        customerWhatsapp: submission.customerWhatsapp,
-        packageType: submission.packageType,
-        totalPrice: breakdown.total,
-        pets: submission.pets,
-        photos: submission.photos.map((p) => ({ dataUrl: p.dataUrl, mimeType: p.mimeType })),
-      });
-
-      if (!supaRes.ok) {
+      if (!uploadRes.ok) {
         setCheckoutError(
-          supaRes.error || 'Não foi possível registrar seu pedido. Tente novamente.'
+          uploadRes.error || 'Não foi possível enviar as fotos do pet. Tente novamente.'
         );
         return;
       }
 
-      const orderId = `ord_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+      // 2. Create real order & Mercado Pago Pix / Checkout Pro on server (authoritative price from store_settings)
+      const createRes = await fetch('/api/payments/create', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          customerName: submission.customerName,
+          customerEmail: submission.customerEmail,
+          customerWhatsapp: submission.customerWhatsapp,
+          packageType: submission.packageType,
+          pets: submission.pets,
+          photoPaths: uploadRes.photoPaths,
+          paymentMethod: submission.paymentMethod,
+        }),
+      });
+
+      const createBody = await parseApiJsonResponse<{
+        orderId?: string;
+        accessToken?: string;
+        totalPrice?: number;
+        pix?: PixPaymentInfo;
+        checkoutUrl?: string;
+        error?: string;
+      }>(createRes, 'Não foi possível iniciar o pagamento no Mercado Pago.');
+
+      if (!createBody.orderId || !createBody.accessToken) {
+        setCheckoutError(
+          createBody.error || 'Resposta incompleta do servidor ao iniciar o pagamento.'
+        );
+        return;
+      }
+
+      const orderId = createBody.orderId;
+      const authoritativeTotal = Number(
+        createBody.totalPrice ??
+          calculateOrderPricing({
+            packageType: submission.packageType,
+            selectedToyIds: [],
+            paymentMethod: submission.paymentMethod,
+            coupon: null,
+            config: storeConfig,
+          }).basePrice
+      );
       const isCloud = Boolean(user && user.emailVerified);
 
       const newOrder: Order = {
         id: orderId,
         orderNumber: generateOrderNumber(),
+        accessToken: createBody.accessToken,
         userId: user?.uid || 'guest_session',
         customerName: submission.customerName,
         customerEmail: submission.customerEmail,
@@ -618,13 +1002,18 @@ function PixelPetApp() {
         toys: submission.toys,
         paymentMethod: submission.paymentMethod,
         paymentStatus: 'pending',
+        paymentId: createBody.pix?.paymentId,
+        paidAt: null,
+        pix: createBody.pix,
+        checkoutUrl: createBody.checkoutUrl,
+        generationAttempts: 0,
+        maxGenerationAttempts: 3,
         status: 'queued',
         pipelineStep: 0,
-        subtotal: breakdown.subtotal,
-        couponCode: submission.appliedCoupon?.code,
-        discountAmount: breakdown.couponDiscount,
-        pixDiscountAmount: breakdown.pixDiscount,
-        totalAmount: breakdown.total,
+        subtotal: authoritativeTotal,
+        discountAmount: 0,
+        pixDiscountAmount: 0,
+        totalAmount: authoritativeTotal,
         palette: DEFAULT_PALETTES[submission.pets[0].animalType],
         secondaryPalette: submission.packageType === 'duo' ? SECONDARY_DUO_PALETTE : undefined,
         createdAtIso: new Date().toISOString(),
@@ -632,23 +1021,30 @@ function PixelPetApp() {
         photoUrls: submission.photos.map((p) => ({ name: p.name, url: p.dataUrl })),
       };
 
+      // Cache base64 photos in memory so pipeline starts instantaneously once Pix is confirmed
+      orderPhotosRef.current.set(
+        orderId,
+        submission.photos.map((p) => ({ mimeType: p.mimeType, base64: p.base64 }))
+      );
+
       if (isCloud) {
         try {
-          await createCloudOrder(newOrder, submission.appliedCoupon);
+          await createCloudOrder(newOrder, null);
         } catch (err) {
           console.warn('Optional secondary order sync skipped:', err);
         }
       }
 
-      setUserOrders((prev) => [newOrder, ...prev]);
+      // IMPORTANT: NEVER run AI generation pipeline before Mercado Pago confirms payment!
+      setUserOrders((prev) => [newOrder, ...prev.filter((o) => o.id !== orderId)]);
       setActiveOrderId(orderId);
       setView('orders');
       window.scrollTo({ top: 0, behavior: 'smooth' });
-
-      void runAiGenerationPipeline(
-        newOrder,
-        submission.photos.map((p) => ({ mimeType: p.mimeType, base64: p.base64 })),
-        isCloud
+    } catch (err) {
+      setCheckoutError(
+        err instanceof Error
+          ? err.message
+          : 'Não foi possível criar seu pedido. Tente novamente.'
       );
     } finally {
       setIsSubmitting(false);
@@ -656,6 +1052,13 @@ function PixelPetApp() {
   };
 
   const handleRetryOrder = async (order: Order) => {
+    const adminToken = await getSupabaseSessionAccessToken();
+    const isApproved = order.paymentStatus === 'approved' || order.paymentStatus === 'paid';
+    if (!adminToken && !isApproved) {
+      await verifyOrderPaymentStatus(order.id, order.accessToken || '', order.paymentReturnState);
+      return;
+    }
+    startedPipelineOrderIdsRef.current.add(order.id);
     await runAiGenerationPipeline(order, [], !order.isLocalDemo);
   };
 
@@ -785,6 +1188,8 @@ function PixelPetApp() {
             onSelectOrder={setActiveOrderId}
             onStartNewOrder={() => navigate('configurator')}
             onRetryOrder={handleRetryOrder}
+            onCheckPaymentStatus={handleCheckPaymentStatus}
+            checkingPaymentOrderId={checkingPaymentOrderId}
           />
         )}
       </main>

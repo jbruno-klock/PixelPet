@@ -12,6 +12,10 @@ import {
   callGeminiWithRetryAndFallback,
   formatPipelineErrorResponse,
 } from '../_lib/geminiRetry.js';
+import {
+  assertOrderAuthorizedForPipeline,
+  downloadOrderPhotosFromStorage,
+} from '../_lib/orderGuard.js';
 import type {
   AnimalTypeId,
   ApiRequest,
@@ -66,7 +70,9 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
 
   try {
     const parsedBody = parseRequestBody(req.body);
-    const { pets, packageType, photos, toys, orderNotes } = parsedBody as {
+    const { orderId, accessToken, pets, packageType, photos, toys, orderNotes } = parsedBody as {
+      orderId?: string;
+      accessToken?: string;
       packageType?: 'individual' | 'duo';
       pets?: Array<{
         name: string;
@@ -86,6 +92,19 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
 
     if (!Array.isArray(pets) || pets.length === 0 || pets.length > 2) {
       res.status(400).json({ error: 'Informe entre 1 e 2 pets válidos para análise.' });
+      return;
+    }
+
+    // HARD PAYMENT & QUOTA GUARD: Must run BEFORE any Gemini API call
+    const auth = await assertOrderAuthorizedForPipeline(req, orderId, accessToken, {
+      isNewRun: true,
+    });
+    if (!auth.authorized) {
+      res.status(auth.statusCode).json({
+        error: auth.error || 'Acesso não autorizado para executar a fábrica de sprites.',
+        stage: ANALYZE_STAGE,
+        retryable: false,
+      });
       return;
     }
 
@@ -122,6 +141,20 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
             },
           });
         }
+      }
+    }
+
+    // If customer returned from Mercado Pago Checkout Pro without in-memory base64 photos,
+    // load the already-uploaded photos directly from Supabase private "pet-photos" bucket.
+    if (safeParts.length === 0 && auth.order?.photo_paths?.length) {
+      const storedPhotos = await downloadOrderPhotosFromStorage(auth.order.photo_paths, 6);
+      for (const photo of storedPhotos) {
+        safeParts.push({
+          inlineData: {
+            mimeType: photo.mimeType,
+            data: photo.base64,
+          },
+        });
       }
     }
 

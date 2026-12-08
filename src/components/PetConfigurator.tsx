@@ -151,11 +151,6 @@ export function PetConfigurator({
   const [customerEmail, setCustomerEmail] = useState(user?.email || '');
   const [customerWhatsapp, setCustomerWhatsapp] = useState('');
 
-  // Card inputs (client-side validation)
-  const [cardNumber, setCardNumber] = useState('');
-  const [cardExpiry, setCardExpiry] = useState('');
-  const [cardCvv, setCardCvv] = useState('');
-
   // Coupon state
   const [couponInput, setCouponInput] = useState('');
   const [appliedCoupon, setAppliedCoupon] = useState<Coupon | null>(null);
@@ -324,13 +319,6 @@ export function PetConfigurator({
       if (customerWhatsapp.replace(/\D/g, '').length < 8) {
         setStepError('Informe seu WhatsApp com DDD para acompanhamento do pedido.');
         return false;
-      }
-      if (paymentMethod === 'card') {
-        const digits = cardNumber.replace(/\D/g, '');
-        if (digits.length < 13 || !/^\d{2}\/\d{2}$/.test(cardExpiry.trim()) || cardCvv.trim().length < 3) {
-          setStepError('Preencha os dados do cartão (número, validade MM/AA e CVV).');
-          return false;
-        }
       }
     }
     return true;
@@ -907,7 +895,7 @@ export function PetConfigurator({
                   5. Resumo, Cupom e Pagamento
                 </h2>
                 <p className="text-sm text-[#525866] mt-1">
-                  Após confirmar o pedido, nossa IA inicia imediatamente a geração do seu Desktop Pet.
+                  Pague com Pix na tela ou Cartão pelo Mercado Pago. A fábrica de sprites inicia automaticamente assim que o pagamento for confirmado.
                 </p>
               </div>
 
@@ -1048,7 +1036,7 @@ export function PetConfigurator({
 
               {/* Payment Method */}
               <div>
-                <p className="text-sm font-medium text-[#111318] mb-2">Forma de Pagamento</p>
+                <p className="text-sm font-medium text-[#111318] mb-2">Forma de Pagamento (Mercado Pago)</p>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <button
                     type="button"
@@ -1062,10 +1050,10 @@ export function PetConfigurator({
                     <QrCode className="w-5 h-5 text-[#16A34A] shrink-0" />
                     <div>
                       <span className="block text-sm font-semibold text-[#111318]">
-                        Pix Instantâneo
+                        Pix (aprovação imediata)
                       </span>
                       <span className="block text-xs text-[#16A34A] font-medium">
-                        {config.pricing.pixDiscountPercent}% de desconto · Liberação imediata
+                        QR Code e Copia e Cola direto na tela
                       </span>
                     </div>
                   </button>
@@ -1079,13 +1067,13 @@ export function PetConfigurator({
                         : 'border-[#E4E6EB] hover:border-[#98A2B3]'
                     }`}
                   >
-                    <CreditCard className="w-5 h-5 text-[#111318] shrink-0" />
+                    <CreditCard className="w-5 h-5 text-[#2563EB] shrink-0" />
                     <div>
                       <span className="block text-sm font-semibold text-[#111318]">
-                        Cartão de Crédito
+                        Cartão de Crédito/Débito (Mercado Pago)
                       </span>
                       <span className="block text-xs text-[#525866]">
-                        Aprovação online segura
+                        Ambiente seguro Checkout Pro
                       </span>
                     </div>
                   </button>
@@ -1095,63 +1083,31 @@ export function PetConfigurator({
                   <div className="mt-4 p-4 rounded-xl bg-[#F8F9FA] border border-[#E4E6EB] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                     <div>
                       <p className="text-xs font-semibold text-[#111318]">
-                        Pagamento via Pix com {config.pricing.pixDiscountPercent}% de desconto aplicado
+                        Pix transparente na tela via Mercado Pago
                       </p>
                       <p className="text-xs text-[#525866] mt-0.5">
-                        Ao clicar em Finalizar Pedido, o pagamento é validado e a fábrica de sprites inicia automaticamente.
+                        Ao finalizar, exibiremos o QR Code e o código Copia e Cola. Assim que o pagamento cair, a produção dos sprites começa automaticamente.
                       </p>
                     </div>
                     <span className="font-mono text-xs font-semibold text-[#16A34A] tabular-nums whitespace-nowrap shrink-0">
-                      Total: {formatBRL(pricing.total)}
+                      Valor oficial: {formatBRL(pricing.basePrice)}
                     </span>
                   </div>
                 )}
 
                 {paymentMethod === 'card' && (
-                  <div className="mt-4 grid grid-cols-1 sm:grid-cols-6 gap-3 p-4 rounded-xl bg-[#F8F9FA] border border-[#E4E6EB]">
-                    <div className="sm:col-span-3">
-                      <label htmlFor="card-number" className="block text-xs font-medium text-[#525866] mb-1">
-                        Número do Cartão
-                      </label>
-                      <input
-                        id="card-number"
-                        type="text"
-                        inputMode="numeric"
-                        maxLength={19}
-                        value={cardNumber}
-                        onChange={(e) => setCardNumber(e.target.value)}
-                        placeholder="0000 0000 0000 0000"
-                        className="w-full px-3 py-2 text-sm font-mono bg-white border border-[#D0D5DD] rounded-lg"
-                      />
+                  <div className="mt-4 p-4 rounded-xl bg-[#F8F9FA] border border-[#E4E6EB] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div>
+                      <p className="text-xs font-semibold text-[#111318]">
+                        Checkout Pro oficial do Mercado Pago
+                      </p>
+                      <p className="text-xs text-[#525866] mt-0.5">
+                        Seus dados de cartão são inseridos somente no ambiente criptografado do Mercado Pago. Após aprovar, você retorna automaticamente para acompanhar a geração.
+                      </p>
                     </div>
-                    <div className="sm:col-span-2">
-                      <label htmlFor="card-expiry" className="block text-xs font-medium text-[#525866] mb-1">
-                        Validade
-                      </label>
-                      <input
-                        id="card-expiry"
-                        type="text"
-                        maxLength={5}
-                        value={cardExpiry}
-                        onChange={(e) => setCardExpiry(e.target.value)}
-                        placeholder="MM/AA"
-                        className="w-full px-3 py-2 text-sm font-mono bg-white border border-[#D0D5DD] rounded-lg"
-                      />
-                    </div>
-                    <div className="sm:col-span-1">
-                      <label htmlFor="card-cvv" className="block text-xs font-medium text-[#525866] mb-1">
-                        CVV
-                      </label>
-                      <input
-                        id="card-cvv"
-                        type="text"
-                        maxLength={4}
-                        value={cardCvv}
-                        onChange={(e) => setCardCvv(e.target.value)}
-                        placeholder="123"
-                        className="w-full px-3 py-2 text-sm font-mono bg-white border border-[#D0D5DD] rounded-lg"
-                      />
-                    </div>
+                    <span className="font-mono text-xs font-semibold text-[#111318] tabular-nums whitespace-nowrap shrink-0">
+                      Valor oficial: {formatBRL(pricing.basePrice)}
+                    </span>
                   </div>
                 )}
               </div>
@@ -1194,8 +1150,10 @@ export function PetConfigurator({
                 {config.acceptingOrders === false
                   ? 'Novos pedidos pausados temporariamente'
                   : isSubmitting
-                    ? 'Enviando fotos e registrando pedido...'
-                    : `Finalizar Pedido · ${formatBRL(pricing.total)}`}
+                    ? 'Enviando fotos e gerando pagamento...'
+                    : paymentMethod === 'pix'
+                      ? `Gerar Pix · ${formatBRL(pricing.basePrice)}`
+                      : `Pagar no Mercado Pago · ${formatBRL(pricing.basePrice)}`}
               </button>
             )}
           </div>
