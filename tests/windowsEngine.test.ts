@@ -319,8 +319,8 @@ test('customActions inject strictly C# 5.0 CustomActionRegistry, right-click sub
     '"custom3_2"',
     '"Truques exclusivos de {0}"',
     'State == "custom_action"',
-    'activeCustomAction.MotionType == "roll"',
-    'activeCustomAction.MotionType == "hop"',
+    'mType == "roll"',
+    'mType == "hop"',
     'TriggerCustomAction(',
     'PickPetTriggerCustomAction()',
     'rng.Next(100) < 20',
@@ -478,12 +478,13 @@ test('universal species duo (flyer + aquatic) obeys strict C# 5.0, wires all 5 a
     'SpawnBubbleParticle',
     'SpawnMoveParticle',
     'StepCustomActionMotion',
-    'activeCustomAction.MotionType == "roll"',
-    'activeCustomAction.MotionType == "hop"',
-    'activeCustomAction.MotionType == "dart"',
-    'activeCustomAction.MotionType == "fly_loop"',
-    'activeCustomAction.MotionType == "float_spin"',
-    'activeCustomAction.MotionType == "tremble"',
+    'string mType = (activeCustomAction != null && activeCustomAction.MotionType != null)',
+    'mType == "roll"',
+    'mType == "hop"',
+    'mType == "dart"',
+    'mType == "fly_loop"',
+    'mType == "float_spin"',
+    'mType == "tremble"',
     '"ball_yarn"',
     '"ball_tennis"',
     '"seed_treat"',
@@ -510,5 +511,106 @@ test('universal species duo (flyer + aquatic) obeys strict C# 5.0, wires all 5 a
   assert.equal(cfgJson.pets[1].speciesProfile.locomotionType, 'aquatic');
   assert.equal(cfgJson.pets[1].speciesProfile.toyStyle, 'bubble_orb');
 });
+
+test('embedded C# has balanced {}, (), [] delimiters and mType is declared in StepCustomActionMotion scope before use', () => {
+  const ps1 = buildWindowsEnginePs1();
+  const cs = extractEmbeddedCSharp(ps1);
+
+  // Strip comments and string/char literals accurately before checking delimiters
+  const stack: Array<{ ch: string; line: number }> = [];
+  const match: Record<string, string> = { '}': '{', ')': '(', ']': '[' };
+  let line = 1;
+  for (let i = 0; i < cs.length; i++) {
+    const ch = cs[i];
+    if (ch === '\n') {
+      line++;
+      continue;
+    }
+    if (ch === '/' && cs[i + 1] === '/') {
+      while (i < cs.length && cs[i] !== '\n') i++;
+      line++;
+      continue;
+    }
+    if (ch === '/' && cs[i + 1] === '*') {
+      i += 2;
+      while (i < cs.length && !(cs[i] === '*' && cs[i + 1] === '/')) {
+        if (cs[i] === '\n') line++;
+        i++;
+      }
+      i++;
+      continue;
+    }
+    if (ch === '@' && cs[i + 1] === '"') {
+      i += 2;
+      while (i < cs.length) {
+        if (cs[i] === '\n') line++;
+        if (cs[i] === '"' && cs[i + 1] === '"') {
+          i += 2;
+          continue;
+        }
+        if (cs[i] === '"') break;
+        i++;
+      }
+      continue;
+    }
+    if (ch === '"') {
+      i++;
+      while (i < cs.length && cs[i] !== '"') {
+        if (cs[i] === '\\') i++;
+        else if (cs[i] === '\n') line++;
+        i++;
+      }
+      continue;
+    }
+    if (ch === "'") {
+      i++;
+      while (i < cs.length && cs[i] !== "'") {
+        if (cs[i] === '\\') i++;
+        i++;
+      }
+      continue;
+    }
+    if (ch === '{' || ch === '(' || ch === '[') {
+      stack.push({ ch, line });
+    } else if (ch === '}' || ch === ')' || ch === ']') {
+      const top = stack.pop();
+      assert.ok(
+        top && top.ch === match[ch],
+        `Unbalanced C# delimiter "${ch}" at C# line ${line}`
+      );
+    }
+  }
+  assert.equal(stack.length, 0, `Unclosed C# delimiters: ${JSON.stringify(stack)}`);
+
+  // Verify StepCustomActionMotion declares mType at top scope before any mType reference
+  const stepStart = cs.indexOf('private void StepCustomActionMotion(');
+  const stepEnd = cs.indexOf('private void StepAquaticSimulation(', stepStart);
+  assert.ok(stepStart > 0 && stepEnd > stepStart, 'Expected StepCustomActionMotion method');
+  const stepBody = cs.slice(stepStart, stepEnd);
+
+  const declIdx = stepBody.indexOf('string mType =');
+  const firstUseIdx = stepBody.indexOf('mType == "roll"');
+  const endUseIdx = stepBody.lastIndexOf('if (mType == "tremble")');
+  assert.ok(declIdx > 0, 'mType must be declared in StepCustomActionMotion');
+  assert.ok(declIdx < firstUseIdx, 'mType must be declared before first branch');
+  assert.ok(firstUseIdx < endUseIdx, 'mType must remain in scope in StateTimer <= 0f cleanup');
+
+  // Verify mType is NOT referenced outside TriggerCustomAction or StepCustomActionMotion
+  const csWithoutAllowed = cs
+    .replace(cs.slice(stepStart, stepEnd), '')
+    .replace(
+      cs.slice(
+        cs.indexOf('public void TriggerCustomAction('),
+        cs.indexOf('public void TriggerFlyRoam(')
+      ),
+      ''
+    );
+  assert.equal(
+    /\bmType\b/.test(csWithoutAllowed),
+    false,
+    'mType must never be referenced outside TriggerCustomAction / StepCustomActionMotion'
+  );
+});
+
 
 

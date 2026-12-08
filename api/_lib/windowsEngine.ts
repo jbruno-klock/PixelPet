@@ -1737,14 +1737,15 @@ ${speciesProfileInitCode}
             customActionAnchorX = X;
             customActionAnchorY = Y;
 
-            if (action.MotionType == "hop") {
+            string mType = (action.MotionType != null) ? action.MotionType : "stationary";
+            if (mType == "hop") {
                 Vy = IsAquatic() ? -140.0f : -370.0f;
                 SpawnMoveParticle();
-            } else if (action.MotionType == "dart") {
+            } else if (mType == "dart") {
                 float dir = FacingLeft ? -1.0f : 1.0f;
                 Vx = dir * Math.Max(220.0f, EffectiveSprintSpeed * 1.15f);
                 SpawnMoveParticle();
-            } else if (action.MotionType == "fly_loop" || action.MotionType == "float_spin") {
+            } else if (mType == "fly_loop" || mType == "float_spin") {
                 SpawnMoveParticle();
             }
 
@@ -2015,6 +2016,16 @@ ${speciesProfileInitCode}
         }
 
         private void StepCustomActionMotion(Rectangle wa, float floorY, float dt) {
+            if (activeCustomAction == null) {
+                State = "idle";
+                StateTimer = 0.8f;
+                return;
+            }
+
+            string mType = (activeCustomAction != null && activeCustomAction.MotionType != null)
+                ? activeCustomAction.MotionType
+                : "stationary";
+
             StateTimer -= dt;
             customActionClock += dt;
             customActionFrameTimer += dt;
@@ -2023,7 +2034,7 @@ ${speciesProfileInitCode}
                 customActionFrameIdx = (customActionFrameIdx == 0) ? 1 : 0;
             }
 
-            if (activeCustomAction.MotionType == "roll") {
+            if (mType == "roll") {
                 if (!IsAquatic()) Y = floorY;
                 Vy = 0f;
                 float rollSpeed = EffectiveWalkSpeed * 1.45f;
@@ -2043,7 +2054,7 @@ ${speciesProfileInitCode}
                     FacingLeft = true;
                     SpawnMoveParticle();
                 }
-            } else if (activeCustomAction.MotionType == "hop") {
+            } else if (mType == "hop") {
                 if (IsAquatic()) {
                     Y = customActionAnchorY - (float)Math.Abs(Math.Sin(customActionClock * 6.5f)) * 42.0f;
                     bubbleEmitTimer += dt;
@@ -2060,7 +2071,7 @@ ${speciesProfileInitCode}
                         }
                     }
                 }
-            } else if (activeCustomAction.MotionType == "dart") {
+            } else if (mType == "dart") {
                 if (!IsAquatic()) Y = floorY;
                 X += Vx * dt;
                 Vx *= (float)Math.Pow(0.42, dt);
@@ -2079,7 +2090,7 @@ ${speciesProfileInitCode}
                     FacingLeft = true;
                     Vx = -Math.Abs(Vx);
                 }
-            } else if (activeCustomAction.MotionType == "fly_loop") {
+            } else if (mType == "fly_loop") {
                 float progress = Math.Min(1.0f, customActionClock / Math.Max(0.5f, customActionTotalSec));
                 float liftArc = (float)Math.Sin(progress * Math.PI);
                 float cruiseSpeed = Math.Max(160.0f, EffectiveRunSpeed * 0.95f);
@@ -2092,7 +2103,7 @@ ${speciesProfileInitCode}
                 if (!IsAquatic() && Y > floorY) Y = floorY;
                 dustEmitTimer += dt;
                 if (dustEmitTimer >= 0.22f) { dustEmitTimer = 0f; SpawnMoveParticle(); }
-            } else if (activeCustomAction.MotionType == "float_spin") {
+            } else if (mType == "float_spin") {
                 float progress = Math.Min(1.0f, customActionClock / Math.Max(0.5f, customActionTotalSec));
                 float env = (float)Math.Sin(progress * Math.PI);
                 float lift = Math.Min(95.0f, Math.Max(35.0f, customActionAnchorY - (wa.Top + 30.0f)));
@@ -2104,7 +2115,7 @@ ${speciesProfileInitCode}
                     FacingLeft = !FacingLeft;
                     SpawnBubbleParticle();
                 }
-            } else if (activeCustomAction.MotionType == "tremble") {
+            } else if (mType == "tremble") {
                 float jitterX = (float)Math.Sin(customActionClock * 58.0f) * 4.5f;
                 float jitterY = (float)Math.Cos(customActionClock * 48.0f) * 2.5f;
                 X = customActionAnchorX + jitterX;
