@@ -1,4 +1,9 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
+import {
+  MISSING_MP_TOKEN_ERROR,
+  buildMercadoPagoAuthHeader,
+  resolveMercadoPagoToken,
+} from '../_lib/mercadoPagoAuth.js';
 import { timingSafeTokenEqual, verifyAdmin } from '../_lib/orderGuard.js';
 import { getSupabaseAdmin } from '../_lib/supabaseAdmin.js';
 import type { ApiRequest, ApiResponse } from '../_lib/types.js';
@@ -46,7 +51,7 @@ export async function processPaymentStatus(
   const orderId = getQueryParam(req, 'orderId');
   const token = getQueryParam(req, 'token');
   const fetchFn = deps.fetchFn || fetch;
-  const mpToken = String(deps.mpAccessToken ?? process.env.MERCADOPAGO_ACCESS_TOKEN ?? '').trim();
+  const mpToken = resolveMercadoPagoToken(deps.mpAccessToken);
 
   if (!orderId) {
     return {
@@ -106,7 +111,14 @@ export async function processPaymentStatus(
   const totalPrice = Number(order.total_price ?? 0);
 
   // Actively reconcile with Mercado Pago if still pending
-  if (currentPaymentStatus === 'pending' && mpToken) {
+  if (currentPaymentStatus === 'pending') {
+    if (!mpToken) {
+      return {
+        statusCode: 500,
+        body: { error: MISSING_MP_TOKEN_ERROR },
+      };
+    }
+    const authorizationHeader = buildMercadoPagoAuthHeader(mpToken);
     try {
       let mpPayment: MpPaymentEntry | null = null;
 
@@ -116,7 +128,7 @@ export async function processPaymentStatus(
           {
             method: 'GET',
             headers: {
-              Authorization: `Bearer ${mpToken}`,
+              Authorization: authorizationHeader,
               'Content-Type': 'application/json',
             },
           }
@@ -129,7 +141,7 @@ export async function processPaymentStatus(
         const searchRes = await fetchFn(searchUrl, {
           method: 'GET',
           headers: {
-            Authorization: `Bearer ${mpToken}`,
+            Authorization: authorizationHeader,
             'Content-Type': 'application/json',
           },
         });

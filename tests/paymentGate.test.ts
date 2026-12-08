@@ -6,6 +6,10 @@ import {
   timingSafeTokenEqual,
   verifyAdmin,
 } from '../api/_lib/orderGuard.js';
+import {
+  buildMercadoPagoAuthHeader,
+  resolveMercadoPagoToken,
+} from '../api/_lib/mercadoPagoAuth.js';
 import { processCreatePayment } from '../api/payments/create.js';
 import { processPaymentWebhook } from '../api/payments/webhook.js';
 import { processPaymentStatus } from '../api/payments/status.js';
@@ -581,3 +585,121 @@ test('payments/status validates token and reconciles pending Card payment via ex
   assert.equal(mock.getOrder('ord-card-1')?.payment_status, 'approved');
   assert.equal(mock.getOrder('ord-card-1')?.payment_id, '777888');
 });
+
+test('mercadoPagoAuth handles env fallbacks, trims whitespace, strips duplicate Bearer, and returns HTTP 500 when missing', async () => {
+  const prev1 = process.env.MERCADOPAGO_ACCESS_TOKEN;
+  const prev2 = process.env.MERCADO_PAGO_ACCESS_TOKEN;
+  const prev3 = process.env.MP_ACCESS_TOKEN;
+
+  try {
+    delete process.env.MERCADOPAGO_ACCESS_TOKEN;
+    delete process.env.MERCADO_PAGO_ACCESS_TOKEN;
+    delete process.env.MP_ACCESS_TOKEN;
+
+    assert.equal(resolveMercadoPagoToken(), '');
+
+    // Fallback 1: MERCADO_PAGO_ACCESS_TOKEN
+    process.env.MERCADO_PAGO_ACCESS_TOKEN = '  Bearer APP_USR-111  ';
+    assert.equal(resolveMercadoPagoToken(), 'APP_USR-111');
+    assert.equal(buildMercadoPagoAuthHeader(resolveMercadoPagoToken()), 'Bearer APP_USR-111');
+
+    // Fallback 2: MP_ACCESS_TOKEN
+    delete process.env.MERCADO_PAGO_ACCESS_TOKEN;
+    process.env.MP_ACCESS_TOKEN = '"bearer  APP_USR-222"';
+    assert.equal(resolveMercadoPagoToken(), 'APP_USR-222');
+    assert.equal(buildMercadoPagoAuthHeader(resolveMercadoPagoToken()), 'Bearer APP_USR-222');
+
+    // Missing token -> HTTP 500 before calling Mercado Pago API in create, webhook, status
+    delete process.env.MP_ACCESS_TOKEN;
+    let fetchCalled = false;
+    const guardFetch = (async () => {
+      fetchCalled = true;
+      return jsonResponse({});
+    }) as typeof fetch;
+
+    const mock = createMockSupabase({
+      orders: [
+        {
+          id: 'ord-no-token',
+          access_token: 'tok-ok',
+          status: 'aguardando_pagamento',
+          payment_status: 'pending',
+          total_price: 29.9,
+        },
+      ],
+    });
+
+    const createMissing = await processCreatePayment(
+      {
+        body: {
+          customerName: 'Ana',
+          customerEmail: 'ana@example.com',
+          packageType: 'individual',
+          paymentMethod: 'pix',
+        },
+      },
+      { supabaseClient: mock.client, fetchFn: guardFetch }
+    );
+    assert.equal(createMissing.statusCode, 500);
+    assert.deepEqual(createMissing.body, {
+      error: 'MERCADOPAGO_ACCESS_TOKEN não configurada na Vercel.',
+    });
+
+    const webhookMissing = await processPaymentWebhook(
+      { body: { type: 'payment', data: { id: '123456' } } },
+      { supabaseClient: mock.client, fetchFn: guardFetch }
+    );
+    assert.equal(webhookMissing.statusCode, 500);
+    assert.deepEqual(webhookMissing.body, {
+      error: 'MERCADOPAGO_ACCESS_TOKEN não configurada na Vercel.',
+    });
+
+    const statusMissing = await processPaymentStatus(
+      { query: { orderId: 'ord-no-token', token: 'tok-ok' } },
+      { supabaseClient: mock.client, fetchFn: guardFetch }
+    );
+    assert.equal(statusMissing.statusCode, 500);
+    assert.deepEqual(statusMissing.body, {
+      error: 'MERCADOPAGO_ACCESS_TOKEN não configurada na Vercel.',
+    });
+    assert.equal(fetchCalled, false);
+
+    // Ensure duplicate "Bearer " passed into create/webhook/status sends clean single "Bearer <token>"
+    let sentAuthHeader = '';
+    const authCaptureFetch = (async (_url: string | URL | Request, init?: RequestInit) => {
+      const hdrs = (init?.headers || {}) as Record<string, string>;
+      sentAuthHeader = hdrs.Authorization || '';
+      return jsonResponse({
+        id: 112233,
+        point_of_interaction: { transaction_data: { qr_code: 'qr', qr_code_base64: 'b64' } },
+      });
+    }) as typeof fetch;
+
+    const createWithBearerPrefix = await processCreatePayment(
+      {
+        body: {
+          customerName: 'Ana',
+          customerEmail: 'ana@example.com',
+          packageType: 'individual',
+          paymentMethod: 'pix',
+          pets: [{ name: 'Pipoca', animalType: 'gato' }],
+        },
+      },
+      {
+        supabaseClient: mock.client,
+        fetchFn: authCaptureFetch,
+        mpAccessToken: '  Bearer APP_USR-CLEAN-TOKEN  ',
+      }
+    );
+    assert.equal(createWithBearerPrefix.statusCode, 200);
+    assert.equal(sentAuthHeader, 'Bearer APP_USR-CLEAN-TOKEN');
+  } finally {
+    if (prev1 === undefined) delete process.env.MERCADOPAGO_ACCESS_TOKEN;
+    else process.env.MERCADOPAGO_ACCESS_TOKEN = prev1;
+    if (prev2 === undefined) delete process.env.MERCADO_PAGO_ACCESS_TOKEN;
+    else process.env.MERCADO_PAGO_ACCESS_TOKEN = prev2;
+    if (prev3 === undefined) delete process.env.MP_ACCESS_TOKEN;
+    else process.env.MP_ACCESS_TOKEN = prev3;
+  }
+});
+

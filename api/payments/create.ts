@@ -1,6 +1,11 @@
 import crypto from 'node:crypto';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { parseRequestBody } from '../_lib/defaults.js';
+import {
+  MISSING_MP_TOKEN_ERROR,
+  buildMercadoPagoAuthHeader,
+  resolveMercadoPagoToken,
+} from '../_lib/mercadoPagoAuth.js';
 import { getSupabaseAdmin } from '../_lib/supabaseAdmin.js';
 import type { ApiRequest, ApiResponse, BackendPetInput } from '../_lib/types.js';
 
@@ -68,17 +73,15 @@ export async function processCreatePayment(
 ): Promise<{ statusCode: number; body: Record<string, unknown> }> {
   const body = parseRequestBody(req.body);
   const fetchFn = deps.fetchFn || fetch;
-  const mpToken = String(deps.mpAccessToken ?? process.env.MERCADOPAGO_ACCESS_TOKEN ?? '').trim();
+  const mpToken = resolveMercadoPagoToken(deps.mpAccessToken);
 
   if (!mpToken) {
     return {
-      statusCode: 503,
-      body: {
-        error:
-          'Gateway de pagamento não configurado no servidor (MERCADOPAGO_ACCESS_TOKEN ausente).',
-      },
+      statusCode: 500,
+      body: { error: MISSING_MP_TOKEN_ERROR },
     };
   }
+  const authorizationHeader = buildMercadoPagoAuthHeader(mpToken);
 
   const paymentMethodRaw = String(body.paymentMethod ?? body.payment_method ?? '')
     .trim()
@@ -258,7 +261,7 @@ export async function processCreatePayment(
     const mpResponse = await fetchFn('https://api.mercadopago.com/v1/payments', {
       method: 'POST',
       headers: {
-        Authorization: `Bearer ${mpToken}`,
+        Authorization: authorizationHeader,
         'Content-Type': 'application/json',
         'X-Idempotency-Key': idempotencyKey,
       },
@@ -326,7 +329,7 @@ export async function processCreatePayment(
   const mpPrefResponse = await fetchFn('https://api.mercadopago.com/checkout/preferences', {
     method: 'POST',
     headers: {
-      Authorization: `Bearer ${mpToken}`,
+      Authorization: authorizationHeader,
       'Content-Type': 'application/json',
     },
     body: JSON.stringify({

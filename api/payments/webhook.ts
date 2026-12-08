@@ -1,5 +1,10 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { parseRequestBody } from '../_lib/defaults.js';
+import {
+  MISSING_MP_TOKEN_ERROR,
+  buildMercadoPagoAuthHeader,
+  resolveMercadoPagoToken,
+} from '../_lib/mercadoPagoAuth.js';
 import { getSupabaseAdmin } from '../_lib/supabaseAdmin.js';
 import type { ApiRequest, ApiResponse } from '../_lib/types.js';
 
@@ -37,7 +42,7 @@ export async function processPaymentWebhook(
 ): Promise<{ statusCode: number; body: Record<string, unknown> }> {
   const body = parseRequestBody(req.body);
   const fetchFn = deps.fetchFn || fetch;
-  const mpToken = String(deps.mpAccessToken ?? process.env.MERCADOPAGO_ACCESS_TOKEN ?? '').trim();
+  const mpToken = resolveMercadoPagoToken(deps.mpAccessToken);
 
   const bodyData =
     body.data && typeof body.data === 'object' ? (body.data as Record<string, unknown>) : {};
@@ -64,8 +69,9 @@ export async function processPaymentWebhook(
 
   if (!mpToken) {
     console.error('payments/webhook: MERCADOPAGO_ACCESS_TOKEN not configured');
-    return { statusCode: 200, body: { ok: true } };
+    return { statusCode: 500, body: { error: MISSING_MP_TOKEN_ERROR } };
   }
+  const authorizationHeader = buildMercadoPagoAuthHeader(mpToken);
 
   try {
     // NEVER trust webhook payload alone — verify directly with Mercado Pago API
@@ -74,7 +80,7 @@ export async function processPaymentWebhook(
       {
         method: 'GET',
         headers: {
-          Authorization: `Bearer ${mpToken}`,
+          Authorization: authorizationHeader,
           'Content-Type': 'application/json',
         },
       }
