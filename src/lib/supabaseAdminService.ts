@@ -1,9 +1,11 @@
 import { isSupabaseConfigured, supabase, supabaseConfigError } from './supabaseClient';
 import {
   buildSupabaseOrderInsertPayload,
+  derivePaymentSyncForAdminStatus,
   isSafeImageUrl,
   normalizeSupabaseOrderRow,
 } from './adminOrders';
+import { extractApiErrorMessage } from './httpResponse';
 import { roundCurrency } from './pricing';
 import type {
   HiddenAdminOrder,
@@ -285,27 +287,101 @@ export async function createSignedPetPhotoUrls(
 }
 
 /**
- * 3C. Hidden Admin: Update "status" and "admin_notes" on "orders"
+ * 3C. Hidden Admin: Update "status", synchronized "payment_status"/"paid_at", and "admin_notes" on "orders"
  */
 export async function updateAdminOrderInSupabase(
   orderId: string,
-  updates: { status: HiddenAdminOrderStatus; adminNotes: string }
-): Promise<{ ok: boolean; error?: string }> {
+  updates: {
+    status: HiddenAdminOrderStatus;
+    adminNotes: string;
+    currentPaidAt?: string | null;
+  }
+): Promise<{
+  ok: boolean;
+  paymentStatus?: 'approved' | 'cancelled' | 'pending';
+  paidAt?: string | null;
+  error?: string;
+}> {
   await requireActiveSupabaseSession();
   if (!supabase) return { ok: false, error: getMissingEnvMessage() };
 
-  const { error } = await supabase
-    .from('orders')
-    .update({
-      status: updates.status,
-      admin_notes: updates.adminNotes.trim().slice(0, 2000),
-    })
-    .eq('id', orderId);
+  const paymentSync = derivePaymentSyncForAdminStatus(updates.status, updates.currentPaidAt);
+  const payload: Record<string, unknown> = {
+    status: updates.status,
+    payment_status: paymentSync.payment_status,
+    admin_notes: updates.adminNotes.trim().slice(0, 2000),
+  };
+  if (paymentSync.paid_at) {
+    payload.paid_at = paymentSync.paid_at;
+  }
+
+  const { error } = await supabase.from('orders').update(payload).eq('id', orderId);
 
   if (error) {
     return { ok: false, error: error.message };
   }
-  return { ok: true };
+  return {
+    ok: true,
+    paymentStatus: paymentSync.payment_status,
+    paidAt: paymentSync.paid_at || updates.currentPaidAt || null,
+  };
+}
+
+/**
+ * 3C-2. Hidden Admin: Cancel order in Supabase AND attempt best-effort Mercado Pago cancellation via /api/payments/cancel
+ */
+export async function cancelAdminOrderViaServer(
+  orderId: string,
+  adminNotes: string
+): Promise<{ ok: boolean; mercadoPagoCancelled?: boolean; error?: string }> {
+  const session = await requireActiveSupabaseSession();
+  const jwt = session.access_token;
+
+  try {
+    const res = await fetch('/api/payments/cancel', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(jwt ? { Authorization: `Bearer ${jwt}` } : {}),
+      },
+      body: JSON.stringify({ orderId }),
+    });
+
+    if (res.ok) {
+      const body = (await res.json().catch(() => ({}))) as {
+        mercadoPagoCancelled?: boolean;
+      };
+      // Also persist any edited admin_notes cleanly
+      if (supabase && adminNotes.trim().length > 0) {
+        await supabase
+          .from('orders')
+          .update({ admin_notes: adminNotes.trim().slice(0, 2000) })
+          .eq('id', orderId);
+      }
+      return {
+        ok: true,
+        mercadoPagoCancelled: Boolean(body.mercadoPagoCancelled),
+      };
+    }
+
+    // If backend service-role env isn't configured in preview, fall back to authenticated Supabase admin update
+    if (res.status === 503 || res.status === 404) {
+      const fallback = await updateAdminOrderInSupabase(orderId, {
+        status: 'cancelado',
+        adminNotes,
+      });
+      return { ok: fallback.ok, mercadoPagoCancelled: false, error: fallback.error };
+    }
+
+    const msg = await extractApiErrorMessage(res, 'Não foi possível cancelar o pedido.');
+    return { ok: false, error: msg };
+  } catch {
+    const fallback = await updateAdminOrderInSupabase(orderId, {
+      status: 'cancelado',
+      adminNotes,
+    });
+    return { ok: fallback.ok, mercadoPagoCancelled: false, error: fallback.error };
+  }
 }
 
 /**

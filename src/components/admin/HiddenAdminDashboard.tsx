@@ -20,6 +20,7 @@ import {
 } from '../../lib/adminOrders';
 import { formatBRL, roundCurrency } from '../../lib/pricing';
 import {
+  cancelAdminOrderViaServer,
   createSignedPetPhotoUrls,
   fetchAdminOrdersFromSupabase,
   fetchAdminSettingsFromSupabase,
@@ -243,6 +244,7 @@ export default function HiddenAdminDashboard({
       const res = await updateAdminOrderInSupabase(order.id, {
         status: nextStatus,
         adminNotes: nextNotes,
+        currentPaidAt: order.paidAt,
       });
       if (!res.ok) {
         setOrderFeedback({
@@ -255,7 +257,13 @@ export default function HiddenAdminDashboard({
       setOrders((prev) =>
         prev.map((item) =>
           item.id === order.id
-            ? { ...item, status: nextStatus, adminNotes: nextNotes.trim() }
+            ? {
+                ...item,
+                status: nextStatus,
+                paymentStatus: res.paymentStatus ?? item.paymentStatus,
+                paidAt: res.paidAt ?? item.paidAt,
+                adminNotes: nextNotes.trim(),
+              }
             : item
         )
       );
@@ -267,6 +275,95 @@ export default function HiddenAdminDashboard({
       setOrderFeedback({
         type: 'error',
         message: err instanceof Error ? err.message : 'Erro ao atualizar pedido.',
+      });
+    } finally {
+      setSavingOrderId(null);
+    }
+  };
+
+  const handleManualApproveOrder = async (order: HiddenAdminOrder) => {
+    const nextNotes = draftNotes[order.id] ?? order.adminNotes;
+    setSavingOrderId(order.id);
+    setOrderFeedback(null);
+    try {
+      const res = await updateAdminOrderInSupabase(order.id, {
+        status: 'pago',
+        adminNotes: nextNotes,
+        currentPaidAt: order.paidAt,
+      });
+      if (!res.ok) {
+        setOrderFeedback({
+          type: 'error',
+          message: `Erro ao aprovar pagamento: ${res.error || 'falha inesperada.'}`,
+        });
+        return;
+      }
+
+      setDraftStatuses((prev) => ({ ...prev, [order.id]: 'pago' }));
+      setOrders((prev) =>
+        prev.map((item) =>
+          item.id === order.id
+            ? {
+                ...item,
+                status: 'pago',
+                paymentStatus: 'approved',
+                paidAt: res.paidAt ?? item.paidAt ?? new Date().toISOString(),
+                adminNotes: nextNotes.trim(),
+              }
+            : item
+        )
+      );
+      setOrderFeedback({
+        type: 'ok',
+        message: `Pagamento de ${order.customerName} aprovado manualmente (fábrica liberada).`,
+      });
+    } catch (err) {
+      setOrderFeedback({
+        type: 'error',
+        message: err instanceof Error ? err.message : 'Erro ao aprovar pagamento.',
+      });
+    } finally {
+      setSavingOrderId(null);
+    }
+  };
+
+  const handleCancelOrderAdmin = async (order: HiddenAdminOrder) => {
+    const nextNotes = draftNotes[order.id] ?? order.adminNotes;
+    setSavingOrderId(order.id);
+    setOrderFeedback(null);
+    try {
+      const res = await cancelAdminOrderViaServer(order.id, nextNotes);
+      if (!res.ok) {
+        setOrderFeedback({
+          type: 'error',
+          message: `Erro ao cancelar pedido: ${res.error || 'falha inesperada.'}`,
+        });
+        return;
+      }
+
+      setDraftStatuses((prev) => ({ ...prev, [order.id]: 'cancelado' }));
+      setOrders((prev) =>
+        prev.map((item) =>
+          item.id === order.id
+            ? {
+                ...item,
+                status: 'cancelado',
+                paymentStatus: 'cancelled',
+                adminNotes: nextNotes.trim(),
+              }
+            : item
+        )
+      );
+      setOrderFeedback({
+        type: 'ok',
+        message: res.mercadoPagoCancelled
+          ? `Pedido de ${order.customerName} cancelado no Supabase e no Mercado Pago.`
+          : `Pedido de ${order.customerName} cancelado no Supabase.`,
+      });
+    } catch (err) {
+      setOrderFeedback({
+        type: 'error',
+        message: err instanceof Error ? err.message : 'Erro ao cancelar pedido.',
       });
     } finally {
       setSavingOrderId(null);
@@ -668,15 +765,41 @@ export default function HiddenAdminDashboard({
                           </td>
 
                           <td className="py-3.5 px-4 text-right whitespace-nowrap">
-                            <button
-                              type="button"
-                              disabled={savingOrderId === order.id || !hasChanges}
-                              onClick={() => void handleSaveOrderRow(order)}
-                              className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold text-white bg-[#111318] hover:bg-[#272B36] disabled:opacity-40 rounded-lg transition-colors"
-                            >
-                              <Check className="w-3.5 h-3.5" />
-                              {savingOrderId === order.id ? 'Salvando...' : 'Salvar'}
-                            </button>
+                            <div className="flex flex-col items-end gap-1.5">
+                              <button
+                                type="button"
+                                disabled={savingOrderId === order.id || !hasChanges}
+                                onClick={() => void handleSaveOrderRow(order)}
+                                className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold text-white bg-[#111318] hover:bg-[#272B36] disabled:opacity-40 rounded-lg transition-colors"
+                              >
+                                <Check className="w-3.5 h-3.5" />
+                                {savingOrderId === order.id ? 'Salvando...' : 'Salvar'}
+                              </button>
+
+                              <div className="flex flex-wrap justify-end gap-1.5">
+                                {order.paymentStatus !== 'approved' && order.status !== 'cancelado' && (
+                                  <button
+                                    type="button"
+                                    disabled={savingOrderId === order.id}
+                                    onClick={() => void handleManualApproveOrder(order)}
+                                    className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium text-[#166534] bg-[#DCFCE7] hover:bg-[#BBF7D0] border border-[#86EFAC] rounded-md transition-colors disabled:opacity-40"
+                                  >
+                                    Aprovar pagamento manualmente
+                                  </button>
+                                )}
+
+                                {order.status !== 'cancelado' && (
+                                  <button
+                                    type="button"
+                                    disabled={savingOrderId === order.id}
+                                    onClick={() => void handleCancelOrderAdmin(order)}
+                                    className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium text-[#991B1B] bg-[#FEE2E2] hover:bg-[#FECACA] border border-[#FCA5A5] rounded-md transition-colors disabled:opacity-40"
+                                  >
+                                    Cancelar pedido
+                                  </button>
+                                )}
+                              </div>
+                            </div>
                           </td>
                         </tr>
                       );

@@ -10,6 +10,7 @@ import packageHandler from './api/pipeline/package.js';
 import createPaymentHandler from './api/payments/create.js';
 import paymentWebhookHandler from './api/payments/webhook.js';
 import paymentStatusHandler from './api/payments/status.js';
+import cancelPaymentHandler from './api/payments/cancel.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -33,6 +34,10 @@ async function createApp() {
 
   app.all('/api/payments/status', (req, res) => {
     void paymentStatusHandler(req, res);
+  });
+
+  app.all('/api/payments/cancel', (req, res) => {
+    void cancelPaymentHandler(req, res);
   });
 
   app.all('/api/pipeline/analyze', (req, res) => {

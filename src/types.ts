@@ -78,6 +78,7 @@ export type OrderStatus =
   | 'packaging'
   | 'ready'
   | 'error'
+  | 'cancelled'
   | 'refunded';
 
 export type DiscountType = 'percentage' | 'fixed';

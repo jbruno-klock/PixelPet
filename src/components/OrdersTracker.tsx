@@ -42,10 +42,24 @@ interface OrdersTrackerProps {
   onRetryOrder?: (order: Order) => Promise<void>;
   onCheckPaymentStatus?: (order: Order) => Promise<void>;
   checkingPaymentOrderId?: string | null;
+  onCancelOrder?: (order: Order) => Promise<void>;
+  cancellingOrderId?: string | null;
+  cancelOrderError?: string | null;
+  onRemoveOrderAndStartNew?: (orderId: string) => void;
+}
+
+function isOrderCancelledOrRejected(order: Order | null | undefined): boolean {
+  if (!order) return false;
+  return (
+    order.status === 'cancelled' ||
+    order.paymentStatus === 'cancelled' ||
+    order.paymentStatus === 'rejected' ||
+    order.paymentStatus === 'refunded'
+  );
 }
 
 function isOrderPaymentApproved(order: Order | null | undefined): boolean {
-  if (!order) return false;
+  if (!order || isOrderCancelledOrRejected(order)) return false;
   return order.paymentStatus === 'approved' || order.paymentStatus === 'paid';
 }
 
@@ -112,6 +126,10 @@ export function OrdersTracker({
   onRetryOrder,
   onCheckPaymentStatus,
   checkingPaymentOrderId,
+  onCancelOrder,
+  cancellingOrderId,
+  cancelOrderError,
+  onRemoveOrderAndStartNew,
 }: OrdersTrackerProps) {
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
   const [downloadError, setDownloadError] = useState<string | null>(null);
@@ -128,23 +146,32 @@ export function OrdersTracker({
 
   const activeOrder = orders.find((o) => o.id === activeOrderId) || orders[0] || null;
 
-  // Automatic 4-second polling while payment is pending
+  // Immediate check + 4-second polling while payment is strictly pending (stops immediately on approved/cancelled)
   useEffect(() => {
     if (
       !activeOrder ||
       !onCheckPaymentStatus ||
       activeOrder.paymentStatus !== 'pending' ||
+      isOrderCancelledOrRejected(activeOrder) ||
       !activeOrder.accessToken
     ) {
       return;
     }
+
+    void onCheckPaymentStatus(activeOrder);
 
     const timer = window.setInterval(() => {
       void onCheckPaymentStatus(activeOrder);
     }, 4000);
 
     return () => window.clearInterval(timer);
-  }, [activeOrder?.id, activeOrder?.paymentStatus, activeOrder?.accessToken, onCheckPaymentStatus]);
+  }, [
+    activeOrder?.id,
+    activeOrder?.status,
+    activeOrder?.paymentStatus,
+    activeOrder?.accessToken,
+    onCheckPaymentStatus,
+  ]);
 
   const handleCopyPixCode = async (orderId: string, qrCode: string) => {
     if (!qrCode) return;
@@ -399,10 +426,10 @@ export function OrdersTracker({
                 </p>
                 <p className="text-xs text-[#525866] mt-1">
                   {!isOrderPaymentApproved(ord)
-                    ? ord.paymentStatus === 'rejected' ||
-                      ord.paymentStatus === 'cancelled' ||
-                      ord.paymentStatus === 'refunded'
-                      ? 'Pagamento não aprovado'
+                    ? isOrderCancelledOrRejected(ord)
+                      ? ord.status === 'cancelled' || ord.paymentStatus === 'cancelled'
+                        ? 'Pedido cancelado'
+                        : 'Pagamento não aprovado'
                       : 'Aguardando pagamento'
                     : ord.status === 'ready'
                       ? 'Pronto para download'
@@ -485,9 +512,7 @@ export function OrdersTracker({
                   </div>
                 )}
 
-                {activeOrder.paymentStatus === 'rejected' ||
-                activeOrder.paymentStatus === 'cancelled' ||
-                activeOrder.paymentStatus === 'refunded' ? (
+                {isOrderCancelledOrRejected(activeOrder) ? (
                   <div
                     role="alert"
                     className="p-6 rounded-2xl bg-[#FEF2F2] border border-[#FECACA] space-y-4"
@@ -496,19 +521,33 @@ export function OrdersTracker({
                       <AlertCircle className="w-5 h-5 text-red-600 shrink-0 mt-0.5" />
                       <div>
                         <h3 className="text-base font-semibold text-red-900">
-                          Pagamento {activeOrder.paymentStatus === 'refunded' ? 'estornado' : activeOrder.paymentStatus === 'cancelled' ? 'cancelado' : 'recusado'}
+                          {activeOrder.paymentStatus === 'refunded'
+                            ? 'Pedido estornado'
+                            : activeOrder.paymentStatus === 'rejected'
+                              ? 'Pagamento recusado'
+                              : 'Pedido cancelado'}
                         </h3>
-                        <p className="text-xs text-red-800 mt-1">
-                          A produção dos sprites permanece bloqueada porque o Mercado Pago não confirmou o pagamento deste pedido.
+                        <p className="text-xs text-red-800 mt-1 leading-relaxed">
+                          {activeOrder.paymentStatus === 'refunded'
+                            ? 'O pagamento deste pedido foi estornado e a produção dos sprites foi encerrada.'
+                            : activeOrder.paymentStatus === 'rejected'
+                              ? 'O pagamento não foi aprovado pelo Mercado Pago. Você pode remover este pedido e tentar novamente.'
+                              : 'Este pedido foi cancelado e o QR Code/cobrança não é mais válido. Remova-o para criar um novo Pixel Pet.'}
                         </p>
                       </div>
                     </div>
                     <button
                       type="button"
-                      onClick={onStartNewOrder}
-                      className="px-4 py-2.5 text-xs font-semibold text-white bg-[#111318] hover:bg-[#272B36] rounded-lg"
+                      onClick={() => {
+                        if (onRemoveOrderAndStartNew) {
+                          onRemoveOrderAndStartNew(activeOrder.id);
+                        } else {
+                          onStartNewOrder();
+                        }
+                      }}
+                      className="px-4 py-2.5 text-xs font-semibold text-white bg-[#111318] hover:bg-[#272B36] rounded-lg transition-colors"
                     >
-                      Tentar novamente com novo pedido
+                      Remover este pedido e criar novo Pet
                     </button>
                   </div>
                 ) : (
@@ -687,11 +726,32 @@ export function OrdersTracker({
                       </div>
                     )}
 
-                    <div className="pt-3 border-t border-[#E4E6EB] flex items-center gap-2 text-xs text-[#525866]">
-                      <Lock className="w-3.5 h-3.5 text-[#525866] shrink-0" />
-                      <span>
-                        Fábrica de sprites e download do pacote Windows bloqueados até a confirmação oficial do pagamento.
-                      </span>
+                    {cancelOrderError && (
+                      <p role="alert" className="text-xs text-red-700 bg-red-50 border border-red-200 rounded-lg px-3 py-2">
+                        {cancelOrderError}
+                      </p>
+                    )}
+
+                    <div className="pt-3 border-t border-[#E4E6EB] flex flex-wrap items-center justify-between gap-3 text-xs text-[#525866]">
+                      <div className="flex items-center gap-2">
+                        <Lock className="w-3.5 h-3.5 text-[#525866] shrink-0" />
+                        <span>
+                          Fábrica de sprites e download do pacote Windows bloqueados até a confirmação oficial do pagamento.
+                        </span>
+                      </div>
+
+                      {onCancelOrder && (
+                        <button
+                          type="button"
+                          disabled={cancellingOrderId === activeOrder.id}
+                          onClick={() => void onCancelOrder(activeOrder)}
+                          className="text-xs font-medium text-[#667085] hover:text-red-700 underline underline-offset-2 transition-colors disabled:opacity-50 whitespace-nowrap"
+                        >
+                          {cancellingOrderId === activeOrder.id
+                            ? 'Cancelando...'
+                            : 'Cancelar pedido'}
+                        </button>
+                      )}
                     </div>
                   </div>
                 )}

@@ -14,7 +14,9 @@ import {
 } from '../api/_lib/mercadoPago.js';
 import { processCreatePayment } from '../api/payments/create.js';
 import { processPaymentWebhook } from '../api/payments/webhook.js';
-import { processPaymentStatus } from '../api/payments/status.js';
+import statusHandler, { processPaymentStatus } from '../api/payments/status.js';
+import { processCancelPayment } from '../api/payments/cancel.js';
+import { derivePaymentSyncForAdminStatus } from '../src/lib/adminOrders.js';
 import { extractApiErrorMessage } from '../src/lib/httpResponse.js';
 
 interface MockOrderRow {
@@ -744,4 +746,193 @@ test('mercadoPago helper handles env fallbacks, sanitization, HTTP 500/502 safe 
     else process.env.MP_ACCESS_TOKEN = prev3;
   }
 });
+
+test('derivePaymentSyncForAdminStatus maps admin status changes cleanly to payment_status and paid_at', () => {
+  const fixedNow = '2026-12-08T15:00:00.000Z';
+
+  assert.deepEqual(derivePaymentSyncForAdminStatus('pago', null, fixedNow), {
+    payment_status: 'approved',
+    paid_at: fixedNow,
+  });
+  assert.deepEqual(derivePaymentSyncForAdminStatus('pronto', '2026-12-01T10:00:00Z', fixedNow), {
+    payment_status: 'approved',
+  });
+  assert.deepEqual(derivePaymentSyncForAdminStatus('gerando_sprites', undefined, fixedNow), {
+    payment_status: 'approved',
+    paid_at: fixedNow,
+  });
+  assert.deepEqual(derivePaymentSyncForAdminStatus('enviado', null, fixedNow), {
+    payment_status: 'approved',
+    paid_at: fixedNow,
+  });
+  assert.deepEqual(derivePaymentSyncForAdminStatus('cancelado', null, fixedNow), {
+    payment_status: 'cancelled',
+  });
+  assert.deepEqual(derivePaymentSyncForAdminStatus('aguardando_pagamento', null, fixedNow), {
+    payment_status: 'pending',
+  });
+});
+
+test('payments/status syncs admin cancelado and pago statuses immediately without querying Mercado Pago and sets Cache-Control: no-store', async () => {
+  let mpCalled = false;
+  const failIfCalledFetch = (async () => {
+    mpCalled = true;
+    throw new Error('Should not query Mercado Pago');
+  }) as typeof fetch;
+
+  const mock = createMockSupabase({
+    orders: [
+      {
+        id: 'ord-admin-cancelled',
+        access_token: 'tok-c',
+        status: 'cancelado',
+        payment_status: 'pending',
+        total_price: 29.9,
+      },
+      {
+        id: 'ord-admin-paid',
+        access_token: 'tok-p',
+        status: 'pago',
+        payment_status: 'pending',
+        paid_at: null,
+        total_price: 39.9,
+      },
+    ],
+  });
+
+  const cancelRes = await processPaymentStatus(
+    { query: { orderId: 'ord-admin-cancelled', token: 'tok-c' } },
+    { supabaseClient: mock.client, fetchFn: failIfCalledFetch, mpAccessToken: '' }
+  );
+  assert.equal(cancelRes.statusCode, 200);
+  assert.equal(cancelRes.body.status, 'cancelado');
+  assert.equal(cancelRes.body.paymentStatus, 'cancelled');
+  assert.equal(mock.getOrder('ord-admin-cancelled')?.payment_status, 'cancelled');
+
+  const paidRes = await processPaymentStatus(
+    { query: { orderId: 'ord-admin-paid', token: 'tok-p' } },
+    { supabaseClient: mock.client, fetchFn: failIfCalledFetch, mpAccessToken: '' }
+  );
+  assert.equal(paidRes.statusCode, 200);
+  assert.equal(paidRes.body.status, 'pago');
+  assert.equal(paidRes.body.paymentStatus, 'approved');
+  assert.equal(mock.getOrder('ord-admin-paid')?.payment_status, 'approved');
+  assert.ok(mock.getOrder('ord-admin-paid')?.paid_at);
+  assert.equal(mpCalled, false);
+
+  // Verify HTTP handler emits Cache-Control: no-store
+  const headers: Record<string, string> = {};
+  let capturedCode = 0;
+  await statusHandler(
+    { method: 'GET', query: {} },
+    {
+      setHeader(name: string, value: string) {
+        headers[name] = value;
+      },
+      status(code: number) {
+        capturedCode = code;
+        return this;
+      },
+      json() {
+        return this;
+      },
+      send() {
+        return this;
+      },
+    }
+  );
+  assert.equal(headers['Cache-Control'], 'no-store');
+  assert.equal(capturedCode, 400);
+});
+
+test('payments/cancel validates token, blocks customer cancel on approved orders, and cancels pending Pix in Supabase + Mercado Pago', async () => {
+  const prevAdminEmail = process.env.ADMIN_EMAIL;
+  process.env.ADMIN_EMAIL = 'admin@pixelpet.test';
+  try {
+    const mock = createMockSupabase({
+      adminJwtMap: { 'adm-jwt': 'admin@pixelpet.test' },
+      orders: [
+        {
+          id: 'ord-pending-pix',
+          access_token: 'tok-pix-1',
+          status: 'aguardando_pagamento',
+          payment_status: 'pending',
+          payment_id: '888999111',
+          total_price: 29.9,
+        },
+        {
+          id: 'ord-already-paid',
+          access_token: 'tok-paid-1',
+          status: 'pago',
+          payment_status: 'approved',
+          payment_id: '777111222',
+          total_price: 29.9,
+        },
+      ],
+    });
+
+    // Wrong token -> 403
+    const badTok = await processCancelPayment(
+      { body: { orderId: 'ord-pending-pix', accessToken: 'wrong' } },
+      { supabaseClient: mock.client }
+    );
+    assert.equal(badTok.statusCode, 403);
+
+    // Customer cannot cancel approved order -> 409
+    const paidBlock = await processCancelPayment(
+      { body: { orderId: 'ord-already-paid', accessToken: 'tok-paid-1' } },
+      { supabaseClient: mock.client }
+    );
+    assert.equal(paidBlock.statusCode, 409);
+
+    // Customer cancels pending order -> Supabase updated + Mercado Pago PUT cancelled
+    let mpMethod = '';
+    let mpUrl = '';
+    let mpBody = '';
+    const okCustomer = await processCancelPayment(
+      { body: { orderId: 'ord-pending-pix', accessToken: 'tok-pix-1' } },
+      {
+        supabaseClient: mock.client,
+        mpAccessToken: 'APP_USR-CANCEL-TEST',
+        fetchFn: (async (url: string | URL | Request, init?: RequestInit) => {
+          mpUrl = String(url);
+          mpMethod = String(init?.method || '');
+          mpBody = String(init?.body || '');
+          return jsonResponse({ id: 888999111, status: 'cancelled' }, 200);
+        }) as typeof fetch,
+      }
+    );
+    assert.equal(okCustomer.statusCode, 200);
+    assert.equal(okCustomer.body.status, 'cancelado');
+    assert.equal(okCustomer.body.paymentStatus, 'cancelled');
+    assert.equal(okCustomer.body.mercadoPagoCancelled, true);
+    assert.equal(mpMethod, 'PUT');
+    assert.equal(mpUrl, 'https://api.mercadopago.com/v1/payments/888999111');
+    assert.deepEqual(JSON.parse(mpBody), { status: 'cancelled' });
+    assert.equal(mock.getOrder('ord-pending-pix')?.status, 'cancelado');
+    assert.equal(mock.getOrder('ord-pending-pix')?.payment_status, 'cancelled');
+
+    // Admin can cancel even if Mercado Pago throws (best-effort never blocks)
+    const okAdmin = await processCancelPayment(
+      {
+        headers: { authorization: 'Bearer adm-jwt' },
+        body: { orderId: 'ord-already-paid' },
+      },
+      {
+        supabaseClient: mock.client,
+        mpAccessToken: 'APP_USR-CANCEL-TEST',
+        fetchFn: (async () => {
+          throw new Error('MP network error');
+        }) as typeof fetch,
+      }
+    );
+    assert.equal(okAdmin.statusCode, 200);
+    assert.equal(mock.getOrder('ord-already-paid')?.status, 'cancelado');
+    assert.equal(mock.getOrder('ord-already-paid')?.payment_status, 'cancelled');
+  } finally {
+    if (prevAdminEmail === undefined) delete process.env.ADMIN_EMAIL;
+    else process.env.ADMIN_EMAIL = prevAdminEmail;
+  }
+});
+
 

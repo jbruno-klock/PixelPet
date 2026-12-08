@@ -237,6 +237,8 @@ function PixelPetApp() {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [checkoutError, setCheckoutError] = useState<string | null>(null);
   const [checkingPaymentOrderId, setCheckingPaymentOrderId] = useState<string | null>(null);
+  const [cancellingOrderId, setCancellingOrderId] = useState<string | null>(null);
+  const [cancelOrderError, setCancelOrderError] = useState<string | null>(null);
 
   // Discreet 5-click shortcut detector on the footer brand name (navigation only, still requires login)
   const footerShortcutRef = useRef(createRapidClickDetector(5, 2500));
@@ -805,13 +807,25 @@ function PixelPetApp() {
         const res = await fetch(`/api/payments/status?${query}`, {
           method: 'GET',
           headers,
+          cache: 'no-store',
         });
         const data = await parseApiJsonResponse<PaymentStatusApiResponse>(
           res,
           'Não foi possível verificar o status do pagamento.'
         );
 
-        const nextPaymentStatus = normalizeClientPaymentStatus(data.paymentStatus);
+        const serverOrderStatus = String(data.status || '')
+          .trim()
+          .toLowerCase();
+        const isServerCancelled = serverOrderStatus === 'cancelado';
+        const nextPaymentStatus: PaymentStatus = isServerCancelled
+          ? 'cancelled'
+          : normalizeClientPaymentStatus(data.paymentStatus);
+        const isNegativeStatus =
+          isServerCancelled ||
+          nextPaymentStatus === 'cancelled' ||
+          nextPaymentStatus === 'rejected' ||
+          nextPaymentStatus === 'refunded';
         const existing = ordersRef.current.find((o) => o.id === orderId);
 
         let mergedOrder: Order;
@@ -820,6 +834,7 @@ function PixelPetApp() {
             ...existing,
             accessToken: accessToken || existing.accessToken,
             paymentStatus: nextPaymentStatus,
+            status: isNegativeStatus ? 'cancelled' : existing.status,
             paymentMethod:
               data.paymentMethod === 'card'
                 ? 'card'
@@ -841,7 +856,9 @@ function PixelPetApp() {
                 : existing.maxGenerationAttempts,
             paymentReturnState: paymentReturnState ?? existing.paymentReturnState,
             errorMessage:
-              nextPaymentStatus === 'approved' ? undefined : existing.errorMessage,
+              nextPaymentStatus === 'approved' || isNegativeStatus
+                ? undefined
+                : existing.errorMessage,
           };
           setUserOrders((prev) =>
             prev.map((o) => (o.id === orderId ? mergedOrder : o))
@@ -850,9 +867,12 @@ function PixelPetApp() {
           mergedOrder = buildOrderFromStatusResponse(
             orderId,
             accessToken,
-            data,
+            { ...data, paymentStatus: nextPaymentStatus },
             paymentReturnState
           );
+          if (isNegativeStatus) {
+            mergedOrder.status = 'cancelled';
+          }
           setUserOrders((prev) => [mergedOrder, ...prev.filter((o) => o.id !== orderId)]);
           setActiveOrderId(orderId);
         }
@@ -866,6 +886,7 @@ function PixelPetApp() {
 
         if (
           nextPaymentStatus === 'approved' &&
+          !isNegativeStatus &&
           !alreadyRunningOrDone &&
           !startedPipelineOrderIdsRef.current.has(orderId)
         ) {
@@ -892,6 +913,62 @@ function PixelPetApp() {
     },
     [verifyOrderPaymentStatus]
   );
+
+  const handleCancelOrder = useCallback(async (order: Order) => {
+    setCancellingOrderId(order.id);
+    setCancelOrderError(null);
+    try {
+      const adminToken = await getSupabaseSessionAccessToken();
+      const headers: Record<string, string> = {
+        'Content-Type': 'application/json',
+        ...(adminToken ? { Authorization: `Bearer ${adminToken}` } : {}),
+      };
+      const res = await fetch('/api/payments/cancel', {
+        method: 'POST',
+        headers,
+        cache: 'no-store',
+        body: JSON.stringify({
+          orderId: order.id,
+          accessToken: order.accessToken || '',
+        }),
+      });
+      await parseApiJsonResponse<{ ok?: boolean; error?: string }>(
+        res,
+        'Não foi possível cancelar o pedido.'
+      );
+      setUserOrders((prev) =>
+        prev.map((o) =>
+          o.id === order.id
+            ? {
+                ...o,
+                paymentStatus: 'cancelled',
+                status: 'cancelled',
+                errorMessage: undefined,
+              }
+            : o
+        )
+      );
+    } catch (err) {
+      setCancelOrderError(
+        err instanceof Error ? err.message : 'Não foi possível cancelar o pedido.'
+      );
+    } finally {
+      setCancellingOrderId((curr) => (curr === order.id ? null : curr));
+    }
+  }, []);
+
+  const handleRemoveOrderAndStartNew = useCallback((orderId: string) => {
+    setCancelOrderError(null);
+    orderPhotosRef.current.delete(orderId);
+    startedPipelineOrderIdsRef.current.delete(orderId);
+    setUserOrders((prev) => {
+      const remaining = prev.filter((o) => o.id !== orderId);
+      setActiveOrderId(remaining[0]?.id || null);
+      return remaining;
+    });
+    setView('configurator');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }, []);
 
   // Restore ?orderId=...&token=...&payment_return=... when returning from Mercado Pago Checkout Pro
   useEffect(() => {
@@ -1190,6 +1267,10 @@ function PixelPetApp() {
             onRetryOrder={handleRetryOrder}
             onCheckPaymentStatus={handleCheckPaymentStatus}
             checkingPaymentOrderId={checkingPaymentOrderId}
+            onCancelOrder={handleCancelOrder}
+            cancellingOrderId={cancellingOrderId}
+            cancelOrderError={cancelOrderError}
+            onRemoveOrderAndStartNew={handleRemoveOrderAndStartNew}
           />
         )}
       </main>

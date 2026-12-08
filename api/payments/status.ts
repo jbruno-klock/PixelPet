@@ -10,6 +10,7 @@ import type { ApiRequest, ApiResponse } from '../_lib/types.js';
 
 const NUMERIC_PAYMENT_ID_RE = /^\d{1,32}$/;
 const NEGATIVE_STATUSES = new Set(['rejected', 'cancelled', 'refunded']);
+const APPROVED_ORDER_STATUSES = new Set(['pago', 'gerando_sprites', 'pronto', 'enviado']);
 
 export interface PaymentStatusDeps {
   supabaseClient?: SupabaseClient;
@@ -103,14 +104,54 @@ export async function processPaymentStatus(
     };
   }
 
-  let currentStatus = String(order.status || 'aguardando_pagamento');
-  let currentPaymentStatus = String(order.payment_status || 'pending').toLowerCase();
+  let currentStatus = String(order.status || 'aguardando_pagamento')
+    .trim()
+    .toLowerCase();
+  let currentPaymentStatus = String(order.payment_status || 'pending')
+    .trim()
+    .toLowerCase();
   let currentPaymentId = order.payment_id ? String(order.payment_id).trim() : null;
   let currentPaidAt: string | null = order.paid_at ? String(order.paid_at) : null;
   const totalPrice = Number(order.total_price ?? 0);
 
-  // Actively reconcile with Mercado Pago if still pending
-  if (currentPaymentStatus === 'pending') {
+  // 1. If cancelled in Supabase (either status='cancelado' or payment_status='cancelled'),
+  //    NEVER query Mercado Pago — sync both fields if needed and return immediately.
+  if (currentStatus === 'cancelado' || currentPaymentStatus === 'cancelled') {
+    if (currentStatus !== 'cancelado' || currentPaymentStatus !== 'cancelled') {
+      try {
+        await supabaseAdmin
+          .from('orders')
+          .update({ status: 'cancelado', payment_status: 'cancelled' })
+          .eq('id', order.id);
+      } catch (err) {
+        console.warn('payments/status cancel sync warning:', err);
+      }
+    }
+    currentStatus = 'cancelado';
+    currentPaymentStatus = 'cancelled';
+  }
+  // 2. If admin moved status to pago/gerando_sprites/pronto/enviado while payment_status is still pending,
+  //    sync payment_status='approved' in Supabase and skip Mercado Pago lookup.
+  else if (APPROVED_ORDER_STATUSES.has(currentStatus)) {
+    if (currentPaymentStatus !== 'approved') {
+      const paidAtIso = currentPaidAt || new Date().toISOString();
+      try {
+        await supabaseAdmin
+          .from('orders')
+          .update({
+            payment_status: 'approved',
+            ...(currentPaidAt ? {} : { paid_at: paidAtIso }),
+          })
+          .eq('id', order.id);
+      } catch (err) {
+        console.warn('payments/status approved sync warning:', err);
+      }
+      currentPaymentStatus = 'approved';
+      currentPaidAt = paidAtIso;
+    }
+  }
+  // 3. Otherwise, actively reconcile with Mercado Pago if still pending
+  else if (currentPaymentStatus === 'pending') {
     let mpToken: string;
     try {
       mpToken = getMercadoPagoTokenOrThrow(deps.mpAccessToken);
@@ -264,6 +305,7 @@ export async function processPaymentStatus(
 
 export default async function handler(req: ApiRequest, res: ApiResponse) {
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
+  res.setHeader('Cache-Control', 'no-store');
 
   if (req.method === 'OPTIONS') {
     res.status(204);

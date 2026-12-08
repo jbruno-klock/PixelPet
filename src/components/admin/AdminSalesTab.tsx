@@ -20,6 +20,7 @@ const STATUS_LABELS: Record<OrderStatus, { label: string; color: string }> = {
   packaging: { label: 'Empacotando ZIP', color: 'text-[#2563EB]' },
   ready: { label: 'Pronto', color: 'text-[#16A34A]' },
   error: { label: 'Erro na IA', color: 'text-[#DC2626]' },
+  cancelled: { label: 'Cancelado', color: 'text-[#DC2626]' },
   refunded: { label: 'Reembolsado', color: 'text-[#D97706]' },
 };
 

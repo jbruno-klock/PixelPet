@@ -79,6 +79,36 @@ export function getAdminStatusLabel(status: HiddenAdminOrderStatus): string {
   return found ? found.label : 'Aguardando pagamento';
 }
 
+export interface AdminPaymentSyncUpdate {
+  payment_status: 'approved' | 'cancelled' | 'pending';
+  paid_at?: string;
+}
+
+/**
+ * Keeps Supabase "payment_status" and "paid_at" strictly synchronized whenever
+ * an admin changes the order "status" in the dashboard.
+ */
+export function derivePaymentSyncForAdminStatus(
+  status: HiddenAdminOrderStatus,
+  currentPaidAt?: string | null,
+  nowIso: string = new Date().toISOString()
+): AdminPaymentSyncUpdate {
+  if (
+    status === 'pago' ||
+    status === 'gerando_sprites' ||
+    status === 'pronto' ||
+    status === 'enviado'
+  ) {
+    return currentPaidAt
+      ? { payment_status: 'approved' }
+      : { payment_status: 'approved', paid_at: nowIso };
+  }
+  if (status === 'cancelado') {
+    return { payment_status: 'cancelled' };
+  }
+  return { payment_status: 'pending' };
+}
+
 const SAFE_DATA_IMAGE_RE = /^data:image\/(png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=\s]+$/i;
 
 export function isSafeImageUrl(url: string): boolean {
