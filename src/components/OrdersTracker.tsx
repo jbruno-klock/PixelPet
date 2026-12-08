@@ -1,11 +1,11 @@
-import { useState } from 'react';
-import { Check, Download, Loader2, Package, RefreshCw } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import { Check, Download, Loader2, Package, Pause, Play, RefreshCw } from 'lucide-react';
 import { PixelSpriteCanvas } from './PixelSpriteCanvas';
 import { DEFAULT_PALETTES, SECONDARY_DUO_PALETTE } from '../lib/defaults';
 import { extractApiErrorMessage } from '../lib/httpResponse';
 import { formatBRL } from '../lib/pricing';
 import type { SpritePoseName } from '../lib/pixelRenderer';
-import type { Order } from '../types';
+import type { GeneratedSpriteAsset, Order } from '../types';
 
 interface OrdersTrackerProps {
   orders: Order[];
@@ -16,14 +16,14 @@ interface OrdersTrackerProps {
 }
 
 const PIPELINE_STAGES = [
-  { step: 1, label: 'Analisando fotos do seu pet...' },
-  { step: 2, label: 'Desenhando sprites em Pixel Art...' },
-  { step: 3, label: 'Recortando e limpando animações...' },
-  { step: 4, label: 'Empacotando seu Desktop Pet...' },
-  { step: 5, label: 'Pronto! Pacote disponível para download.' },
+  { step: 1, label: 'Analisando fotos do pet e extraindo paleta fiel (multimodal)...' },
+  { step: 2, label: 'Gerando Folha 1 HD 16-bit/32-bit (âncora visual — 18 poses)...' },
+  { step: 3, label: 'Gerando Folha 2 HD ancorada na Folha 1 (run1–4, ações e bater na tela)...' },
+  { step: 4, label: 'Recorte chroma-key, remoção de bolsões, anti-halo 1px e alinhamento bottom_y...' },
+  { step: 5, label: 'Pronto! Sprites 220×180px limpos para fundo escuro/claro e ZIP disponível.' },
 ];
 
-const PREVIEW_POSES: Array<{ pose: SpritePoseName; label: string }> = [
+const LEGACY_PREVIEW_POSES: Array<{ pose: SpritePoseName; label: string }> = [
   { pose: 'idle1', label: 'idle1' },
   { pose: 'walk2', label: 'walk2' },
   { pose: 'walk6', label: 'walk6' },
@@ -38,6 +38,17 @@ const PREVIEW_POSES: Array<{ pose: SpritePoseName; label: string }> = [
   { pose: 'sprint', label: 'sprint' },
 ];
 
+type PreviewBgMode = 'split' | 'black' | 'light';
+type SheetFilterMode = 'all' | 'primary' | 'secondary';
+
+const ANIMATION_CYCLES: Array<{ id: string; label: string; poses: string[] }> = [
+  { id: 'idle', label: 'Idle', poses: ['idle1', 'idle2', 'idle3', 'idle1'] },
+  { id: 'walk', label: 'Caminhada', poses: ['walk1', 'walk2', 'walk3', 'walk4'] },
+  { id: 'run', label: 'Corrida', poses: ['run1', 'run2', 'run3', 'run4'] },
+  { id: 'happy', label: 'Carinho', poses: ['happy1', 'happy2', 'happy3'] },
+  { id: 'screen_tap', label: 'Bater na tela', poses: ['screen_tap1', 'screen_tap2'] },
+];
+
 export function OrdersTracker({
   orders,
   activeOrderId,
@@ -47,8 +58,60 @@ export function OrdersTracker({
 }: OrdersTrackerProps) {
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
   const [downloadError, setDownloadError] = useState<string | null>(null);
+  const [previewBgMode, setPreviewBgMode] = useState<PreviewBgMode>('split');
+  const [sheetFilter, setSheetFilter] = useState<SheetFilterMode>('all');
+  const [activePetTab, setActivePetTab] = useState<'pet1' | 'pet2'>('pet1');
+  const [selectedPoseName, setSelectedPoseName] = useState<string>('idle1');
+  const [showBaselineGuide, setShowBaselineGuide] = useState<boolean>(true);
+  const [isPlayingCycle, setIsPlayingCycle] = useState<boolean>(false);
+  const [activeCycleId, setActiveCycleId] = useState<string>('walk');
+  const [cycleFrameIdx, setCycleFrameIdx] = useState<number>(0);
 
   const activeOrder = orders.find((o) => o.id === activeOrderId) || orders[0] || null;
+
+  const activeHdSprites: GeneratedSpriteAsset[] = useMemo(() => {
+    if (!activeOrder?.generatedSprites) return [];
+    if (activePetTab === 'pet2' && activeOrder.generatedSprites.pet2?.length) {
+      return activeOrder.generatedSprites.pet2;
+    }
+    return activeOrder.generatedSprites.pet1 || [];
+  }, [activeOrder, activePetTab]);
+
+  const filteredHdSprites = useMemo(() => {
+    if (sheetFilter === 'all') return activeHdSprites;
+    return activeHdSprites.filter((s) => s.sheet === sheetFilter);
+  }, [activeHdSprites, sheetFilter]);
+
+  const activeCycle = useMemo(
+    () => ANIMATION_CYCLES.find((c) => c.id === activeCycleId) || ANIMATION_CYCLES[0],
+    [activeCycleId]
+  );
+
+  const cycleSprites = useMemo(() => {
+    const byName = new Map(activeHdSprites.map((s) => [s.name, s]));
+    const resolved = activeCycle.poses
+      .map((name) => byName.get(name))
+      .filter((s): s is GeneratedSpriteAsset => Boolean(s));
+    return resolved.length > 0 ? resolved : activeHdSprites.slice(0, 4);
+  }, [activeHdSprites, activeCycle]);
+
+  useEffect(() => {
+    if (!isPlayingCycle || cycleSprites.length <= 1) return;
+    const timer = window.setInterval(() => {
+      setCycleFrameIdx((prev) => (prev + 1) % cycleSprites.length);
+    }, 220);
+    return () => window.clearInterval(timer);
+  }, [isPlayingCycle, cycleSprites.length]);
+
+  const inspectedSprite = useMemo(() => {
+    if (activeHdSprites.length === 0) return null;
+    if (isPlayingCycle && cycleSprites.length > 0) {
+      return cycleSprites[cycleFrameIdx % cycleSprites.length];
+    }
+    return (
+      activeHdSprites.find((s) => s.name === selectedPoseName) || activeHdSprites[0]
+    );
+  }, [activeHdSprites, isPlayingCycle, cycleSprites, cycleFrameIdx, selectedPoseName]);
 
   const handleDownloadZip = async (order: Order) => {
     setDownloadingId(order.id);
@@ -99,7 +162,7 @@ export function OrdersTracker({
             Você ainda não criou nenhum Pixel Pet
           </h1>
           <p className="text-sm text-[#525866] mt-2 max-w-md mx-auto">
-            Configure seu bichinho em poucos passos para acompanhar a geração dos sprites em tempo real e baixar o pacote Windows.
+            Configure seu bichinho em poucos passos para acompanhar a geração dos sprites em alta definição 16-bit/32-bit e baixar o pacote Windows.
           </p>
           <button
             type="button"
@@ -116,6 +179,8 @@ export function OrdersTracker({
   const pet1 = activeOrder?.pets[0];
   const palette1 =
     activeOrder?.palette || (pet1 ? DEFAULT_PALETTES[pet1.animalType] : DEFAULT_PALETTES.gato);
+  const hasHdSprites = activeHdSprites.length > 0;
+  const hasPet2Hd = Boolean(activeOrder?.generatedSprites?.pet2?.length);
 
   return (
     <section className="max-w-6xl mx-auto px-6 py-10 space-y-8">
@@ -125,7 +190,7 @@ export function OrdersTracker({
             Acompanhamento de Pedidos
           </h1>
           <p className="text-sm text-[#525866] mt-1">
-            Status da fábrica automática de sprites em tempo real e downloads dos seus Desktop Pets.
+            Fábrica automática 16-bit/32-bit HD em tempo real, inspeção de recorte em fundo preto e claro e download do pacote Windows.
           </p>
         </div>
         <button
@@ -146,7 +211,11 @@ export function OrdersTracker({
               <button
                 key={ord.id}
                 type="button"
-                onClick={() => onSelectOrder(ord.id)}
+                onClick={() => {
+                  onSelectOrder(ord.id);
+                  setActivePetTab('pet1');
+                  setIsPlayingCycle(false);
+                }}
                 className={`w-full p-4 rounded-xl border text-left transition-colors ${
                   isSelected
                     ? 'bg-white border-[#111318]'
@@ -184,14 +253,18 @@ export function OrdersTracker({
               <div>
                 <p className="font-mono text-xs text-[#525866]">
                   Pedido {activeOrder.orderNumber} · {activeOrder.customerEmail}
-                  {activeOrder.isLocalDemo ? ' · Sessão local (entre com Google para salvar na nuvem)' : ''}
+                  {activeOrder.isLocalDemo
+                    ? ' · Sessão local (entre com Google para salvar na nuvem)'
+                    : ''}
                 </p>
                 <h2 className="font-display text-2xl font-semibold text-[#111318] mt-1">
                   {activeOrder.pets.map((p) => p.name).join(' & ')}
                 </h2>
                 <p className="text-xs text-[#525866] mt-1">
-                  {activeOrder.packageType === 'duo' ? 'Pacote Dupla (2 pets)' : 'Pacote Individual'} ·{' '}
-                  {pet1.animalType} · Perfil {pet1.personality}
+                  {activeOrder.packageType === 'duo'
+                    ? 'Pacote Dupla (2 pets)'
+                    : 'Pacote Individual'}{' '}
+                  · {pet1.animalType} · Perfil {pet1.personality}
                 </p>
               </div>
 
@@ -213,16 +286,22 @@ export function OrdersTracker({
             </div>
 
             {downloadError && (
-              <div role="alert" className="p-3.5 text-sm text-red-800 bg-red-50 border border-red-200 rounded-lg">
+              <div
+                role="alert"
+                className="p-3.5 text-sm text-red-800 bg-red-50 border border-red-200 rounded-lg"
+              >
                 {downloadError}
               </div>
             )}
 
             {activeOrder.status === 'error' && (
-              <div role="alert" className="p-4 rounded-xl bg-red-50 border border-red-200 flex flex-wrap items-center justify-between gap-3">
+              <div
+                role="alert"
+                className="p-4 rounded-xl bg-red-50 border border-red-200 flex flex-wrap items-center justify-between gap-3"
+              >
                 <div>
                   <p className="text-sm font-semibold text-red-900">
-                    A geração encontrou um erro na análise multimodal
+                    A geração encontrou um erro na fábrica de sprites
                   </p>
                   <p className="text-xs text-red-800 mt-0.5">
                     {activeOrder.errorMessage || 'Tente reprocessar o pedido.'}
@@ -243,9 +322,11 @@ export function OrdersTracker({
 
             {/* Real-time 5-step progress tracker */}
             <div>
-              <div className="flex items-center justify-between text-xs text-[#525866] mb-2">
-                <span>Progresso da Fábrica Automática</span>
-                <span className="font-mono tabular-nums font-semibold text-[#111318]">
+              <div className="flex items-center justify-between gap-3 text-xs text-[#525866] mb-2">
+                <span>
+                  {activeOrder.pipelineStatusMessage || 'Progresso da Fábrica Automática HD'}
+                </span>
+                <span className="font-mono tabular-nums font-semibold text-[#111318] shrink-0">
                   {Math.min(100, Math.round((activeOrder.pipelineStep / 5) * 100))}%
                 </span>
               </div>
@@ -259,12 +340,18 @@ export function OrdersTracker({
               <ol className="space-y-2.5">
                 {PIPELINE_STAGES.map((stage) => {
                   const done = activeOrder.pipelineStep >= stage.step;
-                  const current = activeOrder.pipelineStep === stage.step - 1 && activeOrder.status !== 'error';
+                  const current =
+                    activeOrder.pipelineStep === stage.step - 1 &&
+                    activeOrder.status !== 'error';
                   return (
                     <li
                       key={stage.step}
                       className={`flex items-center gap-3 text-sm ${
-                        done ? 'text-[#111318] font-medium' : current ? 'text-[#2563EB] font-medium' : 'text-[#98A2B3]'
+                        done
+                          ? 'text-[#111318] font-medium'
+                          : current
+                            ? 'text-[#2563EB] font-medium'
+                            : 'text-[#98A2B3]'
                       }`}
                     >
                       <span
@@ -276,7 +363,13 @@ export function OrdersTracker({
                               : 'bg-[#F1F3F5] text-[#98A2B3]'
                         }`}
                       >
-                        {done ? <Check className="w-3 h-3" /> : current ? <Loader2 className="w-3 h-3 animate-spin" /> : stage.step}
+                        {done ? (
+                          <Check className="w-3 h-3" />
+                        ) : current ? (
+                          <Loader2 className="w-3 h-3 animate-spin" />
+                        ) : (
+                          stage.step
+                        )}
                       </span>
                       <span>{stage.label}</span>
                     </li>
@@ -310,17 +403,284 @@ export function OrdersTracker({
               </div>
             )}
 
-            {/* Sprite Sheet Preview on Dark Wallpaper */}
-            {activeOrder.status === 'ready' && (
+            {/* Real Generated HD Sprites Preview (Dark + Light Cutout Verification) */}
+            {hasHdSprites && inspectedSprite && (
+              <div className="pt-5 border-t border-[#E4E6EB] space-y-5">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <h3 className="text-sm font-semibold text-[#111318]">
+                      Prévia Real dos Sprites HD (Recorte em Fundo Preto × Fundo Claro)
+                    </h3>
+                    <p className="text-xs text-[#525866] mt-0.5">
+                      {activeOrder.spriteMetrics
+                        ? `${activeOrder.spriteMetrics.frameWidth}×${activeOrder.spriteMetrics.frameHeight}px PNG transparente · bottom_y ${activeOrder.spriteMetrics.bottomY}px · RGBA(0,0,0,0) anti-halo · ${activeHdSprites.length} poses`
+                        : `220×180px PNG transparente · RGBA(0,0,0,0) anti-halo · ${activeHdSprites.length} poses`}
+                    </p>
+                  </div>
+
+                  {hasPet2Hd && activeOrder.pets[1] && (
+                    <div className="flex items-center gap-1 p-1 bg-[#F1F3F5] rounded-lg">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setActivePetTab('pet1');
+                          setIsPlayingCycle(false);
+                        }}
+                        className={`px-2.5 py-1 text-xs font-medium rounded-md ${
+                          activePetTab === 'pet1'
+                            ? 'bg-white text-[#111318] shadow-sm'
+                            : 'text-[#525866]'
+                        }`}
+                      >
+                        Pet 1: {pet1.name}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setActivePetTab('pet2');
+                          setIsPlayingCycle(false);
+                        }}
+                        className={`px-2.5 py-1 text-xs font-medium rounded-md ${
+                          activePetTab === 'pet2'
+                            ? 'bg-white text-[#111318] shadow-sm'
+                            : 'text-[#525866]'
+                        }`}
+                      >
+                        Pet 2: {activeOrder.pets[1].name}
+                      </button>
+                    </div>
+                  )}
+                </div>
+
+                {/* Enlarged Side-by-Side Dark (#000000) vs Light (#FFFFFF) Cutout Inspector */}
+                <div className="rounded-xl border border-[#E4E6EB] overflow-hidden">
+                  <div className="px-4 py-2.5 bg-[#F8F9FA] border-b border-[#E4E6EB] flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <div className="flex items-center gap-2">
+                      <span className="font-mono font-semibold text-[#111318]">
+                        {inspectedSprite.name}.png
+                      </span>
+                      <span className="text-[#525866] font-mono">
+                        ({inspectedSprite.width}×{inspectedSprite.height}px)
+                      </span>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setIsPlayingCycle((v) => !v)}
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1 font-medium text-[#111318] bg-white border border-[#D0D5DD] hover:border-[#111318] rounded-md"
+                      >
+                        {isPlayingCycle ? (
+                          <Pause className="w-3 h-3" />
+                        ) : (
+                          <Play className="w-3 h-3" />
+                        )}
+                        {isPlayingCycle ? 'Pausar ciclo' : 'Testar animação'}
+                      </button>
+
+                      {isPlayingCycle && (
+                        <div className="flex items-center gap-1">
+                          {ANIMATION_CYCLES.map((c) => (
+                            <button
+                              key={c.id}
+                              type="button"
+                              onClick={() => {
+                                setActiveCycleId(c.id);
+                                setCycleFrameIdx(0);
+                              }}
+                              className={`px-2 py-1 text-[11px] rounded-md ${
+                                activeCycleId === c.id
+                                  ? 'bg-[#111318] text-white'
+                                  : 'bg-white border border-[#E4E6EB] text-[#525866]'
+                              }`}
+                            >
+                              {c.label}
+                            </button>
+                          ))}
+                        </div>
+                      )}
+
+                      <label className="inline-flex items-center gap-1.5 text-[11px] text-[#525866] cursor-pointer select-none">
+                        <input
+                          type="checkbox"
+                          checked={showBaselineGuide}
+                          onChange={(e) => setShowBaselineGuide(e.target.checked)}
+                          className="rounded border-[#D0D5DD]"
+                        />
+                        Linha do chão
+                      </label>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2">
+                    {/* Pure Pitch-Black Monitor Preview */}
+                    <div className="relative bg-black p-5 flex flex-col items-center justify-center">
+                      <span className="absolute top-2.5 left-3 font-mono text-[10px] text-white/55">
+                        Fundo Preto Puro (#000000) — Zero pingos brancos
+                      </span>
+                      <div className="relative w-full max-w-[260px] aspect-[220/180] flex items-end justify-center mt-4">
+                        <img
+                          src={inspectedSprite.dataUrl}
+                          alt={`Prévia em fundo preto de ${inspectedSprite.name}`}
+                          className="w-full h-full object-contain select-none"
+                          style={{ imageRendering: 'pixelated' }}
+                        />
+                        {showBaselineGuide && (
+                          <div
+                            aria-hidden="true"
+                            className="absolute inset-x-0 border-b border-dashed border-emerald-400/50 pointer-events-none"
+                            style={{
+                              bottom: `${((inspectedSprite.height - inspectedSprite.bottomY) / inspectedSprite.height) * 100}%`,
+                            }}
+                          />
+                        )}
+                      </div>
+                    </div>
+
+                    {/* Pure White Light Window Preview */}
+                    <div className="relative bg-white p-5 flex flex-col items-center justify-center border-t sm:border-t-0 sm:border-l border-[#E4E6EB]">
+                      <span className="absolute top-2.5 left-3 font-mono text-[10px] text-[#525866]">
+                        Fundo Claro (#FFFFFF) — Contorno 1px nítido
+                      </span>
+                      <div className="relative w-full max-w-[260px] aspect-[220/180] flex items-end justify-center mt-4">
+                        <img
+                          src={inspectedSprite.dataUrl}
+                          alt={`Prévia em fundo claro de ${inspectedSprite.name}`}
+                          className="w-full h-full object-contain select-none"
+                          style={{ imageRendering: 'pixelated' }}
+                        />
+                        {showBaselineGuide && (
+                          <div
+                            aria-hidden="true"
+                            className="absolute inset-x-0 border-b border-dashed border-[#2563EB]/45 pointer-events-none"
+                            style={{
+                              bottom: `${((inspectedSprite.height - inspectedSprite.bottomY) / inspectedSprite.height) * 100}%`,
+                            }}
+                          />
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Full Sprite Sheet Grid Controls */}
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-1 p-1 bg-[#F1F3F5] rounded-lg text-xs">
+                    {(
+                      [
+                        { id: 'all', label: `Todas (${activeHdSprites.length})` },
+                        {
+                          id: 'primary',
+                          label: `Folha 1 — Âncora (${activeHdSprites.filter((s) => s.sheet === 'primary').length})`,
+                        },
+                        {
+                          id: 'secondary',
+                          label: `Folha 2 — Extras (${activeHdSprites.filter((s) => s.sheet === 'secondary').length})`,
+                        },
+                      ] as const
+                    ).map((tab) => (
+                      <button
+                        key={tab.id}
+                        type="button"
+                        onClick={() => setSheetFilter(tab.id)}
+                        className={`px-2.5 py-1 font-medium rounded-md transition-colors ${
+                          sheetFilter === tab.id
+                            ? 'bg-white text-[#111318] shadow-sm'
+                            : 'text-[#525866] hover:text-[#111318]'
+                        }`}
+                      >
+                        {tab.label}
+                      </button>
+                    ))}
+                  </div>
+
+                  <div className="flex items-center gap-1 p-1 bg-[#F1F3F5] rounded-lg text-xs">
+                    {(
+                      [
+                        { id: 'black', label: 'Fundo Preto' },
+                        { id: 'light', label: 'Fundo Claro' },
+                        { id: 'split', label: 'Preto / Claro' },
+                      ] as const
+                    ).map((mode) => (
+                      <button
+                        key={mode.id}
+                        type="button"
+                        onClick={() => setPreviewBgMode(mode.id)}
+                        className={`px-2.5 py-1 font-medium rounded-md transition-colors ${
+                          previewBgMode === mode.id
+                            ? 'bg-white text-[#111318] shadow-sm'
+                            : 'text-[#525866] hover:text-[#111318]'
+                        }`}
+                      >
+                        {mode.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Clickable Grid of Real 220x180 Transparent PNGs (No Aspect Ratio Distortion) */}
+                <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3">
+                  {filteredHdSprites.map((sprite) => {
+                    const isSelected = !isPlayingCycle && inspectedSprite.name === sprite.name;
+                    const cellBgClass =
+                      previewBgMode === 'black'
+                        ? 'bg-black text-white/70'
+                        : previewBgMode === 'light'
+                          ? 'bg-white text-[#525866]'
+                          : 'bg-[linear-gradient(90deg,#000000_50%,#FFFFFF_50%)] text-[#111318]';
+
+                    return (
+                      <button
+                        key={`${sprite.sheet}-${sprite.name}`}
+                        type="button"
+                        onClick={() => {
+                          setIsPlayingCycle(false);
+                          setSelectedPoseName(sprite.name);
+                        }}
+                        className={`group rounded-xl border overflow-hidden text-left transition-all ${
+                          isSelected
+                            ? 'border-[#2563EB] ring-2 ring-[#2563EB]/25'
+                            : 'border-[#E4E6EB] hover:border-[#98A2B3]'
+                        }`}
+                      >
+                        <div
+                          className={`w-full aspect-[220/180] p-2 flex items-end justify-center ${cellBgClass}`}
+                        >
+                          <img
+                            src={sprite.dataUrl}
+                            alt={`${pet1.name} — ${sprite.name}`}
+                            className="w-full h-full object-contain select-none"
+                            style={{ imageRendering: 'pixelated' }}
+                          />
+                        </div>
+                        <div className="px-2.5 py-1.5 bg-[#F8F9FA] border-t border-[#E4E6EB] flex items-center justify-between text-[11px]">
+                          <span className="font-mono font-medium text-[#111318] truncate">
+                            {sprite.name}
+                          </span>
+                          <span className="font-mono text-[10px] text-[#525866]">
+                            {sprite.sheet === 'primary' ? 'F1' : 'F2'}
+                          </span>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            {/* Legacy Fallback Preview (only for archived orders without generatedSprites) */}
+            {!hasHdSprites && activeOrder.status === 'ready' && (
               <div className="pt-5 border-t border-[#E4E6EB] space-y-3">
                 <div className="flex items-center justify-between">
                   <h3 className="text-sm font-semibold text-[#111318]">
                     Amostra da Folha de Sprites (pronta para fundo escuro)
                   </h3>
-                  <span className="text-xs text-[#525866] font-mono">RGBA(0,0,0,0) · 35+ PNGs no ZIP</span>
+                  <span className="text-xs text-[#525866] font-mono">
+                    RGBA(0,0,0,0) · PNGs no ZIP
+                  </span>
                 </div>
                 <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-6 gap-2.5 bg-[#14171F] p-4 rounded-xl">
-                  {PREVIEW_POSES.map((item) => (
+                  {LEGACY_PREVIEW_POSES.map((item) => (
                     <div
                       key={item.pose}
                       className="flex flex-col items-center justify-end p-2 rounded-lg bg-white/[0.04]"
@@ -333,7 +693,9 @@ export function OrdersTracker({
                         scale={2}
                         label={`${pet1.name} ${item.label}`}
                       />
-                      <span className="mt-1.5 font-mono text-[10px] text-white/60">{item.label}</span>
+                      <span className="mt-1.5 font-mono text-[10px] text-white/60">
+                        {item.label}
+                      </span>
                     </div>
                   ))}
                 </div>
@@ -353,7 +715,8 @@ export function OrdersTracker({
                         Pet 2 incluído no ZIP: {activeOrder.pets[1].name}
                       </p>
                       <p className="text-white/65 mt-0.5">
-                        Pasta <code className="font-mono">sprites/pet2/</code> e modo Dupla ativado no <code className="font-mono">pet-config.json</code>.
+                        Pasta <code className="font-mono">sprites/pet2/</code> e modo Dupla ativado
+                        no <code className="font-mono">pet-config.json</code>.
                       </p>
                     </div>
                   </div>

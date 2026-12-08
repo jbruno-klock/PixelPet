@@ -109,6 +109,24 @@ export interface Coupon {
   updatedAt?: unknown;
 }
 
+export interface GeneratedSpriteAsset {
+  name: string;
+  width: number;
+  height: number;
+  bottomY: number;
+  dataUrl: string;
+  sheet: 'primary' | 'secondary';
+}
+
+export interface SpritePipelineMetrics {
+  frameWidth: number;
+  frameHeight: number;
+  bottomY: number;
+  appliedScale: number;
+  spriteCount: number;
+  detectedBgHex: string;
+}
+
 export interface Order {
   id: string;
   orderNumber: string;
@@ -122,6 +140,7 @@ export interface Order {
   paymentStatus: PaymentStatus;
   status: OrderStatus;
   pipelineStep: number; // 0..5
+  pipelineStatusMessage?: string;
   subtotal: number;
   couponCode?: string;
   discountAmount: number;
@@ -130,6 +149,11 @@ export interface Order {
   characterSheet?: string;
   palette?: PetPalette;
   secondaryPalette?: PetPalette;
+  generatedSprites?: {
+    pet1: GeneratedSpriteAsset[];
+    pet2?: GeneratedSpriteAsset[];
+  };
+  spriteMetrics?: SpritePipelineMetrics;
   reprocessCount?: number;
   errorMessage?: string;
   createdAt?: unknown;

@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { createServer as createViteServer } from 'vite';
 import healthHandler from './api/health.js';
 import analyzeHandler from './api/pipeline/analyze.js';
+import generateSheetHandler from './api/pipeline/generate-sheet.js';
 import packageHandler from './api/pipeline/package.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -12,7 +13,7 @@ const __dirname = path.dirname(__filename);
 
 async function createApp() {
   const app = express();
-  app.use(express.json({ limit: '16mb' }));
+  app.use(express.json({ limit: '24mb' }));
 
   // Mount the exact same serverless function handlers used on Vercel
   app.all('/api/health', (req, res) => {
@@ -21,6 +22,10 @@ async function createApp() {
 
   app.all('/api/pipeline/analyze', (req, res) => {
     void analyzeHandler(req, res);
+  });
+
+  app.all('/api/pipeline/generate-sheet', (req, res) => {
+    void generateSheetHandler(req, res);
   });
 
   app.all('/api/pipeline/package', (req, res) => {

@@ -96,13 +96,18 @@ export function buildPetRuntimeConfig(order: BackendOrderInput): WindowsPetRunti
     ? ['bolinha', 'ratinho', 'borboleta']
     : Array.from(new Set(['bolinha', ...toys]));
 
+  const hasHdSprites =
+    Array.isArray(order.generatedSprites?.pet1) && order.generatedSprites.pet1.length > 0;
+  const frameW = hasHdSprites ? order.generatedSprites!.pet1![0].width || 220 : 128;
+  const frameH = hasHdSprites ? order.generatedSprites!.pet1![0].height || 180 : 96;
+
   return {
-    version: '7.0',
+    version: '8.0-HD',
     orderNumber: order.orderNumber || 'ORDER',
     packageType: order.packageType === 'duo' ? 'duo' : 'individual',
     duoMode: order.packageType === 'duo' && order.pets.length > 1,
     fps: 50,
-    canvasSize: { width: 128, height: 96 },
+    canvasSize: { width: frameW, height: frameH },
     pets: order.pets.map((pet) => ({
       name: pet.name || 'PixelPet',
       animalType: pet.customAnimalLabel?.trim() || pet.animalType,
@@ -211,6 +216,12 @@ public class LayeredPetForm : Form {
 
         var serializer = new JavaScriptSerializer();
         var cfg = serializer.Deserialize<Dictionary<string, object>>(File.ReadAllText(configFile));
+        if (cfg.ContainsKey("canvasSize")) {
+            var cs = (Dictionary<string, object>)cfg["canvasSize"];
+            this.Size = new Size(Convert.ToInt32(cs["width"]), Convert.ToInt32(cs["height"]));
+        } else {
+            this.Size = new Size(220, 180);
+        }
         var petsList = (System.Collections.ArrayList)cfg["pets"];
         var firstPet = (Dictionary<string, object>)petsList[0];
         petName = firstPet["name"].ToString();
@@ -239,6 +250,7 @@ public class LayeredPetForm : Form {
         followItem.Click += (s, e) => { followMouse = followItem.Checked; };
         menu.Items.Add(followItem);
         menu.Items.Add("Fazer carinho", null, (s, e) => { state = "happy"; stateTicks = 55; });
+        menu.Items.Add("Bater na tela", null, (s, e) => { state = "screen_tap"; stateTicks = 75; });
         menu.Items.Add("Pular / Brincar", null, (s, e) => { vy = -11f; state = "jump"; stateTicks = 35; });
         menu.Items.Add("Tirar soneca", null, (s, e) => { state = "sleep"; stateTicks = 180; });
         menu.Items.Add(new ToolStripSeparator());
@@ -353,6 +365,7 @@ public class LayeredPetForm : Form {
         if (state == "jump") return "jump";
         if (state == "flip") return sprites.ContainsKey("flip") ? "flip" : "jump";
         if (state == "hiss") return sprites.ContainsKey("hiss") ? "hiss" : "idle1";
+        if (state == "screen_tap") return sprites.ContainsKey("screen_tap" + f2) ? "screen_tap" + f2 : "happy1";
         return "idle" + f3;
     }
 

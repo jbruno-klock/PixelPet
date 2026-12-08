@@ -9,6 +9,8 @@ export type PersonalityId =
   | 'dorminhoco'
   | 'personalizado';
 
+export type SpriteSheetKind = 'primary' | 'secondary';
+
 export interface PetPalette {
   primary: string;
   secondary: string;
@@ -19,6 +21,24 @@ export interface PetPalette {
   nose: string;
   collar: string;
   pattern: 'solid' | 'tabby' | 'spotted' | 'tuxedo' | 'calico';
+}
+
+export interface GeneratedSpriteAsset {
+  name: string;
+  width: number;
+  height: number;
+  bottomY: number;
+  dataUrl: string;
+  sheet: SpriteSheetKind;
+}
+
+export interface SheetProcessingMetrics {
+  frameWidth: number;
+  frameHeight: number;
+  bottomY: number;
+  appliedScale: number;
+  spriteCount: number;
+  detectedBgHex: string;
 }
 
 export interface BackendPetInput {
@@ -39,6 +59,10 @@ export interface BackendOrderInput {
   characterSheet?: string;
   palette?: Partial<PetPalette>;
   secondaryPalette?: Partial<PetPalette>;
+  generatedSprites?: {
+    pet1?: GeneratedSpriteAsset[];
+    pet2?: GeneratedSpriteAsset[];
+  };
 }
 
 export interface ApiRequest {
