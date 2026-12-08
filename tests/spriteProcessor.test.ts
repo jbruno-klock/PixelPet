@@ -21,9 +21,17 @@ import {
   SECONDARY_SHEET_GRID,
   buildAnchoredSheetPrompt,
   buildPrimarySheetPrompt,
+  getSecondarySheetGrid,
   getTertiarySheetGrid,
 } from '../api/_lib/spritePrompts.js';
-import { DEFAULT_PALETTES } from '../api/_lib/defaults.js';
+import {
+  DEFAULT_PALETTES,
+  buildDefaultSpeciesProfile,
+  sanitizeCustomActions,
+  sanitizeSpeciesProfile,
+  sanitizeVisualTraits,
+} from '../api/_lib/defaults.js';
+import type { CustomActionDef } from '../api/_lib/types.js';
 
 function makeSolidImage(w: number, h: number, r: number, g: number, b: number, a = 255) {
   const data = new Uint8Array(w * h * 4);
@@ -361,3 +369,276 @@ test('3 roomy sheets have <=12 poses each, enforce wide #00FF00 spacing, and for
   assert.ok(!p3.includes('tap the glass monitor screen'));
   assert.ok(!p3.includes('against the invisible glass screen'));
 });
+
+test('sanitizeVisualTraits & sanitizeCustomActions normalize traits, enforce max 3 tricks, and inject cleanly into all 3 sheets without exceeding 12 poses', () => {
+  const traits = sanitizeVisualTraits(
+    ['red bandana around neck', 'Red Bandana Around Neck', 'white tip on tail'],
+    ['bandana', 'coleira', 'nenhum']
+  );
+  assert.ok(traits.includes('red bandana around neck'));
+  assert.ok(traits.includes('white tip on tail'));
+  assert.ok(traits.some((t) => t.includes('coleira')));
+  assert.ok(!traits.some((t) => t.includes('nenhum')));
+
+  const sanitizedActions = sanitizeCustomActions([
+    {
+      label: 'Rolar no chão',
+      frame1Prompt: 'lying sideways rolling mid-turn with paws up playfully',
+      frame2Prompt: 'upside down on back mid-roll with happy eyes and curled tail',
+      motionType: 'roll',
+      reactionText: 'ROLA!',
+      triggerOnPet: true,
+    },
+    {
+      label: 'Deitar de barriga para cima',
+      frame1Prompt: 'lying flat on back showing soft belly with tucked front paws',
+      frame2Prompt: 'stretching paws in the air while belly-up smiling happily',
+      motionType: 'stationary',
+      reactionText: 'BARRIGUINHA!',
+      triggerOnPet: true,
+    },
+    {
+      label: 'Pedir petisco',
+      frame1Prompt: 'sitting up on hind legs begging with both front paws raised',
+      frame2Prompt: 'hopping excitedly on hind paws begging with sparkling eyes',
+      motionType: 'hop',
+      reactionText: 'PETISCO!',
+      triggerOnPet: false,
+    },
+    {
+      // 4th item must be dropped (max 3)
+      label: 'Truque Extra Ignorado',
+      frame1Prompt: 'ignored pose 1',
+      frame2Prompt: 'ignored pose 2',
+      motionType: 'stationary',
+      reactionText: 'IGNORED',
+      triggerOnPet: false,
+    },
+  ]);
+
+  assert.equal(sanitizedActions.length, 3);
+  assert.deepEqual(
+    sanitizedActions.map((a) => a.id),
+    ['custom1', 'custom2', 'custom3']
+  );
+  assert.deepEqual(
+    sanitizedActions.map((a) => a.motionType),
+    ['roll', 'stationary', 'hop']
+  );
+
+  // Verify 1, 2, and 3 custom actions ALWAYS stay strictly <= 12 poses (4x3) inside Sheet 3
+  for (const count of [1, 2, 3]) {
+    const subset: CustomActionDef[] = sanitizedActions.slice(0, count);
+    const grid3 = getTertiarySheetGrid('carinhoso', subset);
+    assert.equal(grid3.cols, 4);
+    assert.equal(grid3.rows, 3);
+    assert.equal(grid3.poses.length, 12);
+
+    const names = grid3.poses.map((p) => p.name);
+    for (let i = 1; i <= count; i++) {
+      assert.ok(names.includes(`custom${i}_1`), `Sheet 3 must include custom${i}_1`);
+      assert.ok(names.includes(`custom${i}_2`), `Sheet 3 must include custom${i}_2`);
+    }
+    // Core interaction poses on Sheet 3 must never be evicted
+    assert.ok(names.includes('fall1'));
+    assert.ok(names.includes('hiss'));
+    assert.ok(names.includes('scratch'));
+    assert.ok(names.includes('screen_tap1'));
+    assert.ok(names.includes('screen_tap2'));
+  }
+
+  // Verify visualTraits appear in ALL 3 sheet prompts and custom frame prompts appear in Sheet 3
+  const pet = {
+    name: 'Mostarda',
+    animalType: 'gato' as const,
+    personality: 'carinhoso' as const,
+    accessories: ['bandana'],
+    customDescription: 'Gato amarelo com bandana vermelha',
+  };
+  const grid3Full = getTertiarySheetGrid('carinhoso', sanitizedActions);
+  const p1 = buildPrimarySheetPrompt({
+    pet,
+    characterSheet: 'Gato amarelo com bandana vermelha.',
+    palette: DEFAULT_PALETTES.gato,
+    visualTraits: traits,
+  });
+  const p2 = buildAnchoredSheetPrompt({
+    pet,
+    characterSheet: 'Gato amarelo com bandana vermelha.',
+    palette: DEFAULT_PALETTES.gato,
+    grid: SECONDARY_SHEET_GRID,
+    visualTraits: traits,
+  });
+  const p3 = buildAnchoredSheetPrompt({
+    pet,
+    characterSheet: 'Gato amarelo com bandana vermelha.',
+    palette: DEFAULT_PALETTES.gato,
+    grid: grid3Full,
+    visualTraits: traits,
+  });
+
+  for (const prompt of [p1, p2, p3]) {
+    assert.ok(prompt.includes('MANDATORY VISUAL TRAITS & ACCESSORIES'));
+    assert.ok(prompt.includes('red bandana around neck'));
+    assert.ok(prompt.includes('white tip on tail'));
+  }
+  assert.ok(p3.includes('custom1_1'));
+  assert.ok(p3.includes('lying sideways rolling mid-turn with paws up playfully'));
+  assert.ok(p3.includes('custom3_2'));
+  assert.ok(p3.includes('hopping excitedly on hind paws begging with sparkling eyes'));
+});
+
+test('universal speciesProfile defaults, speed clamping, and all 7 customAction motionTypes normalize cleanly', () => {
+  const bird = buildDefaultSpeciesProfile('passaro', 'Calopsita Lutino');
+  assert.equal(bird.locomotionType, 'flyer');
+  assert.equal(bird.toyStyle, 'seed_treat');
+  assert.equal(bird.moveParticle, 'feathers_notes');
+
+  const fish = buildDefaultSpeciesProfile('peixe', 'Peixe Betta Azul');
+  assert.equal(fish.locomotionType, 'aquatic');
+  assert.equal(fish.toyStyle, 'bubble_orb');
+  assert.equal(fish.moveParticle, 'bubbles');
+
+  const turtle = buildDefaultSpeciesProfile('reptil', 'Tartaruga Tigre');
+  assert.equal(turtle.locomotionType, 'crawler');
+  assert.equal(turtle.canJumpHigh, false);
+  assert.equal(turtle.toyStyle, 'insect_toy');
+
+  const bunny = buildDefaultSpeciesProfile('coelho');
+  assert.equal(bunny.locomotionType, 'hopper');
+  assert.equal(bunny.canJumpHigh, true);
+
+  // Sanitization clamps speedMultiplier to [0.35, 1.35] and preserves valid overrides
+  const clampedSlow = sanitizeSpeciesProfile(
+    {
+      speciesLabel: 'Caracol Gigante',
+      locomotionType: 'crawler',
+      speedMultiplier: 0.05,
+      anatomySummary: 'Soft snail body with spiral brown shell and two eye stalks, NO legs or fur',
+      toyStyle: 'insect_toy',
+      toyLabelPt: 'Folha Crocante',
+      moveParticle: 'dust',
+      sounds: { happy: 'SLIP~', angry: 'BUBBLE!', tap: 'TOC!', action: 'GLIDE!' },
+    },
+    'outro',
+    'Caracol'
+  );
+  assert.equal(clampedSlow.speedMultiplier, 0.35);
+  assert.equal(clampedSlow.locomotionType, 'crawler');
+  assert.equal(clampedSlow.toyLabelPt, 'Folha Crocante');
+
+  const clampedFast = sanitizeSpeciesProfile(
+    { speedMultiplier: 5.0, locomotionType: 'flyer' },
+    'passaro'
+  );
+  assert.equal(clampedFast.speedMultiplier, 1.35);
+
+  // All 7 motionTypes must be accepted across two batches
+  const batchA = sanitizeCustomActions([
+    { label: 'A', frame1Prompt: 'p1', frame2Prompt: 'p2', motionType: 'stationary', reactionText: 'A', triggerOnPet: true },
+    { label: 'B', frame1Prompt: 'p1', frame2Prompt: 'p2', motionType: 'roll', reactionText: 'B', triggerOnPet: true },
+    { label: 'C', frame1Prompt: 'p1', frame2Prompt: 'p2', motionType: 'hop', reactionText: 'C', triggerOnPet: false },
+  ]);
+  const batchB = sanitizeCustomActions([
+    { label: 'D', frame1Prompt: 'p1', frame2Prompt: 'p2', motionType: 'dart', reactionText: 'D', triggerOnPet: false },
+    { label: 'E', frame1Prompt: 'p1', frame2Prompt: 'p2', motionType: 'fly_loop', reactionText: 'E', triggerOnPet: true },
+    { label: 'F', frame1Prompt: 'p1', frame2Prompt: 'p2', motionType: 'float_spin', reactionText: 'F', triggerOnPet: true },
+  ]);
+  const batchC = sanitizeCustomActions([
+    { label: 'G', frame1Prompt: 'p1', frame2Prompt: 'p2', motionType: 'tremble', reactionText: 'G', triggerOnPet: true },
+  ]);
+  assert.deepEqual(batchA.map((x) => x.motionType), ['stationary', 'roll', 'hop']);
+  assert.deepEqual(batchB.map((x) => x.motionType), ['dart', 'fly_loop', 'float_spin']);
+  assert.deepEqual(batchC.map((x) => x.motionType), ['tremble']);
+});
+
+test('anatomy-adaptive prompts inject species anatomy & poseOverrides for aquatic/flyer pets and center_base framing lifts sprites above floor', () => {
+  const bettaProfile = sanitizeSpeciesProfile(
+    {
+      speciesLabel: 'Peixe Betta Halfmoon',
+      locomotionType: 'aquatic',
+      anatomySummary: 'Flowing royal blue iridescent veil tail and pectoral fins, sleek fish body, NO legs, NO fur',
+      speedMultiplier: 0.85,
+      canJumpHigh: false,
+      toyStyle: 'bubble_orb',
+      toyLabelPt: 'Bolha Brilhante',
+      moveParticle: 'bubbles',
+      poseOverrides: {
+        walk: 'gliding forward smoothly undulating long royal-blue tail fin horizontally',
+        jump: 'surging swiftly upward through water with flared iridescent veil fins',
+        sleep: 'resting suspended calmly with gently drooping fins and closed eyes',
+      },
+    },
+    'peixe',
+    'Peixe Betta'
+  );
+
+  const fishPet = {
+    name: 'Netuno',
+    animalType: 'peixe' as const,
+    customAnimalLabel: 'Peixe Betta',
+    personality: 'carinhoso' as const,
+    accessories: [],
+    customDescription: 'Peixe betta azul royal com cauda longa esvoaçante',
+  };
+
+  const p1 = buildPrimarySheetPrompt({
+    pet: fishPet,
+    characterSheet: 'Royal blue halfmoon betta fish with flowing veil tail.',
+    palette: DEFAULT_PALETTES.peixe,
+    speciesProfile: bettaProfile,
+  });
+  const p2 = buildAnchoredSheetPrompt({
+    pet: fishPet,
+    characterSheet: 'Royal blue halfmoon betta fish with flowing veil tail.',
+    palette: DEFAULT_PALETTES.peixe,
+    grid: getSecondarySheetGrid('carinhoso', bettaProfile),
+    speciesProfile: bettaProfile,
+  });
+
+  assert.ok(p1.includes('MANDATORY REAL ANATOMY'));
+  assert.ok(p1.includes('Flowing royal blue iridescent veil tail'));
+  assert.ok(p1.includes('gliding forward smoothly undulating long royal-blue tail fin horizontally'));
+  assert.ok(p2.includes('surging swiftly upward through water with flared iridescent veil fins'));
+  assert.ok(p2.includes('resting suspended calmly with gently drooping fins'));
+
+  // Verify alignmentMode: 'center_base' centers a fish/bird vertically instead of grounding to TARGET_BOTTOM_Y - 1
+  const sheet = makeSolidImage(480, 240, 0, 255, 0, 255);
+  paintPetSprite(sheet, 40, 70, 120, 80, [40, 120, 230]);
+  paintPetSprite(sheet, 280, 70, 120, 80, [40, 120, 230]);
+  const rawBuf = toPngBuffer(sheet);
+
+  const bottomResult = sliceAndProcessSpriteSheet({
+    imageBuffer: rawBuf,
+    poseNames: ['idle1', 'idle2'],
+    cols: 2,
+    rows: 1,
+    sheet: 'primary',
+    alignmentMode: 'bottom',
+  });
+  const centerResult = sliceAndProcessSpriteSheet({
+    imageBuffer: rawBuf,
+    poseNames: ['idle1', 'idle2'],
+    cols: 2,
+    rows: 1,
+    sheet: 'primary',
+    alignmentMode: 'center_base',
+  });
+
+  const bottomDecoded = decodeImageRgba(
+    Buffer.from(bottomResult.sprites[0].dataUrl.replace('data:image/png;base64,', ''), 'base64')
+  );
+  const centerDecoded = decodeImageRgba(
+    Buffer.from(centerResult.sprites[0].dataUrl.replace('data:image/png;base64,', ''), 'base64')
+  );
+  const bottomBox = extractOpaqueBoundingBox(bottomDecoded.data, TARGET_FRAME_WIDTH, TARGET_FRAME_HEIGHT);
+  const centerBox = extractOpaqueBoundingBox(centerDecoded.data, TARGET_FRAME_WIDTH, TARGET_FRAME_HEIGHT);
+  assert.ok(bottomBox && centerBox);
+  assert.equal(bottomBox.maxY, TARGET_BOTTOM_Y - 1);
+  assert.ok(
+    centerBox.maxY < bottomBox.maxY - 5,
+    `expected center_base sprite (maxY=${centerBox.maxY}) to lift above floor baseline (maxY=${bottomBox.maxY})`
+  );
+  assert.ok(centerBox.minY > 5, `expected clean top margin for center_base sprite (minY=${centerBox.minY})`);
+});
+

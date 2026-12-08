@@ -1,4 +1,14 @@
-import type { AnimalTypeId, PetPalette } from './types.js';
+import type {
+  AnimalTypeId,
+  CustomActionDef,
+  CustomActionMotionType,
+  LocomotionType,
+  MoveParticleType,
+  PetPalette,
+  SpeciesPoseOverrides,
+  SpeciesProfile,
+  ToyStyle,
+} from './types.js';
 
 export const HEX_COLOR_RE = /^#[0-9A-Fa-f]{6}$/;
 
@@ -47,6 +57,28 @@ export const DEFAULT_PALETTES: Record<AnimalTypeId, PetPalette> = {
     collar: '#F59E0B',
     pattern: 'solid',
   },
+  peixe: {
+    primary: '#2563EB',
+    secondary: '#1D4ED8',
+    accent: '#F43F5E',
+    belly: '#DBEAFE',
+    outline: '#0F172A',
+    eyes: '#111318',
+    nose: '#38BDF8',
+    collar: '#38BDF8',
+    pattern: 'solid',
+  },
+  reptil: {
+    primary: '#4D7C0F',
+    secondary: '#365314',
+    accent: '#A3E635',
+    belly: '#ECFCCB',
+    outline: '#1A2E05',
+    eyes: '#D97706',
+    nose: '#65A30D',
+    collar: '#EA580C',
+    pattern: 'spotted',
+  },
   hamster: {
     primary: '#D8A366',
     secondary: '#A6723B',
@@ -84,6 +116,422 @@ export const SECONDARY_DUO_PALETTE: PetPalette = {
 };
 
 const VALID_PATTERNS = new Set(['solid', 'tabby', 'spotted', 'tuxedo', 'calico']);
+const VALID_MOTION_TYPES = new Set<CustomActionMotionType>([
+  'stationary',
+  'roll',
+  'hop',
+  'dart',
+  'fly_loop',
+  'float_spin',
+  'tremble',
+]);
+const VALID_LOCOMOTIONS = new Set<LocomotionType>([
+  'quadruped',
+  'hopper',
+  'flyer',
+  'crawler',
+  'aquatic',
+]);
+const VALID_TOY_STYLES = new Set<ToyStyle>([
+  'ball_yarn',
+  'ball_tennis',
+  'seed_treat',
+  'bubble_orb',
+  'insect_toy',
+]);
+const VALID_MOVE_PARTICLES = new Set<MoveParticleType>([
+  'dust',
+  'bubbles',
+  'feathers_notes',
+]);
+const CUSTOM_ACTION_IDS: Array<'custom1' | 'custom2' | 'custom3'> = [
+  'custom1',
+  'custom2',
+  'custom3',
+];
+
+const ACCESSORY_TRAIT_LABELS: Record<string, string> = {
+  coleira: 'coleira com pingente visível no pescoço',
+  bandana: 'bandana estilosa amarrada no pescoço',
+  laco: 'laço fofo na cabeça/orelha',
+  chapeu: 'chapeuzinho fofo na cabeça',
+  oculos: 'óculos estilosos no rosto',
+};
+
+export function sanitizeVisualTraits(
+  rawTraits: unknown,
+  accessories?: string[]
+): string[] {
+  const result: string[] = [];
+  const seen = new Set<string>();
+
+  const pushTrait = (value: string) => {
+    const clean = value.replace(/\s+/g, ' ').trim().slice(0, 120);
+    if (!clean) return;
+    const key = clean.toLowerCase();
+    if (seen.has(key)) return;
+    seen.add(key);
+    result.push(clean);
+  };
+
+  if (Array.isArray(rawTraits)) {
+    for (const item of rawTraits) {
+      if (typeof item === 'string') {
+        pushTrait(item);
+      }
+      if (result.length >= 10) break;
+    }
+  }
+
+  // Ensure selected non-'nenhum' accessories are always reflected in visualTraits
+  if (Array.isArray(accessories)) {
+    for (const acc of accessories) {
+      if (typeof acc !== 'string') continue;
+      const cleanAcc = acc.trim().toLowerCase();
+      if (!cleanAcc || cleanAcc === 'nenhum') continue;
+      const alreadyMentioned = result.some((t) => t.toLowerCase().includes(cleanAcc));
+      if (!alreadyMentioned && result.length < 10) {
+        pushTrait(ACCESSORY_TRAIT_LABELS[cleanAcc] || acc);
+      }
+    }
+  }
+
+  return result;
+}
+
+export function sanitizeCustomActions(rawActions: unknown): CustomActionDef[] {
+  if (!Array.isArray(rawActions)) return [];
+  const sanitized: CustomActionDef[] = [];
+
+  for (const raw of rawActions) {
+    if (sanitized.length >= 3) break;
+    if (!raw || typeof raw !== 'object') continue;
+    const item = raw as Record<string, unknown>;
+
+    const label =
+      typeof item.label === 'string' ? item.label.replace(/\s+/g, ' ').trim().slice(0, 48) : '';
+    const frame1Prompt =
+      typeof item.frame1Prompt === 'string'
+        ? item.frame1Prompt.replace(/\s+/g, ' ').trim().slice(0, 260)
+        : '';
+    const frame2Prompt =
+      typeof item.frame2Prompt === 'string'
+        ? item.frame2Prompt.replace(/\s+/g, ' ').trim().slice(0, 260)
+        : '';
+
+    if (!label || !frame1Prompt) continue;
+
+    const rawMotion =
+      typeof item.motionType === 'string' ? item.motionType.trim().toLowerCase() : 'stationary';
+    const motionType: CustomActionMotionType = VALID_MOTION_TYPES.has(
+      rawMotion as CustomActionMotionType
+    )
+      ? (rawMotion as CustomActionMotionType)
+      : 'stationary';
+
+    const reactionText =
+      typeof item.reactionText === 'string' && item.reactionText.trim().length > 0
+        ? item.reactionText.replace(/\s+/g, ' ').trim().slice(0, 24)
+        : '♥';
+
+    const id = CUSTOM_ACTION_IDS[sanitized.length];
+    sanitized.push({
+      id,
+      label,
+      frame1Prompt,
+      frame2Prompt: frame2Prompt || `${frame1Prompt}, playful variation frame 2`,
+      motionType,
+      reactionText,
+      triggerOnPet: Boolean(item.triggerOnPet),
+    });
+  }
+
+  return sanitized;
+}
+
+function inferLocomotionFromHint(animalType: AnimalTypeId, customLabel?: string): LocomotionType {
+  const hint = `${animalType || ''} ${customLabel || ''}`.toLowerCase();
+  if (
+    animalType === 'passaro' ||
+    /(ave|p[aá]ssaro|calopsita|coruja|periquito|papagaio|arara|can[aá]rio|pombo|morcego|borboleta|drag[aã]o|fada)/.test(
+      hint
+    )
+  ) {
+    return 'flyer';
+  }
+  if (
+    animalType === 'peixe' ||
+    /(peixe|betta|axolote|aqu[aá]tico|tubar[aã]o|golfinho|baleia|polvo|agua[- ]viva|cavalo[- ]marinho|tartaruga marinha|camar[aã]o)/.test(
+      hint
+    )
+  ) {
+    return 'aquatic';
+  }
+  if (
+    animalType === 'reptil' ||
+    /(r[eé]ptil|cobra|serpente|tartaruga|jabuti|caracol|lesma|lagarto|iguana|gecko|camale[aã]o|jacar[eé]|crocodilo|minhoca)/.test(
+      hint
+    )
+  ) {
+    return 'crawler';
+  }
+  if (
+    animalType === 'coelho' ||
+    /(coelho|sapo|r[aã]|perereca|canguru|chinchila|esquilo|grilo)/.test(hint)
+  ) {
+    return 'hopper';
+  }
+  return 'quadruped';
+}
+
+export function buildDefaultSpeciesProfile(
+  animalType: AnimalTypeId,
+  customLabel?: string
+): SpeciesProfile {
+  const locomotion = inferLocomotionFromHint(animalType, customLabel);
+  const labelClean = (customLabel || '').trim().slice(0, 48);
+  const hint = `${animalType || ''} ${labelClean}`.toLowerCase();
+
+  if (locomotion === 'flyer') {
+    return {
+      speciesLabel: labelClean || 'Ave',
+      locomotionType: 'flyer',
+      anatomySummary:
+        'feathered bird body, expressive beak, two small perched bird feet, folded or spread wings, expressive eyes and tail feathers matching the reference photo (NO mammal fur, NO four paws, NO cat/dog ears)',
+      speedMultiplier: 1.2,
+      canJumpHigh: true,
+      toyStyle: 'seed_treat',
+      toyLabelPt: 'Jogar semente / petisco',
+      moveParticle: 'feathers_notes',
+      sounds: { happy: 'PIU! ♪', angry: 'KRAK!', tap: 'BIC BIC!', action: 'WOOSH!' },
+      poseOverrides: {
+        idle: 'perched calmly on both bird feet with wings neatly folded',
+        walk: 'cute little perched bird hops/steps sideways along the bar with wings tucked',
+        run: 'full dynamic wing-flap flying cycle mid-air with wings outstretched and beating',
+        sleep: 'puffed up round feathers perched asleep with head tucked slightly and eyes closed',
+        fall: 'gliding gently downward with both wings wide open',
+        screenTap: 'facing forward curiously pecking gently with beak raised (isolated body ONLY, NO glass)',
+        stretch: 'stretching one wing and tail feathers wide elegantly',
+        happy: 'chirping joyfully with tiny wing flutter and happy closed eyes',
+        hiss: 'feathers puffed up, wings half-raised in a feisty bird stance',
+        jump: 'taking off upward with strong upward wingbeat',
+      },
+    };
+  }
+
+  if (locomotion === 'aquatic') {
+    return {
+      speciesLabel: labelClean || 'Peixe',
+      locomotionType: 'aquatic',
+      anatomySummary:
+        'aquatic creature with smooth scales/skin, flowing dorsal, pectoral and tail fins (or gills/fins from the reference photo), bright expressive eyes (NO legs, NO paws, NO mammal fur, NO ears)',
+      speedMultiplier: 0.9,
+      canJumpHigh: false,
+      toyStyle: 'bubble_orb',
+      toyLabelPt: 'Soltar bolhas de ar',
+      moveParticle: 'bubbles',
+      sounds: { happy: 'BLUB! ♥', angry: 'SPLASH!', tap: 'BLUB!', action: 'WHOOSH!' },
+      poseOverrides: {
+        idle: 'gently floating suspended horizontally with soft undulating tail fin',
+        walk: 'graceful gentle swimming fin strokes gliding forward horizontally',
+        run: 'fast darting underwater swim with sleek tucked fins and rapid tail swish',
+        sleep: 'calmly floating still with gently closed eyes and relaxed fins',
+        fall: 'floating serenely drifting smoothly in water with fins spread',
+        screenTap: 'facing viewer curiously pressing mouth gently forward (isolated body ONLY, NO aquarium glass or frame)',
+        stretch: 'flaring all fins wide proudly in a graceful curve',
+        happy: 'joyful wriggling swim with sparkling happy eyes and flared fins',
+        hiss: 'flaring gill covers and fins boldly in a feisty underwater display',
+        jump: 'quick playful upward water dart curving through the air',
+      },
+    };
+  }
+
+  if (locomotion === 'crawler') {
+    const isSlow = /(tartaruga|jabuti|caracol|lesma)/.test(hint);
+    const isSnake = /(cobra|serpente|minhoca)/.test(hint);
+    return {
+      speciesLabel: labelClean || (isSnake ? 'Cobra' : 'Réptil'),
+      locomotionType: 'crawler',
+      anatomySummary: isSnake
+        ? 'limbless scaled snake body with elongated flexible coils, smooth patterned scales, expressive eyes and forked tongue (NO legs, NO paws, NO fur, NO ears)'
+        : 'reptile/crawler anatomy faithful to reference photo (shell or textured scales, low sturdy body, short clawed feet or foot, expressive eyes, NO mammal fur or cat ears)',
+      speedMultiplier: isSlow ? 0.45 : 0.72,
+      canJumpHigh: false,
+      toyStyle: 'insect_toy',
+      toyLabelPt: 'Soltar inseto / petisco',
+      moveParticle: 'dust',
+      sounds: {
+        happy: isSnake ? 'SSS ♥' : '♥',
+        angry: isSnake ? 'SZZZ!' : 'HISS!',
+        tap: 'TOC TOC!',
+        action: 'SNAP!',
+      },
+      poseOverrides: {
+        idle: isSnake
+          ? 'coiled neatly low on the ground with head raised alertly'
+          : 'resting low on the ground with alert bright eyes',
+        walk: isSnake
+          ? 'smooth low S-curve slithering cycle across the ground'
+          : 'steady low crawling stride close to the ground',
+        run: isSnake
+          ? 'fast undulating slither darting forward low to ground'
+          : 'determined quick scurrying crawl close to ground',
+        sleep: isSnake
+          ? 'coiled tightly into a peaceful resting spiral with eyes closed'
+          : 'tucked cozily low (or inside shell if shelled) with eyes peacefully closed',
+        fall: 'bracing calmly mid-air keeping body compact and balanced',
+        screenTap: 'facing forward lifting head curiously to nudge front (isolated body ONLY, NO glass)',
+        stretch: 'extending neck and body long and relaxed close to ground',
+        happy: 'cheerful head bob with happy squinted eyes',
+        hiss: 'coiled/puffed defensive hiss stance with fierce cute eyes',
+        jump: 'quick playful forward lunge/peek low to the ground',
+      },
+    };
+  }
+
+  if (locomotion === 'hopper') {
+    return {
+      speciesLabel: labelClean || (animalType === 'coelho' ? 'Coelho' : 'Saltador'),
+      locomotionType: 'hopper',
+      anatomySummary:
+        'faithful anatomy from the reference photo with strong hind legs built for hopping, expressive face, ears/skin/fur matching the photo accurately',
+      speedMultiplier: 1.05,
+      canJumpHigh: true,
+      toyStyle: 'seed_treat',
+      toyLabelPt: 'Jogar petisco / bolinha',
+      moveParticle: 'dust',
+      sounds: { happy: 'BOING! ♥', angry: 'THUMP!', tap: 'PAT PAT!', action: 'BOING!' },
+      poseOverrides: {
+        walk: 'cute rhythmic hopping stride pushing off with strong hind legs',
+        run: 'energetic rapid bounding hops mid-air and landing',
+        jump: 'high joyful springy leap with hind legs fully extended',
+      },
+    };
+  }
+
+  const isDog = animalType === 'cachorro' || /(cachorro|c[aã]o|dog)/.test(hint);
+  const isCat = animalType === 'gato' || /(gato|felino|cat)/.test(hint);
+  return {
+    speciesLabel:
+      labelClean || (isDog ? 'Cachorro' : isCat ? 'Gato' : animalType === 'hamster' ? 'Hamster' : 'Pet'),
+    locomotionType: 'quadruped',
+    anatomySummary:
+      'faithful quadruped/companion anatomy matching the reference photo (exact body shape, coat/skin texture, limbs, ears/head features, and tail from the photo)',
+    speedMultiplier: 1.0,
+    canJumpHigh: true,
+    toyStyle: isDog ? 'ball_tennis' : 'ball_yarn',
+    toyLabelPt: isDog ? 'Jogar bolinha de tênis' : 'Jogar bolinha',
+    moveParticle: 'dust',
+    sounds: {
+      happy: isDog ? 'AU! ♥' : isCat ? 'PURR! ♥' : '♥',
+      angry: 'GRRR!',
+      tap: 'TOC TOC!',
+      action: isDog ? 'BOOP!' : 'POW!',
+    },
+    poseOverrides: {},
+  };
+}
+
+export function sanitizeSpeciesProfile(
+  rawProfile: unknown,
+  animalType: AnimalTypeId,
+  customLabel?: string
+): SpeciesProfile {
+  const fallback = buildDefaultSpeciesProfile(animalType, customLabel);
+  if (!rawProfile || typeof rawProfile !== 'object') {
+    return fallback;
+  }
+
+  const raw = rawProfile as Record<string, unknown>;
+  const cleanStr = (v: unknown, maxLen: number, fb: string): string =>
+    typeof v === 'string' && v.trim().length > 0
+      ? v.replace(/\s+/g, ' ').trim().slice(0, maxLen)
+      : fb;
+
+  const rawLoco = typeof raw.locomotionType === 'string' ? raw.locomotionType.trim().toLowerCase() : '';
+  const locomotionType: LocomotionType = VALID_LOCOMOTIONS.has(rawLoco as LocomotionType)
+    ? (rawLoco as LocomotionType)
+    : fallback.locomotionType;
+
+  // Rebuild fallback for the detected locomotion so defaults stay coherent when animalType === 'outro'
+  const locoFallback =
+    locomotionType !== fallback.locomotionType
+      ? buildDefaultSpeciesProfile(
+          locomotionType === 'flyer'
+            ? 'passaro'
+            : locomotionType === 'aquatic'
+              ? 'peixe'
+              : locomotionType === 'crawler'
+                ? 'reptil'
+                : locomotionType === 'hopper'
+                  ? 'coelho'
+                  : animalType,
+          cleanStr(raw.speciesLabel, 48, fallback.speciesLabel)
+        )
+      : fallback;
+
+  const rawSpeed = Number(raw.speedMultiplier);
+  const speedMultiplier = Number.isFinite(rawSpeed)
+    ? Math.max(0.35, Math.min(1.35, Number(rawSpeed.toFixed(2))))
+    : locoFallback.speedMultiplier;
+
+  const rawToyStyle = typeof raw.toyStyle === 'string' ? raw.toyStyle.trim().toLowerCase() : '';
+  const toyStyle: ToyStyle = VALID_TOY_STYLES.has(rawToyStyle as ToyStyle)
+    ? (rawToyStyle as ToyStyle)
+    : locoFallback.toyStyle;
+
+  const rawParticle =
+    typeof raw.moveParticle === 'string' ? raw.moveParticle.trim().toLowerCase() : '';
+  const moveParticle: MoveParticleType = VALID_MOVE_PARTICLES.has(rawParticle as MoveParticleType)
+    ? (rawParticle as MoveParticleType)
+    : locoFallback.moveParticle;
+
+  const rawSounds =
+    raw.sounds && typeof raw.sounds === 'object' ? (raw.sounds as Record<string, unknown>) : {};
+  const sounds = {
+    happy: cleanStr(rawSounds.happy, 20, locoFallback.sounds.happy),
+    angry: cleanStr(rawSounds.angry, 20, locoFallback.sounds.angry),
+    tap: cleanStr(rawSounds.tap, 20, locoFallback.sounds.tap),
+    action: cleanStr(rawSounds.action, 20, locoFallback.sounds.action),
+  };
+
+  const rawOverrides =
+    raw.poseOverrides && typeof raw.poseOverrides === 'object'
+      ? (raw.poseOverrides as Record<string, unknown>)
+      : {};
+  const poseOverrides: SpeciesPoseOverrides = { ...locoFallback.poseOverrides };
+  const overrideKeys: Array<keyof SpeciesPoseOverrides> = [
+    'idle',
+    'walk',
+    'run',
+    'sleep',
+    'fall',
+    'screenTap',
+    'stretch',
+    'happy',
+    'hiss',
+    'jump',
+  ];
+  for (const key of overrideKeys) {
+    if (typeof rawOverrides[key] === 'string' && rawOverrides[key]!.trim().length > 0) {
+      poseOverrides[key] = (rawOverrides[key] as string).replace(/\s+/g, ' ').trim().slice(0, 220);
+    }
+  }
+
+  return {
+    speciesLabel: cleanStr(raw.speciesLabel, 48, locoFallback.speciesLabel),
+    locomotionType,
+    anatomySummary: cleanStr(raw.anatomySummary, 340, locoFallback.anatomySummary),
+    speedMultiplier,
+    canJumpHigh:
+      typeof raw.canJumpHigh === 'boolean' ? raw.canJumpHigh : locoFallback.canJumpHigh,
+    toyStyle,
+    toyLabelPt: cleanStr(raw.toyLabelPt, 48, locoFallback.toyLabelPt),
+    moveParticle,
+    sounds,
+    poseOverrides,
+  };
+}
 
 export function sanitizePalette(
   candidate: Partial<PetPalette> | undefined,

@@ -16,7 +16,16 @@ import {
 import { auth, db, handleFirestoreError, OperationType } from '../firebase';
 import { BOOTSTRAPPED_ADMIN_EMAIL, DEFAULT_STORE_CONFIG } from './defaults';
 import { normalizeCouponCode, roundCurrency } from './pricing';
-import type { AdminUserRecord, Coupon, Order, OrderStatus, PetPalette, StoreConfig } from '../types';
+import type {
+  AdminUserRecord,
+  Coupon,
+  CustomActionDef,
+  Order,
+  OrderStatus,
+  PetPalette,
+  SpeciesProfile,
+  StoreConfig,
+} from '../types';
 
 export async function checkIsAdmin(uid: string, email: string | null, emailVerified: boolean): Promise<boolean> {
   if (!emailVerified) return false;
@@ -252,6 +261,12 @@ export async function updateCloudOrderPipeline(
     characterSheet?: string;
     palette?: PetPalette;
     secondaryPalette?: PetPalette;
+    visualTraits?: string[];
+    customActions?: CustomActionDef[];
+    secondaryVisualTraits?: string[];
+    secondaryCustomActions?: CustomActionDef[];
+    speciesProfile?: SpeciesProfile;
+    secondarySpeciesProfile?: SpeciesProfile;
     errorMessage?: string;
   }
 ): Promise<void> {
@@ -271,6 +286,24 @@ export async function updateCloudOrderPipeline(
     if (updates.secondaryPalette !== undefined) {
       payload.secondaryPalette = updates.secondaryPalette;
     }
+    if (updates.visualTraits !== undefined) {
+      payload.visualTraits = updates.visualTraits.slice(0, 10);
+    }
+    if (updates.customActions !== undefined) {
+      payload.customActions = updates.customActions.slice(0, 3);
+    }
+    if (updates.secondaryVisualTraits !== undefined) {
+      payload.secondaryVisualTraits = updates.secondaryVisualTraits.slice(0, 10);
+    }
+    if (updates.secondaryCustomActions !== undefined) {
+      payload.secondaryCustomActions = updates.secondaryCustomActions.slice(0, 3);
+    }
+    if (updates.speciesProfile !== undefined) {
+      payload.speciesProfile = updates.speciesProfile;
+    }
+    if (updates.secondarySpeciesProfile !== undefined) {
+      payload.secondarySpeciesProfile = updates.secondarySpeciesProfile;
+    }
     if (updates.errorMessage !== undefined) {
       payload.errorMessage = updates.errorMessage.slice(0, 500);
     }
@@ -282,7 +315,25 @@ export async function updateCloudOrderPipeline(
 
 export async function adminUpdateOrder(
   orderId: string,
-  updates: Partial<Pick<Order, 'status' | 'paymentStatus' | 'pipelineStep' | 'reprocessCount' | 'characterSheet' | 'palette' | 'secondaryPalette' | 'errorMessage'>>
+  updates: Partial<
+    Pick<
+      Order,
+      | 'status'
+      | 'paymentStatus'
+      | 'pipelineStep'
+      | 'reprocessCount'
+      | 'characterSheet'
+      | 'palette'
+      | 'secondaryPalette'
+      | 'visualTraits'
+      | 'customActions'
+      | 'secondaryVisualTraits'
+      | 'secondaryCustomActions'
+      | 'speciesProfile'
+      | 'secondarySpeciesProfile'
+      | 'errorMessage'
+    >
+  >
 ): Promise<void> {
   const path = `orders/${orderId}`;
   try {

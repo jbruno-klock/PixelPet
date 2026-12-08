@@ -2,7 +2,10 @@ import { GoogleGenAI } from '@google/genai';
 import {
   DEFAULT_PALETTES,
   parseRequestBody,
+  sanitizeCustomActions,
   sanitizePalette,
+  sanitizeSpeciesProfile,
+  sanitizeVisualTraits,
 } from '../_lib/defaults.js';
 import {
   callGeminiWithRetryAndFallback,
@@ -24,7 +27,9 @@ import type {
   ApiRequest,
   ApiResponse,
   BackendPetInput,
+  CustomActionDef,
   PetPalette,
+  SpeciesProfile,
   SpriteSheetKind,
 } from '../_lib/types.js';
 
@@ -93,6 +98,9 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
       pet,
       characterSheet,
       palette,
+      speciesProfile,
+      visualTraits,
+      customActions,
       photos,
       anchorSheetBase64,
       anchorSheetMimeType,
@@ -101,6 +109,9 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
       pet?: BackendPetInput;
       characterSheet?: string;
       palette?: Partial<PetPalette>;
+      speciesProfile?: Partial<SpeciesProfile>;
+      visualTraits?: string[];
+      customActions?: CustomActionDef[];
       photos?: Array<{ mimeType: string; base64: string }>;
       anchorSheetBase64?: string;
       anchorSheetMimeType?: string;
@@ -145,12 +156,27 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
 
     const fallbackPalette = DEFAULT_PALETTES[pet.animalType] || DEFAULT_PALETTES.gato;
     const safePalette = sanitizePalette(palette, fallbackPalette);
+    const safeSpeciesProfile = sanitizeSpeciesProfile(
+      speciesProfile ?? pet.speciesProfile,
+      pet.animalType,
+      pet.customAnimalLabel
+    );
+    const safeVisualTraits = sanitizeVisualTraits(
+      visualTraits ?? pet.visualTraits,
+      pet.accessories
+    );
+    const safeCustomActions = sanitizeCustomActions(customActions ?? pet.customActions);
     const safeCharacterSheet =
       typeof characterSheet === 'string' && characterSheet.trim().length > 0
         ? characterSheet.trim().slice(0, 3500)
-        : `Pet ${pet.name} (${pet.animalType}) com pelagem fiel às fotos enviadas e personalidade ${pet.personality}.`;
+        : `Pet ${pet.name} (${safeSpeciesProfile.speciesLabel}) com aparência fiel às fotos enviadas e personalidade ${pet.personality}.`;
 
-    const grid = getSheetGridSpec(sheet, pet.personality || 'carinhoso');
+    const grid = getSheetGridSpec(
+      sheet,
+      pet.personality || 'carinhoso',
+      safeCustomActions,
+      safeSpeciesProfile
+    );
 
     const promptText =
       sheet === 'primary'
@@ -158,12 +184,16 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
             pet,
             characterSheet: safeCharacterSheet,
             palette: safePalette,
+            visualTraits: safeVisualTraits,
+            speciesProfile: safeSpeciesProfile,
           })
         : buildAnchoredSheetPrompt({
             pet,
             characterSheet: safeCharacterSheet,
             palette: safePalette,
             grid,
+            visualTraits: safeVisualTraits,
+            speciesProfile: safeSpeciesProfile,
           });
 
     const parts: Array<
@@ -251,6 +281,11 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
     }
 
     const rawSheetBuffer = Buffer.from(generatedImageBase64, 'base64');
+    const alignmentMode =
+      safeSpeciesProfile.locomotionType === 'aquatic' ||
+      safeSpeciesProfile.locomotionType === 'flyer'
+        ? 'center_base'
+        : 'bottom';
     const processed = sliceAndProcessSpriteSheet({
       imageBuffer: rawSheetBuffer,
       poseNames: grid.poses.map((p) => p.name),
@@ -260,6 +295,7 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
       targetWidth: TARGET_FRAME_WIDTH,
       targetHeight: TARGET_FRAME_HEIGHT,
       bottomY: TARGET_BOTTOM_Y,
+      alignmentMode,
     });
 
     // Compact JPEG preview of the uncropped original sheet (also serves as Sheet 1 visual anchor for Sheets 2 & 3)

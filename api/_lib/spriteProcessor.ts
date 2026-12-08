@@ -1134,10 +1134,12 @@ export function alignAndScaleFrame(params: {
   targetWidth?: number;
   targetHeight?: number;
   bottomY?: number;
+  alignmentMode?: 'bottom' | 'center_base';
 }): RgbaImage {
   const targetWidth = params.targetWidth ?? TARGET_FRAME_WIDTH;
   const targetHeight = params.targetHeight ?? TARGET_FRAME_HEIGHT;
   const bottomY = params.bottomY ?? TARGET_BOTTOM_Y;
+  const alignmentMode = params.alignmentMode ?? 'bottom';
 
   const canvas = new Uint8Array(targetWidth * targetHeight * 4);
   const { bbox } = params;
@@ -1153,7 +1155,13 @@ export function alignAndScaleFrame(params: {
   const dstH = Math.max(1, Math.round(bbox.height * finalScale));
 
   const offsetX = Math.round((targetWidth - dstW) / 2);
-  const offsetY = Math.max(2, bottomY - dstH);
+  let offsetY = Math.max(2, bottomY - dstH);
+  if (alignmentMode === 'center_base') {
+    // Center-base anchor for aquatic/flyer frames so idle, swim/fly, and custom tricks never jump abruptly
+    const anchorCenterY = Math.round(bottomY * 0.6);
+    const centeredY = Math.round(anchorCenterY - dstH / 2);
+    offsetY = Math.max(6, Math.min(bottomY - dstH, centeredY));
+  }
 
   for (let dy = 0; dy < dstH; dy++) {
     const outY = offsetY + dy;
@@ -1262,6 +1270,7 @@ export function sliceAndProcessSpriteSheet(params: {
   targetHeight?: number;
   bottomY?: number;
   dilationRadius?: number;
+  alignmentMode?: 'bottom' | 'center_base';
 }): {
   sprites: GeneratedSpriteAsset[];
   metrics: SheetProcessingMetrics;
@@ -1269,6 +1278,7 @@ export function sliceAndProcessSpriteSheet(params: {
   const targetWidth = params.targetWidth ?? TARGET_FRAME_WIDTH;
   const targetHeight = params.targetHeight ?? TARGET_FRAME_HEIGHT;
   const bottomY = params.bottomY ?? TARGET_BOTTOM_Y;
+  const alignmentMode = params.alignmentMode ?? 'bottom';
 
   const fullSheet = decodeImageRgba(params.imageBuffer);
   const sheetBg = detectCellBackground(fullSheet);
@@ -1326,7 +1336,7 @@ export function sliceAndProcessSpriteSheet(params: {
     bottomY
   );
 
-  // 5. Frame every whole sprite in 220x180px, centered on X and aligned on fixed bottom_y
+  // 5. Frame every whole sprite in 220x180px, centered on X and aligned on fixed bottom_y or center_base
   const sprites: GeneratedSpriteAsset[] = cleanedIslands.map((item) => {
     const aligned = alignAndScaleFrame({
       rgba: item.rgba,
@@ -1337,6 +1347,7 @@ export function sliceAndProcessSpriteSheet(params: {
       targetWidth,
       targetHeight,
       bottomY,
+      alignmentMode,
     });
     const pngBuffer = encodeRgbaToPngBuffer(aligned);
     return {

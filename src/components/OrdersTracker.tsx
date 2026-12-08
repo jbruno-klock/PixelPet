@@ -6,7 +6,13 @@ import { DEFAULT_PALETTES, SECONDARY_DUO_PALETTE } from '../lib/defaults';
 import { extractApiErrorMessage } from '../lib/httpResponse';
 import { formatBRL } from '../lib/pricing';
 import type { SpritePoseName } from '../lib/pixelRenderer';
-import type { GeneratedSpriteAsset, Order, RawSpriteSheetPreview } from '../types';
+import type {
+  CustomActionDef,
+  GeneratedSpriteAsset,
+  Order,
+  RawSpriteSheetPreview,
+  SpeciesProfile,
+} from '../types';
 
 interface OrdersTrackerProps {
   orders: Order[];
@@ -92,9 +98,51 @@ export function OrdersTracker({
     return activeHdSprites.filter((s) => s.sheet === sheetFilter);
   }, [activeHdSprites, sheetFilter]);
 
+  const activeVisualTraits: string[] = useMemo(() => {
+    if (!activeOrder) return [];
+    if (activePetTab === 'pet2' && activeOrder.secondaryVisualTraits?.length) {
+      return activeOrder.secondaryVisualTraits;
+    }
+    return activeOrder.visualTraits || [];
+  }, [activeOrder, activePetTab]);
+
+  const activeCustomActions: CustomActionDef[] = useMemo(() => {
+    if (!activeOrder) return [];
+    if (activePetTab === 'pet2' && activeOrder.secondaryCustomActions?.length) {
+      return activeOrder.secondaryCustomActions;
+    }
+    return activeOrder.customActions || [];
+  }, [activeOrder, activePetTab]);
+
+  const activeSpeciesProfile: SpeciesProfile | undefined = useMemo(() => {
+    if (!activeOrder) return undefined;
+    if (activePetTab === 'pet2' && activeOrder.secondarySpeciesProfile) {
+      return activeOrder.secondarySpeciesProfile;
+    }
+    return activeOrder.speciesProfile;
+  }, [activeOrder, activePetTab]);
+
+  const customPoseLabelMap = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const action of activeCustomActions) {
+      map.set(`${action.id}_1`, `${action.label} (1/2)`);
+      map.set(`${action.id}_2`, `${action.label} (2/2)`);
+    }
+    return map;
+  }, [activeCustomActions]);
+
+  const allAnimationCycles = useMemo(() => {
+    const extras = activeCustomActions.map((action) => ({
+      id: action.id,
+      label: action.label,
+      poses: [`${action.id}_1`, `${action.id}_2`],
+    }));
+    return [...ANIMATION_CYCLES, ...extras];
+  }, [activeCustomActions]);
+
   const activeCycle = useMemo(
-    () => ANIMATION_CYCLES.find((c) => c.id === activeCycleId) || ANIMATION_CYCLES[0],
-    [activeCycleId]
+    () => allAnimationCycles.find((c) => c.id === activeCycleId) || allAnimationCycles[0],
+    [allAnimationCycles, activeCycleId]
   );
 
   const cycleSprites = useMemo(() => {
@@ -413,6 +461,61 @@ export function OrdersTracker({
                       </div>
                     ))}
                 </div>
+
+                {activeSpeciesProfile && (
+                  <div className="p-3.5 rounded-xl bg-[#F8F9FA] border border-[#E4E6EB] flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <div className="space-y-0.5">
+                      <p className="font-semibold text-[#111318]">
+                        Perfil de Espécie: {activeSpeciesProfile.speciesLabel}
+                      </p>
+                      <p className="text-[#525866]">
+                        Locomoção:{' '}
+                        <span className="font-mono text-[#111318]">
+                          {activeSpeciesProfile.locomotionType}
+                        </span>{' '}
+                        · Velocidade {Math.round(activeSpeciesProfile.speedMultiplier * 100)}% ·
+                        Brinquedo: {activeSpeciesProfile.toyLabelPt}
+                      </p>
+                    </div>
+                    <div className="font-mono text-[11px] text-[#525866]">
+                      Sons: {activeSpeciesProfile.sounds.happy} / {activeSpeciesProfile.sounds.action}
+                    </div>
+                  </div>
+                )}
+
+                {(activeVisualTraits.length > 0 || activeCustomActions.length > 0) && (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2">
+                    {activeVisualTraits.length > 0 && (
+                      <div className="p-3.5 rounded-xl bg-[#F8F9FA] border border-[#E4E6EB]">
+                        <p className="text-[11px] font-semibold text-[#111318] uppercase tracking-wide">
+                          Detalhes visuais aplicados nas 3 folhas
+                        </p>
+                        <ul className="mt-1.5 space-y-1 text-xs text-[#525866]">
+                          {activeVisualTraits.map((trait, idx) => (
+                            <li key={`${trait}-${idx}`}>• {trait}</li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
+                    {activeCustomActions.length > 0 && (
+                      <div className="p-3.5 rounded-xl bg-[#EEF2FF]/60 border border-[#2563EB]/20">
+                        <p className="text-[11px] font-semibold text-[#1D4ED8] uppercase tracking-wide">
+                          Truques exclusivos do pedido ({activeCustomActions.length})
+                        </p>
+                        <ul className="mt-1.5 space-y-1 text-xs text-[#1E3A8A]">
+                          {activeCustomActions.map((act) => (
+                            <li key={act.id} className="flex items-center justify-between gap-2">
+                              <span className="font-medium">• {act.label}</span>
+                              <span className="font-mono text-[10px] text-[#2563EB]">
+                                {act.id}_1 / {act.id}_2
+                              </span>
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
             )}
 
@@ -554,6 +657,8 @@ export function OrdersTracker({
                       : pet1.personality
                   }
                   sprites={activeHdSprites}
+                  customActions={activeCustomActions}
+                  speciesProfile={activeSpeciesProfile}
                   partnerName={
                     activePetTab === 'pet1' && hasPet2Hd ? activeOrder.pets[1]?.name : undefined
                   }
@@ -571,6 +676,11 @@ export function OrdersTracker({
                       <span className="font-mono font-semibold text-[#111318]">
                         {inspectedSprite.name}.png
                       </span>
+                      {customPoseLabelMap.get(inspectedSprite.name) && (
+                        <span className="px-2 py-0.5 text-[11px] font-medium text-[#1D4ED8] bg-[#EEF2FF] border border-[#2563EB]/25 rounded">
+                          {customPoseLabelMap.get(inspectedSprite.name)}
+                        </span>
+                      )}
                       <span className="text-[#525866] font-mono">
                         ({inspectedSprite.width}×{inspectedSprite.height}px)
                       </span>
@@ -591,8 +701,8 @@ export function OrdersTracker({
                       </button>
 
                       {isPlayingCycle && (
-                        <div className="flex items-center gap-1">
-                          {ANIMATION_CYCLES.map((c) => (
+                        <div className="flex flex-wrap items-center gap-1">
+                          {allAnimationCycles.map((c) => (
                             <button
                               key={c.id}
                               type="button"
@@ -769,11 +879,18 @@ export function OrdersTracker({
                             style={{ imageRendering: 'pixelated' }}
                           />
                         </div>
-                        <div className="px-2.5 py-1.5 bg-[#F8F9FA] border-t border-[#E4E6EB] flex items-center justify-between text-[11px]">
-                          <span className="font-mono font-medium text-[#111318] truncate">
-                            {sprite.name}
-                          </span>
-                          <span className="font-mono text-[10px] text-[#525866]">
+                        <div className="px-2.5 py-1.5 bg-[#F8F9FA] border-t border-[#E4E6EB] flex items-center justify-between gap-1.5 text-[11px]">
+                          <div className="min-w-0">
+                            <span className="block font-mono font-medium text-[#111318] truncate">
+                              {customPoseLabelMap.get(sprite.name) || sprite.name}
+                            </span>
+                            {customPoseLabelMap.has(sprite.name) && (
+                              <span className="block font-mono text-[9px] text-[#2563EB] truncate">
+                                {sprite.name}.png
+                              </span>
+                            )}
+                          </div>
+                          <span className="font-mono text-[10px] text-[#525866] shrink-0">
                             {sprite.sheet === 'primary'
                               ? 'F1'
                               : sprite.sheet === 'secondary'

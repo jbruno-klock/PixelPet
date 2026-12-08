@@ -1,12 +1,22 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Bug, CircleDot, Hand, Heart, Sparkles, Zap } from 'lucide-react';
-import type { AnimalTypeId, GeneratedSpriteAsset, PersonalityId } from '../types';
+import { Bug, CircleDot, Feather, Hand, Heart, Sparkles, Star, Zap } from 'lucide-react';
+import type {
+  AnimalTypeId,
+  CustomActionDef,
+  GeneratedSpriteAsset,
+  LocomotionType,
+  PersonalityId,
+  SpeciesProfile,
+  ToyStyle,
+} from '../types';
 
 interface OrderSpriteSimulatorProps {
   petName: string;
   species: AnimalTypeId;
   personality: PersonalityId;
   sprites: GeneratedSpriteAsset[];
+  customActions?: CustomActionDef[];
+  speciesProfile?: SpeciesProfile;
   partnerName?: string;
   partnerSprites?: GeneratedSpriteAsset[];
 }
@@ -27,7 +37,10 @@ type SimState =
   | 'stretch'
   | 'screen_tap'
   | 'grab'
-  | 'fall';
+  | 'fall'
+  | 'fly_roam'
+  | 'lunge'
+  | 'custom_action';
 
 interface SimParticle {
   id: number;
@@ -95,6 +108,12 @@ const FALLBACK_CHAINS: Record<string, string[]> = {
   grab: ['fall1', 'jump', 'idle1'],
   fall1: ['fall2', 'grab', 'jump', 'idle1'],
   fall2: ['fall1', 'grab', 'jump', 'idle1'],
+  custom1_1: ['custom1_2', 'happy1', 'happy2', 'idle1'],
+  custom1_2: ['custom1_1', 'happy2', 'happy1', 'idle1'],
+  custom2_1: ['custom2_2', 'happy1', 'happy2', 'idle1'],
+  custom2_2: ['custom2_1', 'happy2', 'happy1', 'idle1'],
+  custom3_1: ['custom3_2', 'happy1', 'happy2', 'idle1'],
+  custom3_2: ['custom3_1', 'happy2', 'happy1', 'idle1'],
 };
 
 function resolveSpriteUrl(map: Map<string, string>, key: string, fallbackUrl: string): string {
@@ -117,17 +136,145 @@ function getPersonalityActionLabel(personality: PersonalityId): string {
   return 'Chuva de Carinho';
 }
 
+function inferFallbackProfile(species: AnimalTypeId): {
+  locomotionType: LocomotionType;
+  speedMultiplier: number;
+  canJumpHigh: boolean;
+  toyStyle: ToyStyle;
+  toyLabelPt: string;
+  moveParticle: 'dust' | 'bubbles' | 'feathers_notes';
+  sounds: { happy: string; angry: string; tap: string; action: string };
+} {
+  if (species === 'passaro') {
+    return {
+      locomotionType: 'flyer',
+      speedMultiplier: 1.1,
+      canJumpHigh: true,
+      toyStyle: 'seed_treat',
+      toyLabelPt: 'Jogar sementinha',
+      moveParticle: 'feathers_notes',
+      sounds: { happy: 'PIU! ♪', angry: 'SQUAWK!', tap: 'BIC BIC!', action: 'FLAP!' },
+    };
+  }
+  if (species === 'peixe') {
+    return {
+      locomotionType: 'aquatic',
+      speedMultiplier: 0.85,
+      canJumpHigh: false,
+      toyStyle: 'bubble_orb',
+      toyLabelPt: 'Jogar bolha',
+      moveParticle: 'bubbles',
+      sounds: { happy: 'BLUB ♥', angry: 'SPLASH!', tap: 'GLUB!', action: 'SWISH!' },
+    };
+  }
+  if (species === 'reptil') {
+    return {
+      locomotionType: 'crawler',
+      speedMultiplier: 0.55,
+      canJumpHigh: false,
+      toyStyle: 'insect_toy',
+      toyLabelPt: 'Soltar insetinho',
+      moveParticle: 'dust',
+      sounds: { happy: 'BOP ♥', angry: 'HISSS!', tap: 'TOC!', action: 'SNAP!' },
+    };
+  }
+  if (species === 'coelho') {
+    return {
+      locomotionType: 'hopper',
+      speedMultiplier: 1.05,
+      canJumpHigh: true,
+      toyStyle: 'seed_treat',
+      toyLabelPt: 'Jogar petisco',
+      moveParticle: 'dust',
+      sounds: { happy: 'BOING ♥', angry: 'THUMP!', tap: 'PAT PAT!', action: 'HOP!' },
+    };
+  }
+  if (species === 'cachorro') {
+    return {
+      locomotionType: 'quadruped',
+      speedMultiplier: 1.05,
+      canJumpHigh: true,
+      toyStyle: 'ball_tennis',
+      toyLabelPt: 'Jogar bolinha',
+      moveParticle: 'dust',
+      sounds: { happy: 'AU! ♥', angry: 'GRRR!', tap: 'TOC TOC!', action: 'WOOF!' },
+    };
+  }
+  return {
+    locomotionType: 'quadruped',
+    speedMultiplier: 1.0,
+    canJumpHigh: true,
+    toyStyle: 'ball_yarn',
+    toyLabelPt: 'Jogar bolinha',
+    moveParticle: 'dust',
+    sounds: { happy: 'MIAU ♥', angry: 'HISS!', tap: 'TOC TOC!', action: 'BOOP!' },
+  };
+}
+
+function getToyBackground(toyStyle: ToyStyle): string {
+  if (toyStyle === 'ball_tennis') {
+    return 'radial-gradient(circle at 35% 35%, #D9F99D, #84CC16)';
+  }
+  if (toyStyle === 'bubble_orb') {
+    return 'radial-gradient(circle at 32% 30%, rgba(255,255,255,0.92), rgba(125,211,252,0.72) 45%, rgba(56,189,248,0.45))';
+  }
+  if (toyStyle === 'seed_treat') {
+    return 'radial-gradient(circle at 35% 35%, #FEF08A, #D97706)';
+  }
+  if (toyStyle === 'insect_toy') {
+    return 'radial-gradient(circle at 35% 35%, #86EFAC, #15803D)';
+  }
+  return 'radial-gradient(circle at 35% 35%, #FBCFE8, #DB2777)';
+}
+
 export function OrderSpriteSimulator({
   petName,
   species,
   personality,
   sprites,
+  customActions,
+  speciesProfile,
   partnerName,
   partnerSprites,
 }: OrderSpriteSimulatorProps) {
   const stageRef = useRef<HTMLDivElement | null>(null);
   const [darkStage, setDarkStage] = useState(true);
   const [renderTick, setRenderTick] = useState(0);
+
+  const effectiveProfile = useMemo(() => {
+    const fb = inferFallbackProfile(species);
+    if (!speciesProfile) return fb;
+    return {
+      locomotionType: speciesProfile.locomotionType || fb.locomotionType,
+      speedMultiplier:
+        typeof speciesProfile.speedMultiplier === 'number'
+          ? Math.max(0.35, Math.min(1.35, speciesProfile.speedMultiplier))
+          : fb.speedMultiplier,
+      canJumpHigh:
+        typeof speciesProfile.canJumpHigh === 'boolean'
+          ? speciesProfile.canJumpHigh
+          : fb.canJumpHigh,
+      toyStyle: speciesProfile.toyStyle || fb.toyStyle,
+      toyLabelPt: speciesProfile.toyLabelPt || fb.toyLabelPt,
+      moveParticle: speciesProfile.moveParticle || fb.moveParticle,
+      sounds: {
+        happy: speciesProfile.sounds?.happy || fb.sounds.happy,
+        angry: speciesProfile.sounds?.angry || fb.sounds.angry,
+        tap: speciesProfile.sounds?.tap || fb.sounds.tap,
+        action: speciesProfile.sounds?.action || fb.sounds.action,
+      },
+    };
+  }, [species, speciesProfile]);
+
+  const isAquatic = effectiveProfile.locomotionType === 'aquatic';
+  const isFlyer = effectiveProfile.locomotionType === 'flyer';
+  const isHopper = effectiveProfile.locomotionType === 'hopper';
+  const isCrawler = effectiveProfile.locomotionType === 'crawler';
+
+  const normalizedCustomActions = useMemo(
+    () => (Array.isArray(customActions) ? customActions.slice(0, 3) : []),
+    [customActions]
+  );
 
   const spriteMap = useMemo(() => new Map(sprites.map((s) => [s.name, s.dataUrl])), [sprites]);
   const fallbackSpriteUrl = sprites[0]?.dataUrl || '';
@@ -140,8 +287,9 @@ export function OrderSpriteSimulator({
 
   const simRef = useRef({
     x: 160,
-    y: 0,
+    y: isAquatic ? -46 : 0,
     vy: 0,
+    vx: 0,
     facingLeft: false,
     state: 'walk' as SimState,
     stateTicks: 90,
@@ -149,11 +297,21 @@ export function OrderSpriteSimulator({
     walkFrame: 0,
     runFrame: 0,
     tick: 0,
+    hopPhase: 0,
+    hopOffset: 0,
+    swimPhase: 0,
+    swimBaseY: -46,
+    flyPhase: 0,
+    flyTargetY: -64,
+    customClock: 0,
+    customAnchorX: 160,
+    customAnchorY: 0,
     petClicks: 0,
     scratchLife: 0,
     dragging: false,
     dragOffsetX: 0,
     dragOffsetY: 0,
+    activeCustomAction: null as CustomActionDef | null,
     partnerX: 340,
     partnerFacingLeft: true,
     partnerStepDist: 0,
@@ -174,6 +332,15 @@ export function OrderSpriteSimulator({
     nextParticleId: 1,
   });
 
+  useEffect(() => {
+    if (isAquatic) {
+      simRef.current.swimBaseY = -46;
+      simRef.current.y = -46;
+    } else {
+      simRef.current.y = 0;
+    }
+  }, [isAquatic]);
+
   const spawnParticle = (
     kind: 'text' | 'dust',
     x: number,
@@ -193,8 +360,30 @@ export function OrderSpriteSimulator({
       maxLife: opts?.life ?? (kind === 'dust' ? 18 : 42),
       color: opts?.color ?? (kind === 'dust' ? '#D4D4D8' : '#F43F5E'),
     });
-    if (s.particles.length > 26) {
+    if (s.particles.length > 28) {
       s.particles.shift();
+    }
+  };
+
+  const spawnMoveEffect = (x: number, y: number) => {
+    if (effectiveProfile.moveParticle === 'bubbles') {
+      const glyphs = ['°', 'o', '○'];
+      spawnParticle('text', x, y, {
+        text: glyphs[Math.floor(Math.random() * glyphs.length)],
+        color: '#7DD3FC',
+        vx: (Math.random() - 0.5) * 0.6,
+        vy: -1.25,
+        life: 34,
+      });
+    } else if (effectiveProfile.moveParticle === 'feathers_notes') {
+      const note = Math.random() < 0.5;
+      spawnParticle('text', x, y, {
+        text: note ? '♪' : '✦',
+        color: note ? '#38BDF8' : '#FACC15',
+        life: 30,
+      });
+    } else {
+      spawnParticle('dust', x, y);
     }
   };
 
@@ -217,24 +406,40 @@ export function OrderSpriteSimulator({
       }
       if (s.scratchLife > 0) s.scratchLife--;
 
-      // Ball physics with anti-corner bounce
+      // Ball / Toy physics with buoyant bubble_orb support & anti-corner bounce
       if (s.ball.active) {
-        s.ball.vy += 0.52;
-        s.ball.x += s.ball.vx;
-        s.ball.y += s.ball.vy;
-        if (s.ball.y >= 0) {
-          s.ball.y = 0;
-          s.ball.vy = Math.abs(s.ball.vy) > 2.2 ? -s.ball.vy * 0.68 : 0;
-          s.ball.vx *= 0.97;
+        if (effectiveProfile.toyStyle === 'bubble_orb') {
+          s.ball.vy += 0.06;
+          s.ball.vy *= 0.96;
+          s.ball.vx *= 0.985;
+          s.ball.x += s.ball.vx + Math.sin(s.tick * 0.1) * 0.45;
+          s.ball.y += s.ball.vy + Math.cos(s.tick * 0.08) * 0.35;
+          if (s.ball.y >= -12) {
+            s.ball.y = -12;
+            s.ball.vy = -1.6;
+          }
+          if (s.ball.y < -120) {
+            s.ball.y = -120;
+            s.ball.vy = 0.8;
+          }
+        } else {
+          s.ball.vy += 0.52;
+          s.ball.x += s.ball.vx;
+          s.ball.y += s.ball.vy;
+          if (s.ball.y >= 0) {
+            s.ball.y = 0;
+            s.ball.vy = Math.abs(s.ball.vy) > 2.2 ? -s.ball.vy * 0.68 : 0;
+            s.ball.vx *= 0.97;
+          }
+          s.ball.angle = (s.ball.angle + s.ball.vx * 5) % 360;
         }
         if (s.ball.x < 12) {
           s.ball.x = 12;
-          s.ball.vx = Math.max(2.6, Math.abs(s.ball.vx) * 0.85);
+          s.ball.vx = Math.max(2.2, Math.abs(s.ball.vx) * 0.85);
         } else if (s.ball.x > stageW - 38) {
           s.ball.x = stageW - 38;
-          s.ball.vx = -Math.max(2.6, Math.abs(s.ball.vx) * 0.85);
+          s.ball.vx = -Math.max(2.2, Math.abs(s.ball.vx) * 0.85);
         }
-        s.ball.angle = (s.ball.angle + s.ball.vx * 5) % 360;
       }
 
       // Prey physics (mouse Panic Bolt + butterfly sinusoidal wave)
@@ -287,40 +492,281 @@ export function OrderSpriteSimulator({
         }
       }
 
-      // Pet movement & distance-synced steps
+      // Pet movement & universal locomotion physics
       if (!s.dragging) {
+        const mult = effectiveProfile.speedMultiplier;
         const walkSpeed =
-          personality === 'eletrico' ? 3.2 : personality === 'dorminhoco' ? 1.4 : 2.2;
+          (personality === 'eletrico' ? 3.2 : personality === 'dorminhoco' ? 1.4 : 2.2) * mult;
         const runSpeed =
-          personality === 'eletrico' ? 6.8 : personality === 'dorminhoco' ? 3.4 : 5.0;
+          (personality === 'eletrico' ? 6.8 : personality === 'dorminhoco' ? 3.4 : 5.0) * mult;
 
-        if (s.y < 0 || s.vy < 0) {
-          s.vy += 0.62;
+        const updateHop = (moving: boolean, fast: boolean) => {
+          if (!isHopper || isAquatic) {
+            s.hopOffset = 0;
+            return;
+          }
+          if (moving && s.y >= -2) {
+            s.hopPhase += fast ? 0.36 : 0.24;
+            s.hopOffset = -Math.abs(Math.sin(s.hopPhase)) * (fast ? 20 : 12);
+          } else {
+            s.hopOffset *= 0.72;
+            if (Math.abs(s.hopOffset) < 0.4) s.hopOffset = 0;
+          }
+        };
+
+        if (s.state === 'custom_action' && s.activeCustomAction) {
+          const action = s.activeCustomAction;
+          s.stateTicks--;
+          s.customClock += 0.032;
+          s.hopOffset = 0;
+
+          if (action.motionType === 'roll') {
+            const rollMove = s.facingLeft ? -(walkSpeed * 1.45) : walkSpeed * 1.45;
+            s.x += rollMove;
+            if (s.tick % 5 === 0) {
+              spawnMoveEffect(s.x + petW / 2, isAquatic ? 110 : 166);
+            }
+            if (s.x <= minX) s.facingLeft = false;
+            if (s.x >= maxX) s.facingLeft = true;
+          } else if (action.motionType === 'hop') {
+            if (isAquatic) {
+              s.y = s.customAnchorY - Math.abs(Math.sin(s.customClock * 6)) * 28;
+              if (s.tick % 9 === 0) spawnMoveEffect(s.x + petW / 2, 110);
+            } else if (s.y < 0 || s.vy < 0) {
+              s.vy += 0.62;
+              s.y += s.vy;
+              if (s.y >= 0) {
+                s.y = 0;
+                s.vy = 0;
+                spawnMoveEffect(s.x + petW / 2, 164);
+              }
+            } else if (s.stateTicks > 14 && s.tick % 18 === 0) {
+              s.vy = -7.4;
+              spawnMoveEffect(s.x + petW / 2, 166);
+            }
+          } else if (action.motionType === 'dart') {
+            s.x += s.vx;
+            s.vx *= 0.94;
+            if (Math.abs(s.vx) < 1.2 && s.stateTicks > 20) {
+              s.facingLeft = !s.facingLeft;
+              s.vx = (s.facingLeft ? -1 : 1) * Math.max(5.5, runSpeed * 1.35);
+            }
+            if (s.tick % 4 === 0) spawnMoveEffect(s.x + petW / 2, isAquatic ? 110 : 166);
+            if (s.x <= minX) {
+              s.x = minX;
+              s.facingLeft = false;
+              s.vx = Math.abs(s.vx);
+            } else if (s.x >= maxX) {
+              s.x = maxX;
+              s.facingLeft = true;
+              s.vx = -Math.abs(s.vx);
+            }
+          } else if (action.motionType === 'fly_loop') {
+            const progress = Math.min(1, s.customClock / 3.5);
+            const lift = Math.sin(progress * Math.PI);
+            const spd = Math.max(3.6, runSpeed * 0.95);
+            s.x += s.facingLeft ? -spd : spd;
+            if (s.x <= minX) s.facingLeft = false;
+            if (s.x >= maxX) s.facingLeft = true;
+            s.y = Math.max(-88, Math.min(0, s.customAnchorY - lift * 72 + Math.sin(s.customClock * 6) * 8));
+            if (s.tick % 8 === 0) spawnMoveEffect(s.x + petW / 2, 95);
+          } else if (action.motionType === 'float_spin') {
+            const progress = Math.min(1, s.customClock / 3.5);
+            const env = Math.sin(progress * Math.PI);
+            s.y = Math.max(-88, Math.min(0, s.customAnchorY - env * 44 + Math.sin(s.customClock * 5) * 9));
+            s.x = Math.max(minX, Math.min(maxX, s.customAnchorX + Math.sin(s.customClock * 2.5) * 24));
+            if (s.tick % 14 === 0) {
+              s.facingLeft = !s.facingLeft;
+              spawnParticle('text', s.x + petW / 2, 95, {
+                text: Math.random() < 0.5 ? '°' : '✦',
+                color: '#7DD3FC',
+                life: 32,
+              });
+            }
+          } else if (action.motionType === 'tremble') {
+            s.x = Math.max(minX, Math.min(maxX, s.customAnchorX + Math.sin(s.customClock * 56) * 4));
+            s.y = (isAquatic ? s.customAnchorY : 0) + Math.cos(s.customClock * 46) * 2;
+            if (s.tick % 9 === 0) spawnMoveEffect(s.x + petW / 2, isAquatic ? 110 : 164);
+          }
+
+          if (s.tick % 24 === 0) {
+            spawnParticle('text', s.x + petW / 2, 34, {
+              text: s.tick % 48 === 0 ? action.reactionText || effectiveProfile.sounds.action : '✦',
+              color: s.tick % 48 === 0 ? '#F43F5E' : '#FACC15',
+              life: 36,
+            });
+          }
+
+          if (s.stateTicks <= 0 && (isAquatic || s.y >= -2)) {
+            if (!isAquatic) s.y = 0;
+            else s.swimBaseY = Math.max(-78, Math.min(-18, s.y));
+            if (action.motionType === 'tremble') s.x = s.customAnchorX;
+            s.vx = 0;
+            s.vy = 0;
+            s.activeCustomAction = null;
+            s.state = 'walk';
+            s.stateTicks = 90;
+          }
+        } else if (isAquatic) {
+          // 100% AQUATIC PHYSICS: zero gravity, smooth sinusoidal swim, rising bubbles
+          s.swimPhase += 0.08;
+          if (s.tick % 18 === 0) {
+            spawnMoveEffect(s.x + (s.facingLeft ? 28 : petW - 28), 110 + s.y * 0.4);
+          }
+
+          if (s.state === 'screen_tap') {
+            s.stateTicks--;
+            s.y = s.swimBaseY + Math.sin(s.swimPhase * 1.4) * 6;
+            if (s.tick % 26 === 0) {
+              spawnParticle('text', s.x + petW / 2, 34, {
+                text: effectiveProfile.sounds.tap,
+                color: '#38BDF8',
+              });
+            }
+            if (s.stateTicks <= 0) {
+              s.state = 'walk';
+              s.stateTicks = 95;
+            }
+          } else if (s.state === 'sleep') {
+            s.stateTicks--;
+            s.y = s.swimBaseY + Math.sin(s.swimPhase * 0.7) * 4;
+            if (s.tick % 34 === 0) {
+              spawnParticle('text', s.x + petW / 2 + 12, 48, { text: 'Zzz', color: '#94A3B8' });
+            }
+            if (s.stateTicks <= 0) {
+              s.state = 'stretch';
+              s.stateTicks = 36;
+            }
+          } else if (s.ball.active) {
+            const dx = s.ball.x - (s.x + petW / 2);
+            const dy = Math.max(-80, Math.min(-16, s.ball.y)) - s.y;
+            const dist = Math.hypot(dx, dy);
+            if (dist > 34) {
+              s.facingLeft = dx < 0;
+              const spd = dist > 110 ? runSpeed : walkSpeed;
+              s.x += (dx / dist) * spd;
+              s.y += (dy / dist) * spd;
+              s.swimBaseY = s.y;
+              s.state = dist > 110 ? 'run' : 'walk';
+              s.stepDist += spd;
+              if (s.stepDist >= 16) {
+                s.stepDist = 0;
+                s.walkFrame = (s.walkFrame + 1) % 4;
+                s.runFrame = (s.runFrame + 1) % 4;
+              }
+            } else {
+              const nearLeft = s.ball.x < 90;
+              const nearRight = s.ball.x > stageW - 90;
+              const kickDir = nearLeft ? 1 : nearRight ? -1 : s.ball.x >= s.x + petW / 2 ? 1 : -1;
+              s.ball.vx = kickDir * 4.8;
+              s.ball.vy = -3.2;
+              spawnMoveEffect(s.x + petW / 2, 100);
+              spawnParticle('text', s.x + petW / 2, 38, {
+                text: effectiveProfile.sounds.action,
+                color: '#38BDF8',
+              });
+            }
+          } else {
+            s.stateTicks--;
+            const fast = s.state === 'zoomies' || s.state === 'run';
+            const spd = fast ? runSpeed + 1.2 : walkSpeed;
+            if (s.state === 'walk' || s.state === 'run' || s.state === 'zoomies') {
+              const move = s.facingLeft ? -spd : spd;
+              s.x += move;
+              s.stepDist += Math.abs(move);
+              if (s.stepDist >= 16) {
+                s.stepDist = 0;
+                s.walkFrame = (s.walkFrame + 1) % 4;
+                s.runFrame = (s.runFrame + 1) % 4;
+              }
+              s.y = Math.max(-80, Math.min(-14, s.swimBaseY + Math.sin(s.swimPhase) * 18));
+              if (s.x <= minX) {
+                s.facingLeft = false;
+                s.swimBaseY = -28 - Math.random() * 44;
+              }
+              if (s.x >= maxX) {
+                s.facingLeft = true;
+                s.swimBaseY = -28 - Math.random() * 44;
+              }
+            } else {
+              s.y = s.swimBaseY + Math.sin(s.swimPhase) * 8;
+            }
+            if (s.stateTicks <= 0) {
+              s.state = 'walk';
+              s.stateTicks = 110;
+              s.swimBaseY = -26 - Math.random() * 44;
+              s.facingLeft = Math.random() < 0.5;
+            }
+          }
+        } else if (s.state === 'fly_roam' && isFlyer) {
+          // BIRD FREE FLIGHT MODE
+          s.stateTicks--;
+          s.flyPhase += 0.14;
+          const spd = Math.max(3.2, runSpeed * 0.85);
+          const move = s.facingLeft ? -spd : spd;
+          s.x += move;
+          s.stepDist += Math.abs(move);
+          if (s.stepDist >= 16) {
+            s.stepDist = 0;
+            s.runFrame = (s.runFrame + 1) % 4;
+          }
+          if (s.x <= minX) s.facingLeft = false;
+          if (s.x >= maxX) s.facingLeft = true;
+          if (s.stateTicks > 22) {
+            const desiredY = s.flyTargetY + Math.sin(s.flyPhase) * 14;
+            s.y += (desiredY - s.y) * 0.12;
+          } else {
+            s.y = Math.min(0, s.y + 3.2);
+          }
+          if (s.tick % 14 === 0) spawnMoveEffect(s.x + petW / 2, 95);
+          if (s.stateTicks <= 0 && s.y >= -2) {
+            s.y = 0;
+            s.state = 'idle';
+            s.stateTicks = 38;
+          }
+        } else if (s.y < 0 || s.vy < 0) {
+          s.hopOffset = 0;
+          const grav = s.state === 'fall' && isFlyer ? 0.22 : s.state === 'fall' && isCrawler ? 0.3 : 0.62;
+          s.vy += grav;
+          if (s.state === 'fall' && isFlyer && s.vy > 3.2) s.vy = 3.2;
           s.y += s.vy;
           if (s.y >= 0) {
             s.y = 0;
             s.vy = 0;
-            spawnParticle('dust', s.x + petW / 2, 162);
+            spawnMoveEffect(s.x + petW / 2, 162);
             if (s.state === 'fall' && personality === 'brabo') {
               s.state = 'hiss';
               s.stateTicks = 36;
-              spawnParticle('text', s.x + petW / 2, 36, { text: 'GRRR!', color: '#EF4444' });
+              spawnParticle('text', s.x + petW / 2, 36, {
+                text: effectiveProfile.sounds.angry,
+                color: '#EF4444',
+              });
             } else {
               s.state = 'walk';
               s.stateTicks = 80;
             }
+          }
+        } else if (s.state === 'lunge') {
+          s.stateTicks--;
+          s.x += s.vx;
+          s.vx *= 0.88;
+          if (s.stateTicks <= 0) {
+            s.vx = 0;
+            s.state = 'walk';
+            s.stateTicks = 70;
           }
         } else if (s.state === 'zoomies') {
           s.stateTicks--;
           const move = s.facingLeft ? -(runSpeed + 2.2) : runSpeed + 2.2;
           s.x += move;
           s.stepDist += Math.abs(move);
+          updateHop(true, true);
           if (s.stepDist >= 18) {
             s.stepDist = 0;
             s.runFrame = (s.runFrame + 1) % 4;
           }
           if (s.tick % 4 === 0) {
-            spawnParticle('dust', s.x + (s.facingLeft ? petW - 18 : 18), 166);
+            spawnMoveEffect(s.x + (s.facingLeft ? petW - 18 : 18), 166);
           }
           if (s.tick % 12 === 0) {
             spawnParticle('text', s.x + petW / 2, 42, {
@@ -332,6 +778,7 @@ export function OrderSpriteSimulator({
           if (s.x <= minX) s.facingLeft = false;
           if (s.x >= maxX) s.facingLeft = true;
           if (s.stateTicks <= 0) {
+            s.hopOffset = 0;
             s.state = 'happy';
             s.stateTicks = 40;
           }
@@ -342,19 +789,35 @@ export function OrderSpriteSimulator({
             const move = dx < 0 ? -runSpeed : runSpeed;
             s.x += move;
             s.state = 'run';
+            updateHop(true, true);
             s.stepDist += Math.abs(move);
             if (s.stepDist >= 20) {
               s.stepDist = 0;
               s.runFrame = (s.runFrame + 1) % 4;
             }
             if (s.tick % 6 === 0) {
-              spawnParticle('dust', s.x + (s.facingLeft ? petW - 18 : 18), 166);
+              spawnMoveEffect(s.x + (s.facingLeft ? petW - 18 : 18), 166);
             }
           } else {
-            s.vy = s.prey.kind === 'butterfly' ? -10.5 : -7.5;
-            s.state = personality === 'eletrico' ? 'flip' : 'jump';
-            s.stateTicks = 28;
-            spawnParticle('text', s.x + petW / 2, 40, { text: '✦', color: '#FACC15', life: 24 });
+            updateHop(false, false);
+            if (isFlyer && s.prey.kind === 'butterfly') {
+              s.state = 'fly_roam';
+              s.stateTicks = 85;
+              s.flyTargetY = -66;
+            } else if (!effectiveProfile.canJumpHigh) {
+              s.state = 'lunge';
+              s.stateTicks = 20;
+              s.vx = (s.facingLeft ? -1 : 1) * 4.2;
+            } else {
+              s.vy = s.prey.kind === 'butterfly' ? -10.5 : -7.5;
+              s.state = personality === 'eletrico' ? 'flip' : 'jump';
+              s.stateTicks = 28;
+            }
+            spawnParticle('text', s.x + petW / 2, 40, {
+              text: effectiveProfile.sounds.action,
+              color: '#FACC15',
+              life: 24,
+            });
           }
         } else if (s.ball.active && s.state !== 'screen_tap') {
           const dx = s.ball.x - (s.x + petW / 2);
@@ -363,22 +826,23 @@ export function OrderSpriteSimulator({
             const move = dx < 0 ? -runSpeed : runSpeed;
             s.x += move;
             s.state = 'run';
+            updateHop(true, true);
             s.stepDist += Math.abs(move);
             if (s.stepDist >= 20) {
               s.stepDist = 0;
               s.runFrame = (s.runFrame + 1) % 4;
             }
           } else if (s.ball.y > -45) {
-            // Anti-corner mandatory center impulse
+            updateHop(false, false);
             const nearLeft = s.ball.x < 90;
             const nearRight = s.ball.x > stageW - 90;
             const kickDir = nearLeft ? 1 : nearRight ? -1 : s.ball.x >= s.x + petW / 2 ? 1 : -1;
             const isGrumpy = personality === 'brabo';
             s.ball.vx = kickDir * (isGrumpy ? 11.5 : 8.5);
             s.ball.vy = isGrumpy ? -10.5 : -8.5;
-            spawnParticle('dust', s.x + petW / 2, 164);
+            spawnMoveEffect(s.x + petW / 2, 164);
             spawnParticle('text', s.x + petW / 2, 42, {
-              text: isGrumpy ? 'POW!' : 'BOOP!',
+              text: isGrumpy ? effectiveProfile.sounds.angry : effectiveProfile.sounds.action,
               color: isGrumpy ? '#EF4444' : '#3B82F6',
             });
           }
@@ -388,6 +852,7 @@ export function OrderSpriteSimulator({
             if (s.state === 'walk') {
               const move = s.facingLeft ? -walkSpeed : walkSpeed;
               s.x += move;
+              updateHop(true, false);
               s.stepDist += Math.abs(move);
               if (s.stepDist >= 16) {
                 s.stepDist = 0;
@@ -395,15 +860,24 @@ export function OrderSpriteSimulator({
               }
               if (s.x <= minX) s.facingLeft = false;
               if (s.x >= maxX) s.facingLeft = true;
-            } else if (s.state === 'sleep' && s.tick % 32 === 0) {
-              spawnParticle('text', s.x + petW / 2 + 12, 54, { text: 'Zzz', color: '#94A3B8' });
-            } else if (s.state === 'screen_tap' && s.tick % 28 === 0) {
-              spawnParticle('text', s.x + petW / 2, 34, {
-                text: s.tick % 56 === 0 ? 'TOC TOC!' : 'PAT PAT!',
-                color: '#60A5FA',
-              });
-              if (personality === 'brabo') s.scratchLife = 24;
+            } else {
+              updateHop(false, false);
+              if (s.state === 'sleep' && s.tick % 32 === 0) {
+                spawnParticle('text', s.x + petW / 2 + 12, 54, { text: 'Zzz', color: '#94A3B8' });
+              } else if (s.state === 'screen_tap' && s.tick % 28 === 0) {
+                spawnParticle('text', s.x + petW / 2, 34, {
+                  text: s.tick % 56 === 0 ? effectiveProfile.sounds.tap : 'TOC TOC!',
+                  color: '#60A5FA',
+                });
+                if (personality === 'brabo') s.scratchLife = 24;
+              }
             }
+          } else if (isFlyer && Math.random() < 0.38) {
+            s.state = 'fly_roam';
+            s.stateTicks = 110;
+            s.flyTargetY = -48 - Math.random() * 28;
+            s.facingLeft = Math.random() < 0.5;
+            spawnMoveEffect(s.x + petW / 2, 140);
           } else {
             s.state = 'walk';
             s.stateTicks = 100;
@@ -431,23 +905,82 @@ export function OrderSpriteSimulator({
     }, 32);
 
     return () => window.clearInterval(timer);
-  }, [personality, partnerSprites]);
+  }, [personality, partnerSprites, effectiveProfile, isAquatic, isFlyer, isHopper, isCrawler]);
+
+  const triggerCustomAction = (action: CustomActionDef) => {
+    const s = simRef.current;
+    s.ball.active = false;
+    s.prey.active = false;
+    s.activeCustomAction = action;
+    s.state = 'custom_action';
+    s.stateTicks = 110;
+    s.customClock = 0;
+    s.hopOffset = 0;
+    if (!isAquatic) s.y = 0;
+    s.customAnchorX = s.x;
+    s.customAnchorY = s.y;
+    s.vy = action.motionType === 'hop' && !isAquatic ? -7.4 : 0;
+    s.vx =
+      action.motionType === 'dart'
+        ? (s.facingLeft ? -1 : 1) * Math.max(5.5, 6.2 * effectiveProfile.speedMultiplier)
+        : 0;
+    spawnMoveEffect(s.x + 66, isAquatic ? 110 : 164);
+    spawnParticle('text', s.x + 66, 32, {
+      text: action.reactionText || effectiveProfile.sounds.action,
+      color: '#F43F5E',
+      life: 44,
+    });
+    spawnParticle('text', s.x + 84, 42, {
+      text: '✦',
+      color: '#FACC15',
+      life: 36,
+    });
+  };
+
+  const handleFlyRoam = () => {
+    if (!isFlyer) return;
+    const s = simRef.current;
+    s.activeCustomAction = null;
+    s.ball.active = false;
+    s.prey.active = false;
+    s.state = 'fly_roam';
+    s.stateTicks = 115;
+    s.flyTargetY = -62;
+    spawnMoveEffect(s.x + 66, 130);
+    spawnParticle('text', s.x + 66, 32, {
+      text: effectiveProfile.sounds.action,
+      color: '#38BDF8',
+    });
+  };
+
+  const pickPetTriggerAction = (): CustomActionDef | null => {
+    const eligible = normalizedCustomActions.filter((a) => a.triggerOnPet);
+    if (eligible.length === 0) return null;
+    return eligible[Math.floor(Math.random() * eligible.length)];
+  };
 
   const handlePetAction = () => {
     const s = simRef.current;
+    const petCustom = pickPetTriggerAction();
     if (personality === 'brabo') {
       s.petClicks++;
       if (s.petClicks <= 2) {
+        if (petCustom && Math.random() < 0.45) {
+          triggerCustomAction(petCustom);
+          return;
+        }
+        s.activeCustomAction = null;
         s.state = 'happy';
         s.stateTicks = 42;
-        spawnParticle('text', s.x + 66, 38, { text: '♥', color: '#F43F5E' });
+        spawnParticle('text', s.x + 66, 38, { text: effectiveProfile.sounds.happy, color: '#F43F5E' });
       } else {
+        s.activeCustomAction = null;
         s.petClicks = 0;
         const roll = Math.floor(Math.random() * 3);
         if (roll === 0) {
           s.state = 'hiss';
           s.stateTicks = 45;
-          spawnParticle('text', s.x + 66, 36, { text: 'GRRR!', color: '#EF4444' });
+          spawnParticle('text', s.x + 66, 36, { text: effectiveProfile.sounds.angry, color: '#EF4444' });
         } else if (roll === 1) {
           s.state = 'bite';
           s.stateTicks = 40;
@@ -456,31 +989,39 @@ export function OrderSpriteSimulator({
           s.state = 'scratch';
           s.stateTicks = 44;
           s.scratchLife = 28;
-          spawnParticle('text', s.x + 66, 36, { text: 'SLASH!', color: '#EF4444' });
+          spawnParticle('text', s.x + 66, 36, { text: effectiveProfile.sounds.angry, color: '#EF4444' });
         }
       }
       return;
     }
 
+    if (petCustom && Math.random() < 0.45) {
+      triggerCustomAction(petCustom);
+      return;
+    }
+
+    s.activeCustomAction = null;
     s.state = 'happy';
     s.stateTicks = personality === 'carinhoso' ? 75 : 50;
-    spawnParticle('text', s.x + 56, 40, { text: '♥', color: '#F43F5E' });
+    spawnParticle('text', s.x + 56, 40, { text: effectiveProfile.sounds.happy, color: '#F43F5E' });
     spawnParticle('text', s.x + 76, 32, { text: '♥', color: '#FB7185', life: 50 });
   };
 
   const handleTossBall = () => {
     const s = simRef.current;
     const stageW = stageRef.current?.clientWidth || 560;
+    s.activeCustomAction = null;
     s.prey.active = false;
+    const isBubble = effectiveProfile.toyStyle === 'bubble_orb';
     s.ball = {
       active: true,
       x: stageW / 2,
-      y: -115,
-      vx: Math.random() < 0.5 ? 6.5 : -6.5,
-      vy: -4.5,
+      y: isBubble ? -74 : -115,
+      vx: (Math.random() < 0.5 ? 1 : -1) * (isBubble ? 3.2 : 6.5),
+      vy: isBubble ? -1.4 : -4.5,
       angle: 0,
     };
-    if (s.state === 'sleep' || s.state === 'screen_tap') {
+    if (s.state === 'sleep' || s.state === 'screen_tap' || s.state === 'custom_action') {
       s.state = 'run';
       s.stateTicks = 80;
     }
@@ -491,6 +1032,7 @@ export function OrderSpriteSimulator({
     const stageW = stageRef.current?.clientWidth || 560;
     const nextKind: 'mouse' | 'butterfly' =
       s.prey.active && s.prey.kind === 'mouse' ? 'butterfly' : 'mouse';
+    s.activeCustomAction = null;
     s.ball.active = false;
     s.prey = {
       active: true,
@@ -503,7 +1045,7 @@ export function OrderSpriteSimulator({
       phase: 0,
       panicCooldown: 0,
     };
-    if (s.state === 'sleep' || s.state === 'screen_tap') {
+    if (s.state === 'sleep' || s.state === 'screen_tap' || s.state === 'custom_action') {
       s.state = 'run';
       s.stateTicks = 90;
     }
@@ -511,26 +1053,33 @@ export function OrderSpriteSimulator({
 
   const handleScreenTap = () => {
     const s = simRef.current;
+    s.activeCustomAction = null;
     s.ball.active = false;
     s.prey.active = false;
     s.state = 'screen_tap';
     s.stateTicks = 90;
-    spawnParticle('text', s.x + 66, 32, { text: 'TOC TOC!', color: '#60A5FA' });
+    spawnParticle('text', s.x + 66, 32, { text: effectiveProfile.sounds.tap, color: '#60A5FA' });
     if (personality === 'brabo') s.scratchLife = 28;
   };
 
   const handlePersonalitySpecial = () => {
     const s = simRef.current;
+    s.activeCustomAction = null;
     s.ball.active = false;
     s.prey.active = false;
     if (personality === 'brabo') {
       s.petClicks = 3;
       handlePetAction();
     } else if (personality === 'eletrico') {
-      if (Math.random() < 0.55) {
+      if (isFlyer) {
+        handleFlyRoam();
+      } else if (isAquatic || !effectiveProfile.canJumpHigh || Math.random() < 0.55) {
         s.state = 'zoomies';
         s.stateTicks = 95;
-        spawnParticle('text', s.x + 66, 32, { text: 'ZOOM! ⚡', color: '#FACC15' });
+        spawnParticle('text', s.x + 66, 32, {
+          text: `${effectiveProfile.sounds.action} ⚡`,
+          color: '#FACC15',
+        });
       } else {
         s.vy = -11.5;
         s.state = 'flip';
@@ -547,7 +1096,7 @@ export function OrderSpriteSimulator({
     } else {
       s.state = 'happy';
       s.stateTicks = 85;
-      spawnParticle('text', s.x + 52, 42, { text: '♥', color: '#F43F5E' });
+      spawnParticle('text', s.x + 52, 42, { text: effectiveProfile.sounds.happy, color: '#F43F5E' });
       spawnParticle('text', s.x + 68, 30, { text: '♥', color: '#FB7185', life: 48 });
       spawnParticle('text', s.x + 84, 40, { text: '♥', color: '#F43F5E', life: 54 });
     }
@@ -559,6 +1108,11 @@ export function OrderSpriteSimulator({
   const resolveCurrentPose = (): string => {
     const f2 = (Math.floor(s.tick / 10) % 2) + 1;
     const f3 = (Math.floor(s.tick / 8) % 3) + 1;
+    if (s.state === 'custom_action' && s.activeCustomAction) {
+      return `${s.activeCustomAction.id}_${f2}`;
+    }
+    if (s.state === 'fly_roam') return `run${s.runFrame + 1}`;
+    if (s.state === 'lunge') return s.stateTicks > 10 ? 'stretch2' : 'happy2';
     if (s.state === 'walk') return `walk${s.walkFrame + 1}`;
     if (s.state === 'run') return `run${s.runFrame + 1}`;
     if (s.state === 'zoomies') return s.tick % 10 < 5 ? `run${s.runFrame + 1}` : 'sprint';
@@ -568,7 +1122,14 @@ export function OrderSpriteSimulator({
     if (s.state === 'screen_tap') return `screen_tap${f2}`;
     if (s.state === 'fall') return `fall${f2}`;
     if (s.state === 'scratch') return s.stateTicks > 24 ? 'scratch_prep' : 'scratch';
-    if (s.state === 'hiss' || s.state === 'bite' || s.state === 'grab' || s.state === 'jump' || s.state === 'flip' || s.state === 'crouch') {
+    if (
+      s.state === 'hiss' ||
+      s.state === 'bite' ||
+      s.state === 'grab' ||
+      s.state === 'jump' ||
+      s.state === 'flip' ||
+      s.state === 'crouch'
+    ) {
       return s.state;
     }
     return `idle${f3}`;
@@ -590,7 +1151,8 @@ export function OrderSpriteSimulator({
             {partnerName ? ` & ${partnerName}` : ''})
           </h4>
           <p className="text-[11px] text-[#525866]">
-            Clique ou arraste {petName} no palco, ou teste os comandos abaixo antes de baixar o pacote Windows.
+            Física ativa: <span className="font-mono">{effectiveProfile.locomotionType}</span> ·
+            Clique ou arraste {petName} no palco, ou teste os comandos abaixo.
           </p>
         </div>
 
@@ -619,16 +1181,28 @@ export function OrderSpriteSimulator({
           className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-[#111318] bg-[#F8F9FA] hover:bg-[#EEF2FF] border border-[#E4E6EB] hover:border-[#2563EB]/40 rounded-lg transition-colors"
         >
           <CircleDot className="w-3.5 h-3.5 text-pink-500" />
-          Jogar Bolinha
+          {effectiveProfile.toyLabelPt}
         </button>
-        <button
-          type="button"
-          onClick={handleReleasePrey}
-          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-[#111318] bg-[#F8F9FA] hover:bg-[#EEF2FF] border border-[#E4E6EB] hover:border-[#2563EB]/40 rounded-lg transition-colors"
-        >
-          <Bug className="w-3.5 h-3.5 text-amber-500" />
-          {s.prey.active && s.prey.kind === 'mouse' ? 'Soltar Borboleta' : 'Soltar Presa'}
-        </button>
+        {isFlyer && (
+          <button
+            type="button"
+            onClick={handleFlyRoam}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-[#0369A1] bg-[#F0F9FF] hover:bg-[#E0F2FE] border border-[#38BDF8]/40 rounded-lg transition-colors"
+          >
+            <Feather className="w-3.5 h-3.5 text-sky-500" />
+            Dar um Voo
+          </button>
+        )}
+        {!isAquatic && (
+          <button
+            type="button"
+            onClick={handleReleasePrey}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-[#111318] bg-[#F8F9FA] hover:bg-[#EEF2FF] border border-[#E4E6EB] hover:border-[#2563EB]/40 rounded-lg transition-colors"
+          >
+            <Bug className="w-3.5 h-3.5 text-amber-500" />
+            {s.prey.active && s.prey.kind === 'mouse' ? 'Soltar Borboleta' : 'Soltar Presa'}
+          </button>
+        )}
         <button
           type="button"
           onClick={handleScreenTap}
@@ -649,6 +1223,18 @@ export function OrderSpriteSimulator({
           )}
           {getPersonalityActionLabel(personality)}
         </button>
+
+        {normalizedCustomActions.map((action) => (
+          <button
+            key={action.id}
+            type="button"
+            onClick={() => triggerCustomAction(action)}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[#1D4ED8] bg-[#EEF2FF] hover:bg-[#DBEAFE] border border-[#2563EB]/30 rounded-lg transition-colors"
+          >
+            <Star className="w-3.5 h-3.5 text-[#2563EB]" />
+            {action.label}
+          </button>
+        ))}
       </div>
 
       {/* Interactive Desktop Stage */}
@@ -663,15 +1249,30 @@ export function OrderSpriteSimulator({
         onPointerUp={() => {
           if (s.dragging) {
             s.dragging = false;
-            s.state = s.y < -6 ? 'fall' : 'idle';
-            s.vy = 1.2;
+            if (isAquatic) {
+              s.swimBaseY = Math.max(-80, Math.min(-14, s.y));
+              s.y = s.swimBaseY;
+              s.state = 'walk';
+              s.vy = 0;
+              spawnMoveEffect(s.x + 66, 100);
+            } else {
+              s.state = s.y < -6 ? 'fall' : 'idle';
+              s.vy = isFlyer ? 0.6 : 1.2;
+            }
           }
         }}
         onPointerLeave={() => {
           if (s.dragging) {
             s.dragging = false;
-            s.state = s.y < -6 ? 'fall' : 'idle';
-            s.vy = 1.2;
+            if (isAquatic) {
+              s.swimBaseY = Math.max(-80, Math.min(-14, s.y));
+              s.y = s.swimBaseY;
+              s.state = 'walk';
+              s.vy = 0;
+            } else {
+              s.state = s.y < -6 ? 'fall' : 'idle';
+              s.vy = isFlyer ? 0.6 : 1.2;
+            }
           }
         }}
         className={`relative h-[196px] overflow-hidden select-none transition-colors ${
@@ -683,7 +1284,11 @@ export function OrderSpriteSimulator({
             darkStage ? 'text-white/45' : 'text-[#525866]'
           }`}
         >
-          Estado: {s.state} · Sprite: {currentPoseName}.png
+          Estado:{' '}
+          {s.state === 'custom_action' && s.activeCustomAction
+            ? s.activeCustomAction.label
+            : s.state}{' '}
+          · Sprite: {currentPoseName}.png
         </span>
 
         {/* Partner Pet (Duo preview) */}
@@ -722,7 +1327,7 @@ export function OrderSpriteSimulator({
           className="absolute w-[132px] h-[108px] cursor-grab active:cursor-grabbing"
           style={{
             left: `${s.x}px`,
-            bottom: `${18 - s.y}px`,
+            bottom: `${18 - (s.y + s.hopOffset)}px`,
           }}
         >
           <img
@@ -742,26 +1347,51 @@ export function OrderSpriteSimulator({
               className="absolute inset-0 w-full h-full pointer-events-none"
               style={{ opacity: Math.min(1, s.scratchLife / 24) }}
             >
-              <line x1="16" y1="14" x2="34" y2="42" stroke="#FFE4E6" strokeWidth="2.5" strokeLinecap="round" />
-              <line x1="25" y1="12" x2="43" y2="40" stroke="#FFE4E6" strokeWidth="2.5" strokeLinecap="round" />
-              <line x1="34" y1="15" x2="50" y2="41" stroke="#FFE4E6" strokeWidth="2.5" strokeLinecap="round" />
+              <line
+                x1="16"
+                y1="14"
+                x2="34"
+                y2="42"
+                stroke="#FFE4E6"
+                strokeWidth="2.5"
+                strokeLinecap="round"
+              />
+              <line
+                x1="25"
+                y1="12"
+                x2="43"
+                y2="40"
+                stroke="#FFE4E6"
+                strokeWidth="2.5"
+                strokeLinecap="round"
+              />
+              <line
+                x1="34"
+                y1="15"
+                x2="50"
+                y2="41"
+                stroke="#FFE4E6"
+                strokeWidth="2.5"
+                strokeLinecap="round"
+              />
             </svg>
           )}
         </div>
 
-        {/* Interactive Ball */}
+        {/* Interactive Species Toy */}
         {s.ball.active && (
           <div
-            aria-label="Bolinha interativa"
-            className="absolute w-7 h-7 rounded-full border-2 border-[#1E1B18] shadow-sm pointer-events-none"
+            aria-label={effectiveProfile.toyLabelPt}
+            className={`absolute w-7 h-7 rounded-full border-2 shadow-sm pointer-events-none ${
+              effectiveProfile.toyStyle === 'bubble_orb'
+                ? 'border-sky-300/80'
+                : 'border-[#1E1B18]'
+            }`}
             style={{
               left: `${s.ball.x}px`,
               bottom: `${18 - s.ball.y}px`,
               transform: `rotate(${s.ball.angle}deg)`,
-              background:
-                species === 'cachorro'
-                  ? 'radial-gradient(circle at 35% 35%, #D9F99D, #84CC16)'
-                  : 'radial-gradient(circle at 35% 35%, #FBCFE8, #DB2777)',
+              background: getToyBackground(effectiveProfile.toyStyle),
             }}
           />
         )}
@@ -789,7 +1419,7 @@ export function OrderSpriteSimulator({
           </div>
         )}
 
-        {/* Particles (dust + floating reactions) */}
+        {/* Particles (dust, rising bubbles, musical notes + floating reactions) */}
         {s.particles.map((p) => {
           const opacity = Math.max(0, Math.min(1, p.life / p.maxLife));
           if (p.kind === 'dust') {
@@ -835,8 +1465,14 @@ export function OrderSpriteSimulator({
               : 'bg-[#E2E8F0] border-[#CBD5E1] text-[#475569]'
           }`}
         >
-          <span>Barra de Tarefas Windows (alinhamento bottom_y)</span>
-          <span>50 FPS · UpdateLayeredWindow</span>
+          <span>
+            {isAquatic
+              ? 'Área Aquática Windows (nado sem gravidade)'
+              : isFlyer
+                ? 'Barra de Tarefas + Espaço Aéreo Windows'
+                : 'Barra de Tarefas Windows (alinhamento bottom_y)'}
+          </span>
+          <span>60 FPS · UpdateLayeredWindow</span>
         </div>
       </div>
     </div>

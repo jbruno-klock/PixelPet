@@ -27,11 +27,13 @@ import {
   submitPublicOrderToSupabase,
 } from './lib/supabaseAdminService';
 import type {
+  CustomActionDef,
   GeneratedSpriteAsset,
   HiddenAdminQuickSettings,
   Order,
   PetPalette,
   RawSpriteSheetPreview,
+  SpeciesProfile,
   SpritePipelineMetrics,
   SpriteSheetKind,
   StoreConfig,
@@ -222,6 +224,7 @@ function PixelPetApp() {
         body: JSON.stringify({
           packageType: order.packageType,
           pets: order.pets,
+          toys: order.toys,
           photos: effectivePhotos,
         }),
       });
@@ -230,6 +233,12 @@ function PixelPetApp() {
         characterSheet?: string;
         palette?: PetPalette;
         secondaryPalette?: PetPalette;
+        visualTraits?: string[];
+        customActions?: CustomActionDef[];
+        secondaryVisualTraits?: string[];
+        secondaryCustomActions?: CustomActionDef[];
+        speciesProfile?: SpeciesProfile;
+        secondarySpeciesProfile?: SpeciesProfile;
         error?: string;
       }>(analyzeRes, 'Falha na análise das fotos pela IA.');
 
@@ -240,6 +249,16 @@ function PixelPetApp() {
       const characterSheet = analyzeBody.characterSheet || '';
       const palette1 = analyzeBody.palette;
       const palette2 = analyzeBody.secondaryPalette || SECONDARY_DUO_PALETTE;
+      const visualTraits1 = Array.isArray(analyzeBody.visualTraits) ? analyzeBody.visualTraits : [];
+      const customActions1 = Array.isArray(analyzeBody.customActions) ? analyzeBody.customActions : [];
+      const visualTraits2 = Array.isArray(analyzeBody.secondaryVisualTraits)
+        ? analyzeBody.secondaryVisualTraits
+        : [];
+      const customActions2 = Array.isArray(analyzeBody.secondaryCustomActions)
+        ? analyzeBody.secondaryCustomActions
+        : [];
+      const speciesProfile1 = analyzeBody.speciesProfile;
+      const speciesProfile2 = analyzeBody.secondarySpeciesProfile;
 
       const pet1RawSheets: RawSpriteSheetPreview[] = [];
 
@@ -251,6 +270,12 @@ function PixelPetApp() {
         characterSheet,
         palette: palette1,
         secondaryPalette: analyzeBody.secondaryPalette,
+        visualTraits: visualTraits1,
+        customActions: customActions1,
+        secondaryVisualTraits: visualTraits2,
+        secondaryCustomActions: customActions2,
+        speciesProfile: speciesProfile1,
+        secondarySpeciesProfile: speciesProfile2,
       });
       if (isCloud) {
         await updateCloudOrderPipeline(order.id, {
@@ -259,6 +284,12 @@ function PixelPetApp() {
           characterSheet,
           palette: palette1,
           secondaryPalette: analyzeBody.secondaryPalette,
+          visualTraits: visualTraits1,
+          customActions: customActions1,
+          secondaryVisualTraits: visualTraits2,
+          secondaryCustomActions: customActions2,
+          speciesProfile: speciesProfile1,
+          secondarySpeciesProfile: speciesProfile2,
         });
       }
 
@@ -270,6 +301,8 @@ function PixelPetApp() {
           pet: order.pets[0],
           characterSheet,
           palette: palette1,
+          visualTraits: visualTraits1,
+          speciesProfile: speciesProfile1,
           photos: effectivePhotos,
         }),
       });
@@ -312,6 +345,8 @@ function PixelPetApp() {
           pet: order.pets[0],
           characterSheet,
           palette: palette1,
+          visualTraits: visualTraits1,
+          speciesProfile: speciesProfile1,
           photos: effectivePhotos.slice(0, 1),
           anchorSheetBase64: primaryData.anchorSheetBase64,
           anchorSheetMimeType: primaryData.anchorSheetMimeType || 'image/jpeg',
@@ -331,11 +366,14 @@ function PixelPetApp() {
       const raw2 = makeRawPreview(secondaryData);
       if (raw2) pet1RawSheets.push(raw2);
 
-      // Etapa 4: Folha 3 (12 poses de ações/personalidade/interação ancoradas na Folha 1)
+      // Etapa 4: Folha 3 (12 poses de ações/personalidade/truques exclusivos ancoradas na Folha 1)
       patchLocal({
         status: 'packaging',
         pipelineStep: 4,
-        pipelineStatusMessage: `Gerando Folha 3/3 de ${order.pets[0].name} ancorada na Folha 1 (ações, personalidade e interação)...`,
+        pipelineStatusMessage:
+          customActions1.length > 0
+            ? `Gerando Folha 3/3 de ${order.pets[0].name} com ${customActions1.length} truque(s) exclusivo(s) do pedido...`
+            : `Gerando Folha 3/3 de ${order.pets[0].name} ancorada na Folha 1 (ações, personalidade e interação)...`,
         generatedSprites: {
           pet1: [...primaryData.sprites, ...secondaryData.sprites],
         },
@@ -361,6 +399,9 @@ function PixelPetApp() {
           pet: order.pets[0],
           characterSheet,
           palette: palette1,
+          visualTraits: visualTraits1,
+          customActions: customActions1,
+          speciesProfile: speciesProfile1,
           photos: effectivePhotos.slice(0, 1),
           anchorSheetBase64: primaryData.anchorSheetBase64,
           anchorSheetMimeType: primaryData.anchorSheetMimeType || 'image/jpeg',
@@ -407,6 +448,8 @@ function PixelPetApp() {
             pet: order.pets[1],
             characterSheet,
             palette: palette2,
+            visualTraits: visualTraits2,
+            speciesProfile: speciesProfile2,
             photos: effectivePhotos,
           }),
         });
@@ -433,6 +476,8 @@ function PixelPetApp() {
               pet: order.pets[1],
               characterSheet,
               palette: palette2,
+              visualTraits: visualTraits2,
+              speciesProfile: speciesProfile2,
               photos: effectivePhotos.slice(0, 1),
               anchorSheetBase64: pet2Primary.anchorSheetBase64,
               anchorSheetMimeType: pet2Primary.anchorSheetMimeType || 'image/jpeg',
@@ -462,6 +507,9 @@ function PixelPetApp() {
               pet: order.pets[1],
               characterSheet,
               palette: palette2,
+              visualTraits: visualTraits2,
+              customActions: customActions2,
+              speciesProfile: speciesProfile2,
               photos: effectivePhotos.slice(0, 1),
               anchorSheetBase64: pet2Primary.anchorSheetBase64,
               anchorSheetMimeType: pet2Primary.anchorSheetMimeType || 'image/jpeg',

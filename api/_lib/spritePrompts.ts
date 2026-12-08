@@ -1,4 +1,12 @@
-import type { BackendPetInput, PersonalityId, PetPalette, SpriteSheetKind } from './types.js';
+import type {
+  BackendPetInput,
+  CustomActionDef,
+  PersonalityId,
+  PetPalette,
+  SpeciesProfile,
+  SpriteSheetKind,
+} from './types.js';
+import { buildDefaultSpeciesProfile } from './defaults.js';
 
 export interface SheetPoseSpec {
   name: string;
@@ -14,8 +22,181 @@ export interface SheetGridSpec {
   poses: SheetPoseSpec[];
 }
 
+function buildPrimaryPoses(speciesProfile?: SpeciesProfile): SheetPoseSpec[] {
+  const ov = speciesProfile?.poseOverrides || {};
+  const loco = speciesProfile?.locomotionType || 'quadruped';
+
+  if (loco === 'flyer') {
+    const idleBase = ov.idle || 'perched calmly facing right on both bird feet with wings folded';
+    const walkBase = ov.walk || 'cute small perched bird hop/step sideways facing right with wings tucked';
+    const happyBase = ov.happy || 'chirping happily facing right with cheerful squinted eyes and fluttering wings';
+    const stretchBase = ov.stretch || 'stretching one wing and tail feathers out gracefully';
+    return [
+      { name: 'idle1', promptHint: `${idleBase}, bright alert eyes open` },
+      { name: 'idle2', promptHint: `${idleBase}, gentle blinking eyes closed` },
+      { name: 'idle3', promptHint: `${idleBase}, cute curious head tilt` },
+      { name: 'sit_front', promptHint: 'perched calmly facing slightly toward viewer, warm adorable expression' },
+      { name: 'walk1', promptHint: `${walkBase}, frame 1 step forward` },
+      { name: 'walk2', promptHint: `${walkBase}, frame 2 tiny mid-hop lift` },
+      { name: 'walk3', promptHint: `${walkBase}, frame 3 alternate foot step` },
+      { name: 'walk4', promptHint: `${walkBase}, frame 4 landing neatly perched` },
+      { name: 'happy1', promptHint: `${happyBase}, pose 1` },
+      { name: 'happy2', promptHint: `${happyBase}, pose 2 excited bounce with beak open singing` },
+      { name: 'happy3', promptHint: `${happyBase}, pose 3 affectionate puffed cozy feathers` },
+      { name: 'stretch1', promptHint: `${stretchBase}, facing right` },
+    ];
+  }
+
+  if (loco === 'aquatic') {
+    const idleBase = ov.idle || 'floating horizontally facing right with gentle undulating fins';
+    const walkBase = ov.walk || 'graceful gentle horizontal swimming fin strokes facing right';
+    const happyBase = ov.happy || 'joyful playful swim wiggle facing right with sparkling happy eyes';
+    const stretchBase = ov.stretch || 'flaring dorsal and tail fins wide gracefully facing right';
+    return [
+      { name: 'idle1', promptHint: `${idleBase}, bright alert eyes open` },
+      { name: 'idle2', promptHint: `${idleBase}, gentle blink and soft fin drift` },
+      { name: 'idle3', promptHint: `${idleBase}, curious slight upward tilt` },
+      { name: 'sit_front', promptHint: 'floating calmly facing slightly toward viewer, cute expressive eyes' },
+      { name: 'walk1', promptHint: `${walkBase}, frame 1 tail fin sweeping left` },
+      { name: 'walk2', promptHint: `${walkBase}, frame 2 body smoothly gliding straight` },
+      { name: 'walk3', promptHint: `${walkBase}, frame 3 tail fin sweeping right` },
+      { name: 'walk4', promptHint: `${walkBase}, frame 4 pectoral fins stroking smoothly` },
+      { name: 'happy1', promptHint: `${happyBase}, frame 1 cheerful upward curve` },
+      { name: 'happy2', promptHint: `${happyBase}, frame 2 excited fin flare` },
+      { name: 'happy3', promptHint: `${happyBase}, frame 3 affectionate happy float` },
+      { name: 'stretch1', promptHint: `${stretchBase}` },
+    ];
+  }
+
+  if (loco === 'crawler') {
+    const idleBase = ov.idle || 'resting low on the ground facing right with alert bright eyes';
+    const walkBase = ov.walk || 'low steady crawling/slithering cycle facing right close to ground';
+    const happyBase = ov.happy || 'happy cheerful head bob facing right with bright smiling eyes';
+    const stretchBase = ov.stretch || 'stretching body and neck forward relaxed low on ground';
+    return [
+      { name: 'idle1', promptHint: `${idleBase}, eyes open` },
+      { name: 'idle2', promptHint: `${idleBase}, gentle blinking eyes closed` },
+      { name: 'idle3', promptHint: `${idleBase}, curious slight head tilt` },
+      { name: 'sit_front', promptHint: 'resting low facing slightly toward viewer with adorable friendly expression' },
+      { name: 'walk1', promptHint: `${walkBase}, frame 1 forward extension` },
+      { name: 'walk2', promptHint: `${walkBase}, frame 2 mid-glide shift` },
+      { name: 'walk3', promptHint: `${walkBase}, frame 3 alternate stride/coil` },
+      { name: 'walk4', promptHint: `${walkBase}, frame 4 recovery step/coil` },
+      { name: 'happy1', promptHint: `${happyBase}, pose 1` },
+      { name: 'happy2', promptHint: `${happyBase}, pose 2 excited lifted head` },
+      { name: 'happy3', promptHint: `${happyBase}, pose 3 affectionate cozy smile` },
+      { name: 'stretch1', promptHint: `${stretchBase}` },
+    ];
+  }
+
+  const idleHint = ov.idle ? ` (${ov.idle})` : '';
+  const walkHint = ov.walk ? ` (${ov.walk})` : '';
+  const happyHint = ov.happy ? ` (${ov.happy})` : '';
+  const stretchHint = ov.stretch ? ` (${ov.stretch})` : '';
+
+  return [
+    { name: 'idle1', promptHint: `resting/sitting calmly facing right, bright alert eyes open${idleHint}` },
+    { name: 'idle2', promptHint: `resting/sitting calmly facing right, gentle blinking eyes closed${idleHint}` },
+    { name: 'idle3', promptHint: `resting/sitting calmly facing right, cute slight head tilt${idleHint}` },
+    { name: 'sit_front', promptHint: 'resting/sitting calmly facing slightly toward viewer, warm adorable smile' },
+    { name: 'walk1', promptHint: `moving side-profile facing right, frame 1 forward stride extended${walkHint}` },
+    { name: 'walk2', promptHint: `moving side-profile facing right, frame 2 mid-stride passing under body${walkHint}` },
+    { name: 'walk3', promptHint: `moving side-profile facing right, frame 3 opposite stride extended${walkHint}` },
+    { name: 'walk4', promptHint: `moving side-profile facing right, frame 4 mid-stride recoil${walkHint}` },
+    { name: 'happy1', promptHint: `happy joyful pose facing right, cheerful squinted smiling eyes${happyHint}` },
+    { name: 'happy2', promptHint: `excited happy bounce pose, beaming expression${happyHint}` },
+    { name: 'happy3', promptHint: `affectionate content smiling pose${happyHint}` },
+    { name: 'stretch1', promptHint: `stretching forward low and playfully${stretchHint}` },
+  ];
+}
+
+function buildSecondaryPoses(speciesProfile?: SpeciesProfile): SheetPoseSpec[] {
+  const ov = speciesProfile?.poseOverrides || {};
+  const loco = speciesProfile?.locomotionType || 'quadruped';
+
+  if (loco === 'flyer') {
+    const runBase = ov.run || 'full wing-flap mid-air flying cycle facing right with wings spread';
+    const sleepBase = ov.sleep || 'fluffed up peacefully perched asleep with eyes gently closed';
+    const jumpBase = ov.jump || 'energetic upward takeoff with strong wingbeat';
+    return [
+      { name: 'run1', promptHint: `${runBase}, frame 1 wings raised high at top of upstroke` },
+      { name: 'run2', promptHint: `${runBase}, frame 2 wings sweeping powerfully downward` },
+      { name: 'run3', promptHint: `${runBase}, frame 3 wings extended low at bottom of downstroke` },
+      { name: 'run4', promptHint: `${runBase}, frame 4 wings folding slightly for upward recovery` },
+      { name: 'crouch', promptHint: 'crouched low perched ready to take off facing right, intense curious eyes' },
+      { name: 'stalk', promptHint: 'leaning forward curiously perched facing right peering closely' },
+      { name: 'jump', promptHint: `${jumpBase}, facing right` },
+      { name: 'sprint', promptHint: 'sleek high-speed swooping dive flight facing right, wings swept back' },
+      { name: 'sleep1', promptHint: `${sleepBase}, calm resting breath` },
+      { name: 'sleep2', promptHint: `${sleepBase}, gentle breathing rise` },
+      { name: 'stretch2', promptHint: ov.stretch || 'both wings raised in a proud bird stretch facing right' },
+      { name: 'grab', promptHint: 'gently held mid-air looking surprised with tiny feet tucked and wings fluttering slightly' },
+    ];
+  }
+
+  if (loco === 'aquatic') {
+    const runBase = ov.run || 'fast sleek darting underwater swim facing right';
+    const sleepBase = ov.sleep || 'calmly floating horizontally asleep with eyes gently closed and relaxed fins';
+    const jumpBase = ov.jump || 'playful curved upward dart through water facing right';
+    return [
+      { name: 'run1', promptHint: `${runBase}, frame 1 sleek forward thrust` },
+      { name: 'run2', promptHint: `${runBase}, frame 2 tail fin snapped powerfully left` },
+      { name: 'run3', promptHint: `${runBase}, frame 3 streamlined glide burst` },
+      { name: 'run4', promptHint: `${runBase}, frame 4 tail fin snapped powerfully right` },
+      { name: 'crouch', promptHint: 'poised still hovering intently facing right ready to dart' },
+      { name: 'stalk', promptHint: 'slow stealthy horizontal underwater glide facing right with curious eyes' },
+      { name: 'jump', promptHint: `${jumpBase}` },
+      { name: 'sprint', promptHint: 'maximum-speed streamlined underwater dash facing right with fins swept back' },
+      { name: 'sleep1', promptHint: `${sleepBase}, frame 1` },
+      { name: 'sleep2', promptHint: `${sleepBase}, frame 2 gentle drift` },
+      { name: 'stretch2', promptHint: ov.stretch || 'full graceful fin-flaring curve stretch facing right' },
+      { name: 'grab', promptHint: 'gently lifted floating mid-air with cute surprised expression and spread fins' },
+    ];
+  }
+
+  if (loco === 'crawler') {
+    const runBase = ov.run || 'quick energetic low crawling/slithering dash facing right close to ground';
+    const sleepBase = ov.sleep || 'peacefully coiled up or tucked cozy asleep on the ground with eyes closed';
+    const jumpBase = ov.jump || 'quick animated forward lunge/peek low to the ground facing right';
+    return [
+      { name: 'run1', promptHint: `${runBase}, frame 1` },
+      { name: 'run2', promptHint: `${runBase}, frame 2` },
+      { name: 'run3', promptHint: `${runBase}, frame 3` },
+      { name: 'run4', promptHint: `${runBase}, frame 4` },
+      { name: 'crouch', promptHint: 'hunkered down low and alert facing right' },
+      { name: 'stalk', promptHint: 'slow stealthy creeping glide close to the ground facing right' },
+      { name: 'jump', promptHint: `${jumpBase}` },
+      { name: 'sprint', promptHint: 'determined fast low scurrying/slithering burst facing right' },
+      { name: 'sleep1', promptHint: `${sleepBase}, frame 1` },
+      { name: 'sleep2', promptHint: `${sleepBase}, frame 2 gentle breathing rise` },
+      { name: 'stretch2', promptHint: ov.stretch || 'extending head and body upward proudly in a cozy stretch' },
+      { name: 'grab', promptHint: 'gently lifted mid-air looking surprised with compact balanced body' },
+    ];
+  }
+
+  const runHint = ov.run ? ` (${ov.run})` : '';
+  const sleepHint = ov.sleep ? ` (${ov.sleep})` : '';
+  const jumpHint = ov.jump ? ` (${ov.jump})` : '';
+  const stretchHint = ov.stretch ? ` (${ov.stretch})` : '';
+
+  return [
+    { name: 'run1', promptHint: `fast energetic movement facing right, frame 1 full horizontal stretch forward${runHint}` },
+    { name: 'run2', promptHint: `fast energetic movement facing right, frame 2 gathered limbs mid-stride${runHint}` },
+    { name: 'run3', promptHint: `fast energetic movement facing right, frame 3 landing forward${runHint}` },
+    { name: 'run4', promptHint: `fast energetic movement facing right, frame 4 powerful push-off${runHint}` },
+    { name: 'crouch', promptHint: 'low crouched ready stance facing right, focused cute eyes' },
+    { name: 'stalk', promptHint: 'stealthy low sneaking stride facing right, intense curious eyes' },
+    { name: 'jump', promptHint: `energetic upward jump facing right${jumpHint}` },
+    { name: 'sprint', promptHint: `maximum-speed dash facing right, dynamic lean${runHint}` },
+    { name: 'sleep1', promptHint: `curled up peacefully asleep on ground, eyes gently closed${sleepHint}` },
+    { name: 'sleep2', promptHint: `curled up peacefully asleep on ground, gentle breathing rise${sleepHint}` },
+    { name: 'stretch2', promptHint: `proud full body stretch facing right${stretchHint}` },
+    { name: 'grab', promptHint: 'gently lifted mid-air by the torso, limbs dangling softly, surprised cute face' },
+  ];
+}
+
 /**
- * Sheet 1 (Primary Visual Anchor): 4x3 = 12 roomy poses (base idle, front sit, walk cycle, affection, stretch).
+ * Sheet 1 (Primary Visual Anchor): 4x3 = 12 roomy poses.
  */
 export const PRIMARY_SHEET_GRID: SheetGridSpec = {
   sheet: 'primary',
@@ -23,20 +204,7 @@ export const PRIMARY_SHEET_GRID: SheetGridSpec = {
   cols: 4,
   rows: 3,
   aspectRatio: '4:3',
-  poses: [
-    { name: 'idle1', promptHint: 'sitting calmly facing right, bright alert eyes open' },
-    { name: 'idle2', promptHint: 'sitting calmly facing right, gentle blinking eyes closed' },
-    { name: 'idle3', promptHint: 'sitting calmly facing right, cute slight head tilt and perked ears' },
-    { name: 'sit_front', promptHint: 'sitting calmly facing slightly toward viewer, warm adorable smile, ears perked' },
-    { name: 'walk1', promptHint: 'walking side-profile facing right, frame 1 front-right and back-left legs extended' },
-    { name: 'walk2', promptHint: 'walking side-profile facing right, frame 2 mid-stride legs passing under body' },
-    { name: 'walk3', promptHint: 'walking side-profile facing right, frame 3 front-left and back-right legs extended' },
-    { name: 'walk4', promptHint: 'walking side-profile facing right, frame 4 mid-stride recoil' },
-    { name: 'happy1', promptHint: 'happy joyful sitting pose facing right, cheerful squinted smiling eyes' },
-    { name: 'happy2', promptHint: 'excited happy bounce pose, front paws slightly lifted, beaming expression' },
-    { name: 'happy3', promptHint: 'affectionate content smiling pose, tail curled up happily' },
-    { name: 'stretch1', promptHint: 'stretching forward, front paws extended low on ground, rear raised playfully' },
-  ],
+  poses: buildPrimaryPoses(),
 };
 
 /**
@@ -48,129 +216,260 @@ export const SECONDARY_SHEET_GRID: SheetGridSpec = {
   cols: 4,
   rows: 3,
   aspectRatio: '4:3',
-  poses: [
-    { name: 'run1', promptHint: 'fast running gallop facing right, frame 1 full horizontal stretch forward' },
-    { name: 'run2', promptHint: 'fast running gallop facing right, frame 2 gathered legs tucked mid-air' },
-    { name: 'run3', promptHint: 'fast running gallop facing right, frame 3 front paws touching ground' },
-    { name: 'run4', promptHint: 'fast running gallop facing right, frame 4 powerful hind-leg push-off' },
-    { name: 'crouch', promptHint: 'low crouched pounce-ready stance facing right, ears forward, tail low' },
-    { name: 'stalk', promptHint: 'stealthy low sneaking stalk stride facing right, intense curious eyes' },
-    { name: 'jump', promptHint: 'energetic upward jump facing right, front paws reaching high, hind legs extended' },
-    { name: 'sprint', promptHint: 'maximum-speed dash facing right, body leaning low, ears flattened back' },
-    { name: 'sleep1', promptHint: 'curled up peacefully asleep on ground, eyes gently closed, tucked paws' },
-    { name: 'sleep2', promptHint: 'curled up peacefully asleep on ground, gentle breathing rise, relaxed tail' },
-    { name: 'stretch2', promptHint: 'stretching back arched high upward, legs straight, proud pet stretch' },
-    { name: 'grab', promptHint: 'gently lifted mid-air by the torso, paws dangling softly downward, surprised cute face' },
-  ],
+  poses: buildSecondaryPoses(),
 };
 
-function buildPersonalityPoses(personality: PersonalityId): SheetPoseSpec[] {
+export function getPrimarySheetGrid(speciesProfile?: SpeciesProfile): SheetGridSpec {
+  return {
+    sheet: 'primary',
+    title: 'PRIMARY MASTER SPRITE SHEET (Sheet 1 of 3 — Visual Anchor)',
+    cols: 4,
+    rows: 3,
+    aspectRatio: '4:3',
+    poses: buildPrimaryPoses(speciesProfile),
+  };
+}
+
+export function getSecondarySheetGrid(
+  _personality?: PersonalityId,
+  speciesProfile?: SpeciesProfile
+): SheetGridSpec {
+  return {
+    sheet: 'secondary',
+    title: 'MOVEMENT & SLEEP SPRITE SHEET (Sheet 2 of 3)',
+    cols: 4,
+    rows: 3,
+    aspectRatio: '4:3',
+    poses: buildSecondaryPoses(speciesProfile),
+  };
+}
+
+function buildPersonalityPoses(
+  personality: PersonalityId,
+  speciesProfile?: SpeciesProfile
+): SheetPoseSpec[] {
+  const hissOv = speciesProfile?.poseOverrides?.hiss ? ` (${speciesProfile.poseOverrides.hiss})` : '';
+  const loco = speciesProfile?.locomotionType || 'quadruped';
+  const gestureActor =
+    loco === 'flyer'
+      ? 'raising one wing/beak forward'
+      : loco === 'aquatic'
+        ? 'flicking pectoral fin/mouth forward'
+        : loco === 'crawler'
+          ? 'nudging head/front limb forward'
+          : 'raising/extending one front limb forward';
+
   switch (personality) {
     case 'brabo':
       return [
-        { name: 'hiss', promptHint: 'grumpy arched-back stance, fur puffed up, fierce cute scowl, body isolated on solid green' },
-        { name: 'bite', promptHint: 'feisty playful forward nibble lunge with wide expressive eyes, body isolated on solid green' },
-        { name: 'scratch_prep', promptHint: 'sitting upright raising one front paw high ready to swipe, grumpy focused eyebrows, body ONLY with zero props or lines' },
-        { name: 'scratch', promptHint: 'sitting upright extending one front paw forward in a quick playful swipe, body ONLY isolated on solid #00FF00 with NO slash lines, NO glass, NO frame' },
-        { name: 'flip', promptHint: 'feisty mid-air sideways dodge roll with tucked paws' },
-        { name: 'spin_jump', promptHint: 'energetic angry-cute pounce leap with fluffed tail' },
+        { name: 'hiss', promptHint: `grumpy puffed/defensive stance, fierce cute scowl${hissOv}, body isolated on solid green` },
+        { name: 'bite', promptHint: 'feisty playful forward nibble/snap lunge with wide expressive eyes, body isolated on solid green' },
+        { name: 'scratch_prep', promptHint: `ready wind-up stance ${gestureActor}, grumpy focused eyebrows, body ONLY with zero props or lines` },
+        { name: 'scratch', promptHint: `quick playful swipe/nudge ${gestureActor}, body ONLY isolated on solid #00FF00 with NO slash lines, NO glass, NO frame` },
+        { name: 'flip', promptHint: 'feisty mid-air/dynamic sideways dodge roll' },
+        { name: 'spin_jump', promptHint: 'energetic feisty pounce/dart burst' },
       ];
     case 'eletrico':
       return [
-        { name: 'hiss', promptHint: 'hyper-alert startled arched pose, wide sparkling eyes, body isolated on solid green' },
-        { name: 'bite', promptHint: 'playful speedy forward chomp lunge, body isolated on solid green' },
-        { name: 'scratch_prep', promptHint: 'sitting upright lifting both front paws eagerly in a wind-up pose, body ONLY with zero props or lines' },
-        { name: 'scratch', promptHint: 'sitting upright playfully batting one front paw forward, body ONLY isolated on solid #00FF00 with NO slash lines, NO glass, NO frame' },
-        { name: 'flip', promptHint: 'acrobatic mid-air backflip somersault pose, ears streaming back' },
-        { name: 'spin_jump', promptHint: 'joyful spinning star-jump mid-air, dynamic tail swirl' },
+        { name: 'hiss', promptHint: `hyper-alert startled pose, wide sparkling eyes${hissOv}, body isolated on solid green` },
+        { name: 'bite', promptHint: 'playful speedy forward chomp/lunge, body isolated on solid green' },
+        { name: 'scratch_prep', promptHint: `eager wind-up pose ${gestureActor}, body ONLY with zero props or lines` },
+        { name: 'scratch', promptHint: `playful fast pat/flick ${gestureActor}, body ONLY isolated on solid #00FF00 with NO slash lines, NO glass, NO frame` },
+        { name: 'flip', promptHint: 'acrobatic mid-air somersault/twirl pose' },
+        { name: 'spin_jump', promptHint: 'joyful spinning star-burst leap/loop' },
       ];
     case 'dorminhoco':
       return [
-        { name: 'hiss', promptHint: 'sleepy mildly annoyed grumble pose, half-closed eyes, body isolated on solid green' },
-        { name: 'bite', promptHint: 'big cozy wide-mouth sleepy yawn stretching jaw, body isolated on solid green' },
-        { name: 'scratch_prep', promptHint: 'sitting lazily raising one front paw near cheek/ear, body ONLY with zero props or lines' },
-        { name: 'scratch', promptHint: 'sitting lazily extending one front paw forward in a gentle pat, body ONLY isolated on solid #00FF00 with NO slash lines, NO glass, NO frame' },
-        { name: 'flip', promptHint: 'rolling over playfully onto back showing soft belly' },
-        { name: 'spin_jump', promptHint: 'soft small hop landing comfortably' },
+        { name: 'hiss', promptHint: `sleepy mildly annoyed grumble pose, half-closed eyes${hissOv}, body isolated on solid green` },
+        { name: 'bite', promptHint: 'big cozy wide-mouth sleepy yawn, body isolated on solid green' },
+        { name: 'scratch_prep', promptHint: `lazy gentle pose ${gestureActor}, body ONLY with zero props or lines` },
+        { name: 'scratch', promptHint: `gentle lazy pat/nudge ${gestureActor}, body ONLY isolated on solid #00FF00 with NO slash lines, NO glass, NO frame` },
+        { name: 'flip', promptHint: 'playful relaxed roll/turn showing cozy underside' },
+        { name: 'spin_jump', promptHint: 'soft small cheerful bounce/drift' },
       ];
     default:
       return [
-        { name: 'hiss', promptHint: 'playful startled arched-back spook pose, fluffed tail, body isolated on solid green' },
-        { name: 'bite', promptHint: 'playful gentle nibble lunge forward, body isolated on solid green' },
-        { name: 'scratch_prep', promptHint: 'sitting upright with one cute front paw raised ready to pat, body ONLY with zero props or lines' },
-        { name: 'scratch', promptHint: 'sitting upright extending one front paw forward in a cute playful pat, body ONLY isolated on solid #00FF00 with NO slash lines, NO glass, NO frame' },
-        { name: 'flip', promptHint: 'playful joyful mid-air twirl/flip' },
-        { name: 'spin_jump', promptHint: 'cheerful high celebratory jump with perked ears' },
+        { name: 'hiss', promptHint: `playful startled spook pose${hissOv}, body isolated on solid green` },
+        { name: 'bite', promptHint: 'playful gentle nibble/nudge forward, body isolated on solid green' },
+        { name: 'scratch_prep', promptHint: `cute playful ready pose ${gestureActor}, body ONLY with zero props or lines` },
+        { name: 'scratch', promptHint: `cute playful pat/nudge ${gestureActor}, body ONLY isolated on solid #00FF00 with NO slash lines, NO glass, NO frame` },
+        { name: 'flip', promptHint: 'playful joyful twirl/flip' },
+        { name: 'spin_jump', promptHint: 'cheerful celebratory hop/dart' },
       ];
   }
 }
 
 /**
- * Sheet 3 (Actions, Personality & Front Interaction): 4x3 = 12 roomy poses anchored to Sheet 1.
+ * Sheet 3 (Actions, Personality, Front Interaction & Custom Client Tricks):
+ * Always stays strictly within 4x3 = 12 roomy poses anchored to Sheet 1 (zero extra image API call).
  */
-export function getTertiarySheetGrid(personality: PersonalityId): SheetGridSpec {
-  const personalityPoses = buildPersonalityPoses(personality);
+export function getTertiarySheetGrid(
+  personality: PersonalityId,
+  customActions?: CustomActionDef[],
+  speciesProfile?: SpeciesProfile
+): SheetGridSpec {
+  const personalityPoses = buildPersonalityPoses(personality, speciesProfile);
+  const ov = speciesProfile?.poseOverrides || {};
+  const loco = speciesProfile?.locomotionType || 'quadruped';
+
+  const fall1Hint =
+    ov.fall ||
+    (loco === 'flyer'
+      ? 'gliding smoothly downward with both wings open wide'
+      : loco === 'aquatic'
+        ? 'drifting gracefully suspended in water with fins spread'
+        : 'mid-air falling pose 1, balanced and cute');
+  const fall2Hint =
+    ov.fall
+      ? `${ov.fall}, alternate frame 2 preparing to settle`
+      : loco === 'flyer'
+        ? 'gliding softly downward with wings angled ready to land on feet'
+        : loco === 'aquatic'
+          ? 'drifting gently stabilizing fins calmly'
+          : 'mid-air falling pose 2, preparing to land safely';
+
+  const tapBase =
+    ov.screenTap ||
+    (loco === 'flyer'
+      ? 'facing viewer curiously pecking gently forward with beak'
+      : loco === 'aquatic'
+        ? 'facing viewer pressing mouth softly forward curiously'
+        : loco === 'crawler'
+          ? 'facing viewer lifting head curiously forward'
+          : 'facing forward playfully raising one front limb in a cute patting gesture');
+
+  const basePoses: SheetPoseSpec[] = [
+    { name: 'fall1', promptHint: fall1Hint },
+    { name: 'fall2', promptHint: fall2Hint },
+    ...personalityPoses,
+    {
+      name: 'screen_tap1',
+      promptHint: `${tapBase} (frame 1) — draw ONLY the isolated pet body on solid #00FF00, NEVER draw a glass pane, screen border, diagonal reflection stripes, or rectangular frame`,
+    },
+    {
+      name: 'screen_tap2',
+      promptHint: `${tapBase} (frame 2 animated reaction with bright curious eyes) — draw ONLY the isolated pet body on solid #00FF00, NEVER draw a glass pane, screen border, diagonal reflection stripes, or rectangular frame`,
+    },
+    {
+      name: 'groom',
+      promptHint:
+        loco === 'flyer'
+          ? 'calmly preening wing feathers with beak, happy closed eyes, body isolated on solid green'
+          : loco === 'aquatic'
+            ? 'calmly blowing a tiny cute expression while hovering happily, body isolated on solid green'
+            : 'calm happy self-care/relaxing pose with eyes happily closed, body isolated on solid green',
+    },
+    {
+      name: 'curious',
+      promptHint:
+        'leaning slightly forward attentively with big curious sparkling eyes, body isolated on solid green',
+    },
+  ];
+
+  const validCustoms = Array.isArray(customActions) ? customActions.slice(0, 3) : [];
+  if (validCustoms.length === 0) {
+    return {
+      sheet: 'tertiary',
+      title: 'ACTIONS & PERSONALITY SPRITE SHEET (Sheet 3 of 3)',
+      cols: 4,
+      rows: 3,
+      aspectRatio: '4:3',
+      poses: basePoses,
+    };
+  }
+
+  const removableOrder = ['groom', 'curious', 'fall2', 'scratch_prep', 'bite', 'spin_jump'];
+  const toRemove = new Set(removableOrder.slice(0, validCustoms.length * 2));
+  const keptBase = basePoses.filter((p) => !toRemove.has(p.name));
+
+  const customPoses: SheetPoseSpec[] = [];
+  for (let i = 0; i < validCustoms.length; i++) {
+    const action = validCustoms[i];
+    const safeId = action.id || `custom${i + 1}`;
+    customPoses.push(
+      {
+        name: `${safeId}_1`,
+        promptHint: `EXCLUSIVE CLIENT TRICK "${action.label}" (frame 1 of 2): ${action.frame1Prompt}, strictly faithful to the real species anatomy, body isolated on solid #00FF00 with NO text, NO props frame, NO shadows`,
+      },
+      {
+        name: `${safeId}_2`,
+        promptHint: `EXCLUSIVE CLIENT TRICK "${action.label}" (frame 2 of 2): ${action.frame2Prompt}, strictly faithful to the real species anatomy, body isolated on solid #00FF00 with NO text, NO props frame, NO shadows`,
+      }
+    );
+  }
+
+  const finalPoses = [...keptBase, ...customPoses].slice(0, 12);
+
   return {
     sheet: 'tertiary',
-    title: 'ACTIONS & PERSONALITY SPRITE SHEET (Sheet 3 of 3)',
+    title: 'ACTIONS, PERSONALITY & EXCLUSIVE TRICKS SPRITE SHEET (Sheet 3 of 3)',
     cols: 4,
     rows: 3,
     aspectRatio: '4:3',
-    poses: [
-      { name: 'fall1', promptHint: 'mid-air falling pose 1, paws spread out for balance, tail fluffed' },
-      { name: 'fall2', promptHint: 'mid-air falling pose 2, paws reaching downward preparing to land safely' },
-      ...personalityPoses,
-      {
-        name: 'screen_tap1',
-        promptHint:
-          'sitting upright facing forward with one front paw raised forward in a cute patting gesture — draw ONLY the isolated pet body on solid #00FF00, NEVER draw a glass pane, screen border, diagonal reflection stripes, or rectangular frame',
-      },
-      {
-        name: 'screen_tap2',
-        promptHint:
-          'sitting upright facing forward with both cute front paws raised forward playfully and bright curious eyes — draw ONLY the isolated pet body on solid #00FF00, NEVER draw a glass pane, screen border, diagonal reflection stripes, or rectangular frame',
-      },
-      {
-        name: 'groom',
-        promptHint: 'sitting calmly lifting one front paw to groom cheek, eyes happily closed, body isolated on solid green',
-      },
-      {
-        name: 'curious',
-        promptHint: 'sitting attentively leaning slightly forward with big curious sparkling eyes and perked ears, body isolated on solid green',
-      },
-    ],
+    poses: finalPoses,
   };
-}
-
-/**
- * Returns the grid spec for any of the 3 sheets.
- * Kept backwards-compatible with getSecondarySheetGrid helper.
- */
-export function getSecondarySheetGrid(_personality?: PersonalityId): SheetGridSpec {
-  return SECONDARY_SHEET_GRID;
 }
 
 export function getSheetGridSpec(
   sheet: SpriteSheetKind,
-  personality: PersonalityId
+  personality: PersonalityId,
+  customActions?: CustomActionDef[],
+  speciesProfile?: SpeciesProfile
 ): SheetGridSpec {
-  if (sheet === 'primary') return PRIMARY_SHEET_GRID;
-  if (sheet === 'secondary') return SECONDARY_SHEET_GRID;
-  return getTertiarySheetGrid(personality);
+  if (sheet === 'primary') return getPrimarySheetGrid(speciesProfile);
+  if (sheet === 'secondary') return getSecondarySheetGrid(personality, speciesProfile);
+  return getTertiarySheetGrid(personality, customActions, speciesProfile);
 }
 
 function formatPaletteGuide(palette: PetPalette): string {
   return [
-    `Primary fur: ${palette.primary}`,
-    `Markings/secondary fur: ${palette.secondary}`,
-    `Inner ears/accents: ${palette.accent}`,
-    `Belly/chest/paws: ${palette.belly}`,
+    `Primary body color: ${palette.primary}`,
+    `Markings/secondary shade: ${palette.secondary}`,
+    `Accent details (crest/fins/highlights): ${palette.accent}`,
+    `Belly/underside: ${palette.belly}`,
     `Crisp 1px outline: ${palette.outline}`,
     `Eyes: ${palette.eyes}`,
-    `Nose: ${palette.nose}`,
-    `Collar/accessory accent: ${palette.collar}`,
-    `Coat pattern: ${palette.pattern}`,
+    `Beak/nose/mouth: ${palette.nose}`,
+    `Accessory accent: ${palette.collar}`,
+    `Surface pattern: ${palette.pattern}`,
   ].join(', ');
+}
+
+function formatVisualTraitsBlock(pet: BackendPetInput, visualTraits?: string[]): string {
+  const merged: string[] = [];
+  const seen = new Set<string>();
+
+  const add = (val: string) => {
+    const clean = val.trim();
+    if (!clean) return;
+    const key = clean.toLowerCase();
+    if (seen.has(key)) return;
+    seen.add(key);
+    merged.push(clean);
+  };
+
+  if (Array.isArray(visualTraits)) {
+    for (const t of visualTraits) {
+      if (typeof t === 'string') add(t);
+    }
+  }
+  if (Array.isArray(pet.visualTraits)) {
+    for (const t of pet.visualTraits) {
+      if (typeof t === 'string') add(t);
+    }
+  }
+  if (Array.isArray(pet.accessories)) {
+    for (const acc of pet.accessories) {
+      if (typeof acc === 'string' && acc.trim().toLowerCase() !== 'nenhum') {
+        add(acc);
+      }
+    }
+  }
+
+  if (merged.length === 0) {
+    return 'Keep 100% faithful to the reference photos (exact anatomy, colors, eyes, and markings).';
+  }
+  return merged.join('; ');
 }
 
 function formatGridInstructions(grid: SheetGridSpec): string {
@@ -187,39 +486,48 @@ function formatGridInstructions(grid: SheetGridSpec): string {
 }
 
 const CORE_STYLE_REQUIREMENTS = `MANDATORY ART DIRECTION:
-- High-detail 16-bit / 32-bit modern pixel art sprite sheet (SNES/GBA anime-cute style, Stardew Valley / modern indie quality), crisp 1px dark outline, rich 3-tone cel shading, expressive eyes with white specular highlights, faithful fur colors, ear shape, tail and exact coat markings from the reference photo.
-- Strictly FORBIDDEN: NOT chunky 8-bit Atari blocks, NO blurry anti-aliasing, NO checkerboard background, NO drop shadows, NO ground shadows, NO grid lines, NO borders, NO frames, NO text or labels inside the cells.
+- High-detail 16-bit / 32-bit modern pixel art sprite sheet (SNES/GBA anime-cute style, Stardew Valley / modern indie quality), crisp 1px dark outline, rich 3-tone cel shading, expressive eyes with white specular highlights, faithful colors, real anatomical texture (feathers, scales, shell, smooth skin, plush, or coat), silhouette, and exact markings from the reference photo.
+- Strictly FORBIDDEN: NOT chunky 8-bit Atari blocks, NO blurry anti-aliasing, NO checkerboard background, NO drop shadows, NO ground shadows, NO grid lines, NO borders, NO frames, NO text or labels inside the cells. NEVER add mammal ears, extra legs, or fur if the real species does not have them.
 - BACKGROUND & SPACING: Generous wide empty spacing between every sprite on a flat solid chroma green (#00FF00) background so NO two poses ever touch or overlap. NO grid lines, NO borders, NO frames, NO drop shadows, NO text labels.
-- ISOLATED BODY RULE (CRITICAL FOR screen_tap AND scratch POSES): Draw ONLY the pet body isolated on solid #00FF00 background (e.g. sitting upright with one front paw raised forward) — NEVER draw a glass pane, screen border, window, diagonal reflection stripes, claw marks, or rectangular frame.
-- LAYOUT & SCALE: Place each sprite cleanly inside an invisible, spacious ${PRIMARY_SHEET_GRID.cols}x${PRIMARY_SHEET_GRID.rows} arrangement with wide pure #00FF00 margins between every column and every row. Every pose must depict the EXACT SAME character at the EXACT SAME consistent body scale and proportion.`;
+- ISOLATED BODY RULE (CRITICAL FOR screen_tap AND scratch POSES): Draw ONLY the pet body isolated on solid #00FF00 background — NEVER draw a glass pane, screen border, aquarium tank, window, diagonal reflection stripes, claw marks, or rectangular frame.
+- LAYOUT & SCALE: Place each sprite cleanly inside an invisible, spacious 4x3 arrangement with wide pure #00FF00 margins between every column and every row. Every pose must depict the EXACT SAME character at the EXACT SAME consistent body scale and proportion.`;
 
 export function buildPrimarySheetPrompt(params: {
   pet: BackendPetInput;
   characterSheet: string;
   palette: PetPalette;
+  visualTraits?: string[];
+  speciesProfile?: SpeciesProfile;
 }): string {
-  const { pet, characterSheet, palette } = params;
-  const species = pet.customAnimalLabel?.trim() || pet.animalType;
+  const { pet, characterSheet, palette, visualTraits } = params;
+  const profile =
+    params.speciesProfile ||
+    pet.speciesProfile ||
+    buildDefaultSpeciesProfile(pet.animalType, pet.customAnimalLabel);
+  const grid = getPrimarySheetGrid(profile);
   const accessoriesText =
     pet.accessories && pet.accessories.length > 0 && !pet.accessories.includes('nenhum')
       ? pet.accessories.join(', ')
       : 'none';
+  const mandatoryTraitsText = formatVisualTraitsBlock(pet, visualTraits);
 
-  return `Create the ${PRIMARY_SHEET_GRID.title} (exact ${PRIMARY_SHEET_GRID.cols} columns x ${PRIMARY_SHEET_GRID.rows} rows = ${PRIMARY_SHEET_GRID.poses.length} widely separated sprites) for a custom Windows Desktop Pet based faithfully on the attached reference photo(s).
+  return `Create the ${grid.title} (exact ${grid.cols} columns x ${grid.rows} rows = ${grid.poses.length} widely separated sprites) for a custom Windows Desktop Pet based faithfully on the attached reference photo(s).
 
 ${CORE_STYLE_REQUIREMENTS}
 
-PET IDENTITY & CHARACTER SHEET:
+PET IDENTITY, REAL ANATOMY & CHARACTER SHEET:
 - Name: ${pet.name}
-- Species/Breed: ${species}
+- Species: ${profile.speciesLabel} (locomotion archetype: ${profile.locomotionType})
+- MANDATORY REAL ANATOMY (FOLLOW STRICTLY IN EVERY POSE): ${profile.anatomySummary}
 - Personality: ${pet.personality}
 - Accessories to include consistently on every pose: ${accessoriesText}
+- MANDATORY VISUAL TRAITS & ACCESSORIES (MUST APPEAR IN EVERY SINGLE POSE): ${mandatoryTraitsText}
 - Owner description: ${pet.customDescription || 'Keep faithful to the reference photos.'}
 - Multimodal Character Sheet: ${characterSheet}
 - Color Palette Guide: ${formatPaletteGuide(palette)}
 
-EXACT ${PRIMARY_SHEET_GRID.cols}x${PRIMARY_SHEET_GRID.rows} POSES (LEFT-TO-RIGHT, TOP-TO-BOTTOM, WIDE EMPTY #00FF00 GAPS, NO TEXT LABELS):
-${formatGridInstructions(PRIMARY_SHEET_GRID)}
+EXACT ${grid.cols}x${grid.rows} POSES (LEFT-TO-RIGHT, TOP-TO-BOTTOM, WIDE EMPTY #00FF00 GAPS, NO TEXT LABELS):
+${formatGridInstructions(grid)}
 
 Remember: Generous wide empty spacing between every sprite on a flat solid chroma green (#00FF00) background so NO two poses ever touch or overlap. NO grid lines, NO borders, NO frames, NO drop shadows, NO text labels.`;
 }
@@ -229,34 +537,42 @@ export function buildAnchoredSheetPrompt(params: {
   characterSheet: string;
   palette: PetPalette;
   grid: SheetGridSpec;
+  visualTraits?: string[];
+  speciesProfile?: SpeciesProfile;
 }): string {
-  const { pet, characterSheet, palette, grid } = params;
-  const species = pet.customAnimalLabel?.trim() || pet.animalType;
+  const { pet, characterSheet, palette, grid, visualTraits } = params;
+  const profile =
+    params.speciesProfile ||
+    pet.speciesProfile ||
+    buildDefaultSpeciesProfile(pet.animalType, pet.customAnimalLabel);
   const accessoriesText =
     pet.accessories && pet.accessories.length > 0 && !pet.accessories.includes('nenhum')
       ? pet.accessories.join(', ')
       : 'none';
+  const mandatoryTraitsText = formatVisualTraitsBlock(pet, visualTraits);
 
   return `Create the ${grid.title} (exact ${grid.cols} columns x ${grid.rows} rows = ${grid.poses.length} widely separated sprites) for the EXACT SAME pixel art character shown in the attached PRIMARY MASTER SPRITE SHEET reference image.
 
 VISUAL ANCHOR CONSISTENCY (CRITICAL):
-- Match the attached primary sprite sheet's exact art style, pixel density, 1px dark outline weight, head-to-body ratio, ear shape, tail shape, eyes, facial expression style, fur shades, coat markings, and accessories 100% identically.
+- Match the attached primary sprite sheet's exact art style, pixel density, 1px dark outline weight, head-to-body ratio, real species anatomy, appendages, eyes, facial expression style, colors, markings, and accessories 100% identically.
 - Do NOT redesign the character, do NOT change colors or proportions, and keep the exact same character scale across every pose.
 
 ${CORE_STYLE_REQUIREMENTS}
 
-PET IDENTITY & CHARACTER SHEET:
+PET IDENTITY, REAL ANATOMY & CHARACTER SHEET:
 - Name: ${pet.name}
-- Species/Breed: ${species}
+- Species: ${profile.speciesLabel} (locomotion archetype: ${profile.locomotionType})
+- MANDATORY REAL ANATOMY (FOLLOW STRICTLY IN EVERY POSE): ${profile.anatomySummary}
 - Personality: ${pet.personality}
 - Accessories: ${accessoriesText}
+- MANDATORY VISUAL TRAITS & ACCESSORIES (MUST APPEAR IN EVERY SINGLE POSE): ${mandatoryTraitsText}
 - Multimodal Character Sheet: ${characterSheet}
 - Color Palette Guide: ${formatPaletteGuide(palette)}
 
 EXACT ${grid.cols}x${grid.rows} POSES (LEFT-TO-RIGHT, TOP-TO-BOTTOM, WIDE EMPTY #00FF00 GAPS, NO TEXT LABELS):
 ${formatGridInstructions(grid)}
 
-Remember: Draw ONLY the pet body isolated on solid #00FF00 background — NEVER draw a glass pane, screen border, diagonal reflection stripes, or rectangular frame. Generous wide empty spacing between every sprite on pure flat #00FF00 so NO two poses ever touch or overlap.`;
+Remember: Draw ONLY the pet body isolated on solid #00FF00 background — NEVER draw a glass pane, aquarium tank, screen border, diagonal reflection stripes, or rectangular frame. Generous wide empty spacing between every sprite on pure flat #00FF00 so NO two poses ever touch or overlap.`;
 }
 
 export function buildSecondarySheetPrompt(params: {
@@ -264,6 +580,8 @@ export function buildSecondarySheetPrompt(params: {
   characterSheet: string;
   palette: PetPalette;
   grid: SheetGridSpec;
+  visualTraits?: string[];
+  speciesProfile?: SpeciesProfile;
 }): string {
   return buildAnchoredSheetPrompt(params);
 }
@@ -273,6 +591,8 @@ export function buildTertiarySheetPrompt(params: {
   characterSheet: string;
   palette: PetPalette;
   grid: SheetGridSpec;
+  visualTraits?: string[];
+  speciesProfile?: SpeciesProfile;
 }): string {
   return buildAnchoredSheetPrompt(params);
 }

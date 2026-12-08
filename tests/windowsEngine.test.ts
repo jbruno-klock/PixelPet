@@ -68,7 +68,7 @@ test('embedded C# strictly obeys C# 5.0 rules (zero C# 6+ syntax) and includes a
   }
   assert.equal(depth, 0, 'Unbalanced curly braces in embedded C#');
 
-  // Verify required native rendering, physics, personality, toys, duo, and tray/menu capabilities
+  // Verify required native rendering, 60 FPS deltaTime, pre-scaled cache, sleep, physics, personality, toys, duo, and tray/menu capabilities
   const requiredSymbols = [
     'SetProcessDPIAware',
     'UpdateLayeredWindow',
@@ -81,8 +81,20 @@ test('embedded C# strictly obeys C# 5.0 rules (zero C# 6+ syntax) and includes a
     'SetWindowPos',
     'HWND_TOPMOST',
     'DestroyIcon',
+    'Stopwatch',
+    'loopTimer.Interval = 16',
+    'dt > 0.05f',
+    'RebuildScaleBuffers',
+    'CreatePrescaledBitmap',
+    'DrawImageUnscaled',
+    'GdiCache',
+    'tickCount % 120 == 0',
     'SpriteBankHelper',
     'AdvanceDistanceSteps',
+    'sleepBreathTimer >= 0.85f',
+    'zzzTimer >= 1.5f',
+    'AnyPetSleeping()',
+    'wakeToWalk',
     'irritationMeter',
     'TriggerZoomies',
     'TriggerScreenTap',
@@ -106,6 +118,40 @@ test('embedded C# strictly obeys C# 5.0 rules (zero C# 6+ syntax) and includes a
   for (const sym of requiredSymbols) {
     assert.ok(cs.includes(sym), `Missing required Windows engine feature/symbol: ${sym}`);
   }
+
+  // Verify NEVER mutating this.Location anywhere in C# (UpdateLayeredWindow handles positioning atomically)
+  assert.ok(
+    !/this\.Location\s*=/.test(codeNoComments),
+    'Must NEVER mutate this.Location in C# (use UpdateLayeredWindow)'
+  );
+
+  // Verify this.Size is only set inside form constructors (exact 3 occurrences: BallForm, PreyForm, PetForm), never in ApplyScale or animation loop
+  const sizeAssignments = codeNoComments.match(/this\.Size\s*=/g) || [];
+  assert.equal(
+    sizeAssignments.length,
+    3,
+    'this.Size should only be set once per Form constructor (never during animation or ApplyScale)'
+  );
+
+  // Verify strict sleep2 fallback -> ALWAYS sleep1 (never idle or walk)
+  assert.ok(
+    cs.includes('map["sleep2"] = new string[] { "sleep1" };'),
+    'sleep2 fallback must map exclusively to sleep1'
+  );
+
+  // Verify "Tirar cochilo" disables followMouse and unchecks followItem
+  const napMenuIdx = cs.indexOf('"Tirar cochilo"');
+  assert.ok(napMenuIdx >= 0, 'Expected "Tirar cochilo" menu item');
+  const napMenuSlice = cs.slice(napMenuIdx, napMenuIdx + 360);
+  assert.ok(napMenuSlice.includes('followMouse = false;'), 'Tirar cochilo must disable followMouse');
+  assert.ok(napMenuSlice.includes('followItem.Checked = false;'), 'Tirar cochilo must uncheck followItem');
+
+  // Verify sleep mode wakes up through stretch before walking inside StepSimulation
+  const sleepBlockIdx = cs.indexOf('MODO COCHILO (SLEEP)');
+  assert.ok(sleepBlockIdx >= 0, 'Expected explicit StepSimulation sleep handling block');
+  const sleepBlockSlice = cs.slice(sleepBlockIdx, sleepBlockIdx + 1600);
+  assert.ok(sleepBlockSlice.includes('State = "stretch";'), 'Sleep must wake naturally through stretch');
+  assert.ok(sleepBlockSlice.includes('wakeToWalk = true;'), 'Sleep wake-up must resume walking after stretch');
 });
 
 test('normalizeWindowsPersonality maps dorminhoco to preguicoso and preserves brabo, eletrico, carinhoso', () => {
@@ -116,7 +162,7 @@ test('normalizeWindowsPersonality maps dorminhoco to preguicoso and preserves br
   assert.equal(normalizeWindowsPersonality('personalizado'), 'carinhoso');
 });
 
-test('buildOrderZipBuffer packages UTF-8 BOM + CRLF .ps1, all 4 launchers/docs, duo config, and sprites', async () => {
+test('buildOrderZipBuffer packages UTF-8 BOM + CRLF .ps1, silent Abrir-Pet.bat, all launchers/docs, duo config, and sprites', async () => {
   const order = {
     orderNumber: 'PP-2026-9999',
     packageType: 'duo' as const,
@@ -141,11 +187,16 @@ test('buildOrderZipBuffer packages UTF-8 BOM + CRLF .ps1, all 4 launchers/docs, 
 
   const runtimeCfg = buildPetRuntimeConfig(order);
   assert.equal(runtimeCfg.duoMode, true);
+  assert.equal(runtimeCfg.fps, 60);
   assert.equal(runtimeCfg.pets[0].personality, 'brabo');
   assert.equal(runtimeCfg.pets[1].personality, 'eletrico');
 
   const launchers = buildLaunchersAndReadme(order);
-  assert.ok(launchers.openBat.includes('iniciar-silencioso.vbs'));
+  assert.equal(
+    launchers.openBat,
+    '@echo off\r\nstart "" wscript.exe //nologo "%~dp0iniciar-silencioso.vbs"\r\nexit /b\r\n',
+    'Abrir-Pet.bat must launch iniciar-silencioso.vbs silently via start "" wscript.exe //nologo and exit /b with CRLF'
+  );
   assert.ok(
     launchers.silentVbs.includes(
       'powershell.exe -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -STA -File'
@@ -171,6 +222,13 @@ test('buildOrderZipBuffer packages UTF-8 BOM + CRLF .ps1, all 4 launchers/docs, 
     assert.ok(loaded.file(fname), `Expected ${fname} inside generated ZIP`);
   }
 
+  // Verify Abrir-Pet.bat inside ZIP matches silent launcher exactly
+  const openBatContent = await loaded.file('Abrir-Pet.bat')!.async('string');
+  assert.equal(
+    openBatContent,
+    '@echo off\r\nstart "" wscript.exe //nologo "%~dp0iniciar-silencioso.vbs"\r\nexit /b\r\n'
+  );
+
   // Verify PixelPetEngine.ps1 starts with UTF-8 BOM (EF BB BF) and uses CRLF strictly
   const ps1Bytes = await loaded.file('PixelPetEngine.ps1')!.async('nodebuffer');
   assert.equal(ps1Bytes[0], 0xef, 'PixelPetEngine.ps1 must start with UTF-8 BOM byte 0xEF');
@@ -188,3 +246,269 @@ test('buildOrderZipBuffer packages UTF-8 BOM + CRLF .ps1, all 4 launchers/docs, 
   assert.ok(loaded.file('sprites/pet2/idle1.png'));
   assert.ok(loaded.file('sprites/toys/ball1.png'));
 });
+
+test('customActions inject strictly C# 5.0 CustomActionRegistry, right-click submenu, 20% AI, 45% petting trigger, and custom PNGs in ZIP', async () => {
+  const order = {
+    orderNumber: 'PP-2026-CUSTOM',
+    packageType: 'individual' as const,
+    visualTraits: ['bandana vermelha no pescoço', 'ponta da cauda branca'],
+    customActions: [
+      {
+        id: 'custom1' as const,
+        label: 'Rolar no chão "feliz"',
+        frame1Prompt: 'rolling sideways on floor',
+        frame2Prompt: 'upside down mid-roll',
+        motionType: 'roll' as const,
+        reactionText: 'ROLA!',
+        triggerOnPet: true,
+      },
+      {
+        id: 'custom2' as const,
+        label: 'Deitar de barriga para cima',
+        frame1Prompt: 'lying on back showing belly',
+        frame2Prompt: 'wiggling paws belly-up',
+        motionType: 'stationary' as const,
+        reactionText: 'BARRIGUINHA!',
+        triggerOnPet: true,
+      },
+      {
+        id: 'custom3' as const,
+        label: 'Pedir petisco',
+        frame1Prompt: 'sitting up begging with paws',
+        frame2Prompt: 'hopping excitedly begging',
+        motionType: 'hop' as const,
+        reactionText: 'PETISCO!',
+        triggerOnPet: false,
+      },
+    ],
+    pets: [
+      {
+        name: 'Mostarda',
+        animalType: 'gato' as const,
+        personality: 'carinhoso' as const,
+        accessories: ['bandana'],
+        customDescription: 'Ama rolar no chão e deitar de barriga para cima',
+      },
+    ],
+    toys: ['bolinha'],
+  };
+
+  const ps1 = buildWindowsEnginePs1(order);
+  const cs = extractEmbeddedCSharp(ps1);
+  const codeNoComments = cs.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\r\n]*/g, '');
+
+  // Re-run strict C# 5.0 checks WITH populated customActions (including escaped quotes in label)
+  assert.ok(!/\?\./.test(codeNoComments));
+  assert.ok(!/\?\[/.test(codeNoComments));
+  assert.ok(!/\$@"|\$"/.test(codeNoComments));
+  assert.ok(!/\bout\s+var\b/.test(codeNoComments));
+  assert.ok(!/\bnameof\s*\(/.test(codeNoComments));
+  assert.ok(!/=>/.test(codeNoComments));
+  assert.ok(!/\?\?=/.test(codeNoComments));
+
+  // Verify CustomActionDef, CustomActionRegistry, submenu, autonomous 20%, petting 45%, motion types, and fallbacks
+  for (const snippet of [
+    'internal class CustomActionDef',
+    'internal static class CustomActionRegistry',
+    'Rolar no chão \\"feliz\\"',
+    'Deitar de barriga para cima',
+    'Pedir petisco',
+    '"custom1_1"',
+    '"custom1_2"',
+    '"custom2_1"',
+    '"custom3_2"',
+    '"Truques exclusivos de {0}"',
+    'State == "custom_action"',
+    'activeCustomAction.MotionType == "roll"',
+    'activeCustomAction.MotionType == "hop"',
+    'TriggerCustomAction(',
+    'PickPetTriggerCustomAction()',
+    'rng.Next(100) < 20',
+    'rng.Next(100) < 45',
+    'map["custom1_1"] = new string[]',
+    'map["custom3_2"] = new string[]',
+  ]) {
+    assert.ok(cs.includes(snippet), `Expected custom action C# snippet: ${snippet}`);
+  }
+
+  // Verify ZIP includes pet-config.json with visualTraits + customActions and fallback custom PNGs
+  const zipBuffer = await buildOrderZipBuffer(order);
+  const loaded = await JSZip.loadAsync(zipBuffer);
+  const cfgJson = JSON.parse(await loaded.file('pet-config.json')!.async('string'));
+  assert.equal(cfgJson.pets[0].visualTraits.length, 2);
+  assert.equal(cfgJson.pets[0].customActions.length, 3);
+  assert.equal(cfgJson.pets[0].customActions[0].id, 'custom1');
+  assert.ok(loaded.file('sprites/pet1/custom1_1.png'));
+  assert.ok(loaded.file('sprites/pet1/custom1_2.png'));
+  assert.ok(loaded.file('sprites/pet1/custom2_1.png'));
+  assert.ok(loaded.file('sprites/pet1/custom2_2.png'));
+  assert.ok(loaded.file('sprites/pet1/custom3_1.png'));
+  assert.ok(loaded.file('sprites/pet1/custom3_2.png'));
+
+  const ps1InZip = (await loaded.file('PixelPetEngine.ps1')!.async('nodebuffer'))
+    .subarray(3)
+    .toString('utf8');
+  assert.ok(ps1InZip.includes('Deitar de barriga para cima'));
+  assert.ok(ps1InZip.includes('Pedir petisco'));
+});
+
+test('universal species duo (flyer + aquatic) obeys strict C# 5.0, wires all 5 archetypes, 7 custom motionTypes, 5 toyStyles, and species menu items', async () => {
+  const order = {
+    orderNumber: 'PP-2026-UNIV',
+    packageType: 'duo' as const,
+    speciesProfile: {
+      speciesLabel: 'Calopsita Lutino',
+      locomotionType: 'flyer' as const,
+      anatomySummary: 'Yellow cockatiel with tall crest, orange cheek spots, wings and beak',
+      speedMultiplier: 1.05,
+      canJumpHigh: true,
+      toyStyle: 'seed_treat' as const,
+      toyLabelPt: 'Sementinha',
+      moveParticle: 'feathers_notes' as const,
+      sounds: { happy: 'PIU-PIU!', angry: 'KREE!', tap: 'FIIIU!', action: 'FIU-FIU!' },
+      poseOverrides: {},
+    },
+    secondarySpeciesProfile: {
+      speciesLabel: 'Peixe Betta Azul',
+      locomotionType: 'aquatic' as const,
+      anatomySummary: 'Flowing iridescent royal blue betta fish with veil tail fin',
+      speedMultiplier: 0.85,
+      canJumpHigh: false,
+      toyStyle: 'bubble_orb' as const,
+      toyLabelPt: 'Bolha Mágica',
+      moveParticle: 'bubbles' as const,
+      sounds: { happy: 'BLUB~', angry: 'SPLASH!', tap: 'GLUB!', action: 'WHOOSH!' },
+      poseOverrides: {},
+    },
+    customActions: [
+      {
+        id: 'custom1' as const,
+        label: 'Assobiar voando',
+        frame1Prompt: 'flapping wings mid-loop singing',
+        frame2Prompt: 'gliding happily with crest raised',
+        motionType: 'fly_loop' as const,
+        reactionText: 'FIU-FIU!',
+        triggerOnPet: true,
+      },
+      {
+        id: 'custom2' as const,
+        label: 'Rodopiar na água',
+        frame1Prompt: 'spinning tail gracefully',
+        frame2Prompt: 'flaring veil fins mid-spin',
+        motionType: 'float_spin' as const,
+        reactionText: 'BLUB!',
+        triggerOnPet: false,
+      },
+      {
+        id: 'custom3' as const,
+        label: 'Tremer empolgado',
+        frame1Prompt: 'shivering excitedly',
+        frame2Prompt: 'bobbing head rapidly',
+        motionType: 'tremble' as const,
+        reactionText: 'BZZZ!',
+        triggerOnPet: true,
+      },
+    ],
+    pets: [
+      {
+        name: 'Chico',
+        animalType: 'passaro' as const,
+        customAnimalLabel: 'Calopsita',
+        personality: 'eletrico' as const,
+        accessories: [],
+        customDescription: 'Calopsita amarela que ama voar e assobiar',
+      },
+      {
+        name: 'Netuno',
+        animalType: 'peixe' as const,
+        customAnimalLabel: 'Peixe Betta',
+        personality: 'carinhoso' as const,
+        accessories: [],
+        customDescription: 'Peixe betta azul nadando em bolhas',
+      },
+    ],
+    toys: ['pacote_completo'],
+  };
+
+  const ps1 = buildWindowsEnginePs1(order);
+  const cs = extractEmbeddedCSharp(ps1);
+  const codeNoComments = cs.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\r\n]*/g, '');
+
+  // Strict C# 5.0 syntax check with full universal species payload
+  assert.ok(!/\?\./.test(codeNoComments), 'Forbidden "?." in universal species C#');
+  assert.ok(!/\?\[/.test(codeNoComments), 'Forbidden "?[" in universal species C#');
+  assert.ok(!/\$@"|\$"/.test(codeNoComments), 'Forbidden string interpolation in universal species C#');
+  assert.ok(!/\bout\s+var\b/.test(codeNoComments), 'Forbidden "out var" in universal species C#');
+  assert.ok(!/\bnameof\s*\(/.test(codeNoComments), 'Forbidden "nameof()" in universal species C#');
+  assert.ok(!/=>/.test(codeNoComments), 'Forbidden "=>" in universal species C#');
+  assert.ok(!/\?\?=/.test(codeNoComments), 'Forbidden "??=" in universal species C#');
+  assert.ok(!/this\.Location\s*=/.test(codeNoComments), 'Must never mutate this.Location');
+
+  // Verify balanced braces
+  let depth = 0;
+  let inString = false;
+  let escaped = false;
+  for (let i = 0; i < codeNoComments.length; i++) {
+    const ch = codeNoComments[i];
+    if (inString) {
+      if (escaped) escaped = false;
+      else if (ch === '\\') escaped = true;
+      else if (ch === '"') inString = false;
+      continue;
+    }
+    if (ch === '"') inString = true;
+    else if (ch === '{') depth++;
+    else if (ch === '}') {
+      depth--;
+      assert.ok(depth >= 0, 'Unbalanced closing brace in universal species C#');
+    }
+  }
+  assert.equal(depth, 0, 'Unbalanced curly braces in universal species C#');
+
+  // Verify all universal archetypes, 7 custom motionTypes, 5 toyStyles, particles, sounds & menus
+  const expectedUniversalSnippets = [
+    'internal class SpeciesProfileDef',
+    'internal static class SpeciesProfileRegistry',
+    'Calopsita Lutino',
+    'Peixe Betta Azul',
+    'StepAquaticSimulation',
+    'StepFlyRoam',
+    'TriggerFlyRoam',
+    'UpdateHopCurve',
+    'SpawnBubbleParticle',
+    'SpawnMoveParticle',
+    'StepCustomActionMotion',
+    'activeCustomAction.MotionType == "roll"',
+    'activeCustomAction.MotionType == "hop"',
+    'activeCustomAction.MotionType == "dart"',
+    'activeCustomAction.MotionType == "fly_loop"',
+    'activeCustomAction.MotionType == "float_spin"',
+    'activeCustomAction.MotionType == "tremble"',
+    '"ball_yarn"',
+    '"ball_tennis"',
+    '"seed_treat"',
+    '"bubble_orb"',
+    '"insect_toy"',
+    '"Voar livremente pela tela"',
+    '"Dar um voo pela tela"',
+    '"Nadar pela tela inteira"',
+    'Sementinha',
+    'Bolha Mágica',
+    'PIU-PIU!',
+    'BLUB~',
+  ];
+  for (const snippet of expectedUniversalSnippets) {
+    assert.ok(cs.includes(snippet), `Expected universal C# snippet: ${snippet}`);
+  }
+
+  // Verify ZIP pet-config.json embeds both species profiles
+  const zipBuffer = await buildOrderZipBuffer(order);
+  const loaded = await JSZip.loadAsync(zipBuffer);
+  const cfgJson = JSON.parse(await loaded.file('pet-config.json')!.async('string'));
+  assert.equal(cfgJson.pets[0].speciesProfile.locomotionType, 'flyer');
+  assert.equal(cfgJson.pets[0].speciesProfile.toyStyle, 'seed_treat');
+  assert.equal(cfgJson.pets[1].speciesProfile.locomotionType, 'aquatic');
+  assert.equal(cfgJson.pets[1].speciesProfile.toyStyle, 'bubble_orb');
+});
+
+

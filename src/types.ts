@@ -1,6 +1,51 @@
 export type PackageType = 'individual' | 'duo';
 
-export type AnimalTypeId = 'gato' | 'cachorro' | 'coelho' | 'passaro' | 'hamster' | 'outro';
+export type AnimalTypeId =
+  | 'cachorro'
+  | 'gato'
+  | 'passaro'
+  | 'peixe'
+  | 'reptil'
+  | 'coelho'
+  | 'hamster'
+  | 'outro';
+
+export type LocomotionType = 'quadruped' | 'hopper' | 'flyer' | 'crawler' | 'aquatic';
+export type ToyStyle = 'ball_yarn' | 'ball_tennis' | 'seed_treat' | 'bubble_orb' | 'insect_toy';
+export type MoveParticleType = 'dust' | 'bubbles' | 'feathers_notes';
+
+export interface SpeciesSounds {
+  happy: string;
+  angry: string;
+  tap: string;
+  action: string;
+}
+
+export interface SpeciesPoseOverrides {
+  idle?: string;
+  walk?: string;
+  run?: string;
+  sleep?: string;
+  fall?: string;
+  screenTap?: string;
+  stretch?: string;
+  happy?: string;
+  hiss?: string;
+  jump?: string;
+}
+
+export interface SpeciesProfile {
+  speciesLabel: string;
+  locomotionType: LocomotionType;
+  anatomySummary: string;
+  speedMultiplier: number;
+  canJumpHigh: boolean;
+  toyStyle: ToyStyle;
+  toyLabelPt: string;
+  moveParticle: MoveParticleType;
+  sounds: SpeciesSounds;
+  poseOverrides: SpeciesPoseOverrides;
+}
 
 export type PersonalityId =
   | 'carinhoso'
@@ -141,6 +186,25 @@ export interface RawSpriteSheetPreview {
   detectedBgHex?: string;
 }
 
+export type CustomActionMotionType =
+  | 'stationary'
+  | 'roll'
+  | 'hop'
+  | 'dart'
+  | 'fly_loop'
+  | 'float_spin'
+  | 'tremble';
+
+export interface CustomActionDef {
+  id: 'custom1' | 'custom2' | 'custom3';
+  label: string;
+  frame1Prompt: string;
+  frame2Prompt: string;
+  motionType: CustomActionMotionType;
+  reactionText: string;
+  triggerOnPet: boolean;
+}
+
 export interface Order {
   id: string;
   orderNumber: string;
@@ -161,6 +225,12 @@ export interface Order {
   pixDiscountAmount: number;
   totalAmount: number;
   characterSheet?: string;
+  speciesProfile?: SpeciesProfile;
+  secondarySpeciesProfile?: SpeciesProfile;
+  visualTraits?: string[];
+  customActions?: CustomActionDef[];
+  secondaryVisualTraits?: string[];
+  secondaryCustomActions?: CustomActionDef[];
   palette?: PetPalette;
   secondaryPalette?: PetPalette;
   generatedSprites?: {

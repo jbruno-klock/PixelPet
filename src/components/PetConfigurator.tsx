@@ -302,10 +302,6 @@ export function PetConfigurator({
         setStepError('Informe o nome do seu pet para exibir na bandeja do Windows.');
         return false;
       }
-      if (pet1.animalType === 'outro' && !pet1.customAnimalLabel?.trim()) {
-        setStepError('Especifique o tipo de animal no campo "Outro".');
-        return false;
-      }
       if (packageType === 'duo' && !pet2.name.trim()) {
         setActivePetIdx(1);
         setStepError('Informe também o nome do segundo pet.');
@@ -722,17 +718,25 @@ export function PetConfigurator({
                   })}
                 </div>
                 {currentPet.animalType === 'outro' && (
-                  <input
-                    type="text"
-                    maxLength={50}
-                    aria-label="Qual espécie de animal"
-                    value={currentPet.customAnimalLabel || ''}
-                    onChange={(e) =>
-                      setCurrentPet((prev) => ({ ...prev, customAnimalLabel: e.target.value }))
-                    }
-                    placeholder="Informe a espécie (ex.: Calopsita, Porquinho-da-índia, Furão...)"
-                    className="mt-3 w-full px-3.5 py-2.5 text-sm border border-[#D0D5DD] rounded-lg focus:outline-none focus:border-[#2563EB]"
-                  />
+                  <div className="mt-3">
+                    <label
+                      htmlFor="pet-custom-species"
+                      className="block text-xs font-medium text-[#525866] mb-1"
+                    >
+                      Descreva a espécie (opcional — deixe em branco para a IA detectar automaticamente pela foto)
+                    </label>
+                    <input
+                      id="pet-custom-species"
+                      type="text"
+                      maxLength={60}
+                      value={currentPet.customAnimalLabel || ''}
+                      onChange={(e) =>
+                        setCurrentPet((prev) => ({ ...prev, customAnimalLabel: e.target.value }))
+                      }
+                      placeholder="Ex.: Calopsita, Peixe Betta, Axolote, Cobra, Tartaruga, Sapo, Pelúcia..."
+                      className="w-full px-3.5 py-2.5 text-sm border border-[#D0D5DD] rounded-lg focus:outline-none focus:border-[#2563EB]"
+                    />
+                  </div>
                 )}
               </div>
 
@@ -823,19 +827,22 @@ export function PetConfigurator({
                   htmlFor="pet-custom-desc"
                   className="block text-sm font-medium text-[#111318] mb-1.5"
                 >
-                  Descrição livre, manias ou marcas especiais (opcional)
+                  Comportamentos exclusivos, manias ou marcas especiais (opcional)
                 </label>
                 <textarea
                   id="pet-custom-desc"
                   rows={3}
-                  maxLength={400}
+                  maxLength={500}
                   value={currentPet.customDescription}
                   onChange={(e) =>
                     setCurrentPet((prev) => ({ ...prev, customDescription: e.target.value }))
                   }
-                  placeholder="Ex.: tem uma mancha em forma de coração nas costas, adora perseguir o mouse, é ciumento e dorme de barriga para cima."
+                  placeholder="Ex.: cantar levantando a crista, dar um rasante voando, soltar bolhas girando, entrar no casco, rolar no chão, deitar de barriga para cima, chacoalhar penas/cauda ou mancha especial..."
                   className="w-full px-3.5 py-2.5 text-sm border border-[#D0D5DD] rounded-lg focus:outline-none focus:border-[#2563EB]"
                 />
+                <p className="text-xs text-[#525866] mt-1.5">
+                  A IA detecta automaticamente a espécie, a anatomia real e até 3 truques exclusivos descritos acima para gerar sprites e animações sob medida.
+                </p>
               </div>
             </div>
           )}

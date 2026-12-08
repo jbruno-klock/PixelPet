@@ -1,20 +1,37 @@
-import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
+import { GoogleGenAI, Type } from '@google/genai';
 import {
   DEFAULT_PALETTES,
   SECONDARY_DUO_PALETTE,
   parseRequestBody,
+  sanitizeCustomActions,
   sanitizePalette,
+  sanitizeSpeciesProfile,
+  sanitizeVisualTraits,
 } from '../_lib/defaults.js';
 import {
   callGeminiWithRetryAndFallback,
   formatPipelineErrorResponse,
 } from '../_lib/geminiRetry.js';
-import type { AnimalTypeId, ApiRequest, ApiResponse, PetPalette } from '../_lib/types.js';
+import type {
+  AnimalTypeId,
+  ApiRequest,
+  ApiResponse,
+  CustomActionDef,
+  PetPalette,
+  SpeciesProfile,
+} from '../_lib/types.js';
 
 const ALLOWED_IMAGE_MIMES = new Set(['image/jpeg', 'image/png', 'image/webp']);
 const ANALYZE_STAGE = 'Análise multimodal das fotos';
-const ANALYZE_PRIMARY_MODEL = 'gemini-4-hydrogen';
-const ANALYZE_FALLBACK_MODEL = 'gemini-3.1-flash-lite';
+const DEFAULT_ANALYZE_MODEL_CHAIN = ['gemini-2.5-flash', 'gemini-2.5-flash-lite'] as const;
+
+export function getAnalyzeModelFallbackChain(): string[] {
+  const custom = (process.env.GEMINI_ANALYZE_MODEL || '').trim();
+  const ordered = custom
+    ? [custom, ...DEFAULT_ANALYZE_MODEL_CHAIN]
+    : [...DEFAULT_ANALYZE_MODEL_CHAIN];
+  return Array.from(new Set(ordered));
+}
 
 function getGeminiClient(): GoogleGenAI | null {
   const apiKey = (process.env.GEMINI_API_KEY || '').trim();
@@ -45,19 +62,26 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
     return;
   }
 
+  const modelChain = getAnalyzeModelFallbackChain();
+
   try {
     const parsedBody = parseRequestBody(req.body);
-    const { pets, packageType, photos } = parsedBody as {
+    const { pets, packageType, photos, toys, orderNotes } = parsedBody as {
       packageType?: 'individual' | 'duo';
       pets?: Array<{
         name: string;
         animalType: AnimalTypeId;
         customAnimalLabel?: string;
+        size?: string;
         accessories?: string[];
         personality?: string;
         customDescription?: string;
+        customBehaviors?: string[];
+        notes?: string;
       }>;
       photos?: Array<{ mimeType: string; base64: string }>;
+      toys?: string[];
+      orderNotes?: string;
     };
 
     if (!Array.isArray(pets) || pets.length === 0 || pets.length > 2) {
@@ -71,7 +95,7 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
         error:
           'Chave GEMINI_API_KEY não configurada no servidor. Configure GEMINI_API_KEY nas variáveis de ambiente da Vercel ou do servidor.',
         stage: ANALYZE_STAGE,
-        model: ANALYZE_PRIMARY_MODEL,
+        model: modelChain[0],
         retryable: false,
       });
       return;
@@ -102,45 +126,92 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
     }
 
     const petSummary = pets
-      .map(
-        (p, idx) =>
-          `Pet ${idx + 1}: Nome="${String(p.name || 'Pet').slice(0, 60)}", Espécie="${
-            p.customAnimalLabel || p.animalType
-          }", Personalidade="${p.personality || 'carinhoso'}", Acessórios="${(
-            p.accessories || []
-          ).join(', ')}", Descrição="${String(p.customDescription || '').slice(0, 400)}"`
-      )
+      .map((p, idx) => {
+        const behaviors = Array.isArray(p.customBehaviors) ? p.customBehaviors.join(', ') : '';
+        const extraNotes = [p.customDescription, p.notes]
+          .filter((v) => typeof v === 'string' && v.trim().length > 0)
+          .join(' | ');
+        const speciesText =
+          p.customAnimalLabel?.trim() ||
+          (p.animalType === 'outro' ? 'Detectar automaticamente pela foto' : p.animalType);
+        return `Pet ${idx + 1}: Nome="${String(p.name || 'Pet').slice(0, 60)}", Espécie informada="${speciesText}", Porte="${
+          p.size || 'medio'
+        }", Personalidade="${p.personality || 'carinhoso'}", Acessórios marcados="${(
+          p.accessories || []
+        ).join(', ')}", Comportamentos marcados="${behaviors}", Observações livres e manias="${extraNotes.slice(
+          0,
+          600
+        )}"`;
+      })
       .join('\n');
 
+    const toysLine =
+      Array.isArray(toys) && toys.length > 0 ? `Brinquedos do pedido: ${toys.join(', ')}.` : '';
+    const extraOrderNotes =
+      typeof orderNotes === 'string' && orderNotes.trim()
+        ? `Observações gerais do pedido: ${orderNotes.trim().slice(0, 300)}.`
+        : '';
+
     safeParts.push({
-      text: `Você é um diretor de arte especializado em Pixel Art 16-bit/32-bit para Desktop Pets de Windows.
-Analise cuidadosamente as fotos enviadas (se houver) e as informações abaixo para gerar um Character Sheet técnico em português do Brasil e paletas hexadecimais fiéis ao animal real.
+      text: `Você é um diretor de arte, biólogo de animação e designer de comportamento especializado em Pixel Art 16-bit/32-bit para Desktop Pets de Windows que suportam QUALQUER espécie de animal (mamíferos, aves/voadores, peixes/aquáticos, répteis/rastejadores, anfíbios/saltadores, exóticos ou até pelúcias/personagens).
+Analise cuidadosamente TODAS as fotos enviadas (se houver) e TODOS os campos do pedido abaixo.
 Pacote: ${packageType === 'duo' ? 'Dupla (2 pets)' : 'Individual (1 pet)'}.
 ${petSummary}
+${toysLine}
+${extraOrderNotes}
 
-Retorne estritamente JSON no schema especificado, com cores hexadecimais reais (#RRGGBB) compatíveis com contorno escuro (#1E1B18 ou semelhante) e fundo transparente.`,
+INSTRUÇÕES OBRIGATÓRIAS:
+1. "characterSheet": descrição técnica visual completa em português do Brasil (3 a 5 frases) capturando a anatomia REAL do ser na foto (penas, crista, bico, escamas, casco, barbatanas, pelagem, brânquias ou tecido de pelúcia), cores, marcas, olhos e acessórios. NUNCA presuma pelos, 4 patas ou orelhas pontudas se o animal da foto não tiver.
+2. "palette" (e "secondaryPalette" se Dupla): cores hexadecimais reais (#RRGGBB) fiéis às fotos e contorno escuro (#1E1B18 ou semelhante).
+3. "speciesProfile" (e "secondarySpeciesProfile" se Dupla): perfil biomecânico e anatômico completo da espécie detectada na foto/texto:
+   - "speciesLabel": nome amigável curto em português (ex.: "Calopsita", "Peixe Betta", "Axolote", "Tartaruga", "Cobra", "Coelho", "Cachorro", "Gato", "Coruja").
+   - "locomotionType": um entre "quadruped" | "hopper" | "flyer" | "crawler" | "aquatic".
+   - "anatomySummary": descrição fiel em INGLÊS da anatomia real do animal na foto (ex.: feathers, yellow crest, curved beak, 2 small bird feet, folded/spread wings for a cockatiel; iridescent scales and long flowing dorsal/tail fins, NO legs/fur for a betta fish; hard domed shell and short sturdy feet for a turtle; long limbless scaled body for a snake). SEMPRE deixe claro o que o animal TEM e o que NÃO TEM se não for mamífero quadrúpede.
+   - "speedMultiplier": número entre 0.35 (tartaruga/caracol) e 1.35 (ave/esquilo).
+   - "canJumpHigh": false para tartaruga, caracol, cobra, peixe/aquático; true para os demais.
+   - "toyStyle": um entre "ball_yarn" | "ball_tennis" | "seed_treat" | "bubble_orb" | "insect_toy".
+   - "toyLabelPt": rótulo curto em português para o brinquedo no menu (ex.: "Jogar semente / petisco", "Soltar bolhas de ar", "Soltar inseto", "Jogar bolinha").
+   - "moveParticle": "dust" (terrestres) | "bubbles" (aquáticos) | "feathers_notes" (voadores/aves).
+   - "sounds": objeto com textos curtos naturais da espécie para partículas flutuantes:
+     * "happy" (ex.: "PIU! ♪", "BLUB! ♥", "PURR! ♥", "AU! ♥", "BOING! ♥")
+     * "angry" (ex.: "KRAK!", "SPLASH!", "SZZZ!", "HISS!", "GRRR!")
+     * "tap" (ex.: "BIC BIC!", "BLUB!", "TOC TOC!", "PAT PAT!")
+     * "action" (ex.: "WOOSH!", "BOING!", "SPLASH!", "SNAP!", "POW!")
+   - "poseOverrides": instruções curtas em INGLÊS adaptando cada grupo de poses para aquela espécie (idle, walk, run, sleep, fall, screenTap, stretch, happy, hiss, jump) mantendo os MESMOS nomes de slots (ex.: para flyer: walk = hopping/stepping perched, run = full wing-flap flying cycle, fall = gliding with wings open, screenTap = facing forward pecking curiously with NO glass; para aquatic: walk = gentle swimming fin strokes, run = fast darting swim, sleep = floating calmly with eyes closed, screenTap = facing viewer pressing mouth softly with NO glass; para crawler: walk = slithering/crawling low to ground, sleep = coiled up or tucked inside shell).
+4. "visualTraits" (e "secondaryVisualTraits" se Dupla): lista de detalhes físicos e acessórios obrigatórios (ex.: "crista amarela arrepiada", "bandana vermelha", "mancha branca na nadadeira") que DEVEM aparecer em TODAS as 3 folhas de sprites.
+5. "customActions" (e "secondaryCustomActions" se Dupla): array com ATÉ 3 comportamentos/truques exclusivos extraídos do que o cliente escreveu ou marcou (ou array vazio [] se não pediu nenhum truque específico).
+   Cada item DEVE conter:
+   - "id": "custom1", "custom2" ou "custom3"
+   - "label": nome curto em português para o menu (ex.: "Cantar levantando a crista", "Entrar no casco", "Soltar bolhas girando", "Rolar no chão")
+   - "frame1Prompt" e "frame2Prompt": descrições visuais precisas em INGLÊS respeitando a anatomia real do animal para 2 quadros em pixel art 16-bit sobre fundo #00FF00 puro (sem texto/moldura/vidro).
+   - "motionType": escolha o mais adequado entre os 7 tipos:
+     * "stationary" (parado alternando 2 quadros — cantar, entrar no casco, barriga para cima, dar patinha)
+     * "roll" (rolando/deslizando na horizontal)
+     * "hop" (pulinhos animados)
+     * "dart" (arrancada rápida horizontal — bote, mergulho, corrida curta)
+     * "fly_loop" (voo em arco/círculo pela tela e pouso — ideal para aves ou truques aéreos)
+     * "float_spin" (flutuar girando/ondulando com bolhas ou estrelas — ideal para aquáticos/mágicos)
+     * "tremble" (balançar/vibrar rápido no lugar — chacoalhar penas/pelo, balançar cauda/chocalho)
+   - "reactionText": texto curto flutuante (ex.: "♪ FIU FIU!", "BLUB!", "ROLA!", "SNAP!", "♥").
+   - "triggerOnPet": true se fizer sentido disparar também ao fazer carinho, senão false.
+
+Retorne estritamente JSON no schema especificado.`,
     });
 
     const paletteSchema = {
       type: Type.OBJECT,
       properties: {
-        primary: { type: Type.STRING, description: 'Cor principal da pelagem em #RRGGBB' },
-        secondary: {
-          type: Type.STRING,
-          description: 'Cor de manchas/listras/sombras em #RRGGBB',
-        },
-        accent: {
-          type: Type.STRING,
-          description: 'Cor de destaque interno das orelhas/detalhes em #RRGGBB',
-        },
-        belly: { type: Type.STRING, description: 'Cor da barriga/focinho/patinhas em #RRGGBB' },
+        primary: { type: Type.STRING, description: 'Cor principal do corpo/penas/escamas/pelagem em #RRGGBB' },
+        secondary: { type: Type.STRING, description: 'Cor de manchas/listras/sombras em #RRGGBB' },
+        accent: { type: Type.STRING, description: 'Cor de destaque (crista/barbatanas/detalhes) em #RRGGBB' },
+        belly: { type: Type.STRING, description: 'Cor da barriga/peito/ventre em #RRGGBB' },
         outline: { type: Type.STRING, description: 'Contorno pixel art escuro em #RRGGBB' },
         eyes: { type: Type.STRING, description: 'Cor dos olhos em #RRGGBB' },
-        nose: { type: Type.STRING, description: 'Cor do focinho/bico em #RRGGBB' },
+        nose: { type: Type.STRING, description: 'Cor do bico/focinho/boca em #RRGGBB' },
         collar: { type: Type.STRING, description: 'Cor da coleira ou acessório em #RRGGBB' },
         pattern: {
           type: Type.STRING,
-          description: 'Padrão da pelagem: solid, tabby, spotted, tuxedo ou calico',
+          description: 'Padrão visual: solid, tabby, spotted, tuxedo ou calico',
         },
       },
       required: [
@@ -156,62 +227,192 @@ Retorne estritamente JSON no schema especificado, com cores hexadecimais reais (
       ],
     };
 
+    const speciesProfileSchema = {
+      type: Type.OBJECT,
+      properties: {
+        speciesLabel: { type: Type.STRING, description: 'Nome amigável em português (ex.: Calopsita, Peixe Betta, Tartaruga)' },
+        locomotionType: {
+          type: Type.STRING,
+          description: 'Um entre: quadruped, hopper, flyer, crawler, aquatic',
+        },
+        anatomySummary: {
+          type: Type.STRING,
+          description: 'Descrição fiel em inglês da anatomia real na foto (sem presumir pelo/4 patas se não tiver)',
+        },
+        speedMultiplier: {
+          type: Type.NUMBER,
+          description: 'Multiplicador de velocidade entre 0.35 (tartaruga/caracol) e 1.35 (ave/esquilo)',
+        },
+        canJumpHigh: {
+          type: Type.BOOLEAN,
+          description: 'false para tartaruga, caracol, cobra, peixe; true para os demais',
+        },
+        toyStyle: {
+          type: Type.STRING,
+          description: 'Um entre: ball_yarn, ball_tennis, seed_treat, bubble_orb, insect_toy',
+        },
+        toyLabelPt: {
+          type: Type.STRING,
+          description: 'Texto do brinquedo no menu em português (ex.: Jogar semente / petisco)',
+        },
+        moveParticle: {
+          type: Type.STRING,
+          description: 'Um entre: dust, bubbles, feathers_notes',
+        },
+        sounds: {
+          type: Type.OBJECT,
+          properties: {
+            happy: { type: Type.STRING },
+            angry: { type: Type.STRING },
+            tap: { type: Type.STRING },
+            action: { type: Type.STRING },
+          },
+          required: ['happy', 'angry', 'tap', 'action'],
+        },
+        poseOverrides: {
+          type: Type.OBJECT,
+          properties: {
+            idle: { type: Type.STRING },
+            walk: { type: Type.STRING },
+            run: { type: Type.STRING },
+            sleep: { type: Type.STRING },
+            fall: { type: Type.STRING },
+            screenTap: { type: Type.STRING },
+            stretch: { type: Type.STRING },
+            happy: { type: Type.STRING },
+            hiss: { type: Type.STRING },
+            jump: { type: Type.STRING },
+          },
+        },
+      },
+      required: [
+        'speciesLabel',
+        'locomotionType',
+        'anatomySummary',
+        'speedMultiplier',
+        'canJumpHigh',
+        'toyStyle',
+        'toyLabelPt',
+        'moveParticle',
+        'sounds',
+        'poseOverrides',
+      ],
+    };
+
+    const customActionSchema = {
+      type: Type.OBJECT,
+      properties: {
+        id: {
+          type: Type.STRING,
+          description: 'Identificador sequencial: custom1, custom2 ou custom3',
+        },
+        label: {
+          type: Type.STRING,
+          description: 'Nome curto em português para o menu do pet',
+        },
+        frame1Prompt: {
+          type: Type.STRING,
+          description: 'Descrição visual detalhada em inglês do Quadro 1 respeitando a anatomia real do animal',
+        },
+        frame2Prompt: {
+          type: Type.STRING,
+          description: 'Descrição visual detalhada em inglês do Quadro 2 respeitando a anatomia real do animal',
+        },
+        motionType: {
+          type: Type.STRING,
+          description: 'Um entre: stationary, roll, hop, dart, fly_loop, float_spin, tremble',
+        },
+        reactionText: {
+          type: Type.STRING,
+          description: 'Texto curto flutuante exibido durante a ação',
+        },
+        triggerOnPet: {
+          type: Type.BOOLEAN,
+          description: 'true se deve poder ser disparado também ao fazer carinho',
+        },
+      },
+      required: [
+        'id',
+        'label',
+        'frame1Prompt',
+        'frame2Prompt',
+        'motionType',
+        'reactionText',
+        'triggerOnPet',
+      ],
+    };
+
     const responseSchema = {
       type: Type.OBJECT,
       properties: {
         characterSheet: {
           type: Type.STRING,
           description:
-            'Especificação visual completa em português descrevendo pelagem, cores, manchas, orelhas, olhos, acessórios e diretrizes de animação (3 a 5 frases).',
+            'Especificação visual completa em português descrevendo anatomia real, cores, marcas, olhos, acessórios e diretrizes de animação (3 a 5 frases).',
         },
         palette: paletteSchema,
         secondaryPalette: paletteSchema,
+        speciesProfile: speciesProfileSchema,
+        secondarySpeciesProfile: speciesProfileSchema,
+        visualTraits: {
+          type: Type.ARRAY,
+          items: { type: Type.STRING },
+          description:
+            'Lista de detalhes físicos e acessórios obrigatórios do Pet 1 que devem aparecer em todas as 3 folhas.',
+        },
+        customActions: {
+          type: Type.ARRAY,
+          items: customActionSchema,
+          description:
+            'Até 3 truques/comportamentos exclusivos pedidos pelo cliente para o Pet 1 (ou array vazio).',
+        },
+        secondaryVisualTraits: {
+          type: Type.ARRAY,
+          items: { type: Type.STRING },
+          description:
+            'Lista de detalhes físicos e acessórios obrigatórios do Pet 2 (somente em pacote Dupla).',
+        },
+        secondaryCustomActions: {
+          type: Type.ARRAY,
+          items: customActionSchema,
+          description:
+            'Até 3 truques/comportamentos exclusivos do Pet 2 (somente em pacote Dupla).',
+        },
       },
-      required: ['characterSheet', 'palette'],
+      required: ['characterSheet', 'palette', 'speciesProfile', 'visualTraits', 'customActions'],
     };
 
+    const candidates = modelChain.map((modelName) => ({
+      model: modelName,
+      execute: (model: string) =>
+        ai.models.generateContent({
+          model,
+          contents: { parts: safeParts },
+          config: {
+            responseMimeType: 'application/json',
+            responseSchema,
+          },
+        }),
+    }));
+
     const { result: response, modelUsed, usedFallback } =
-      await callGeminiWithRetryAndFallback(
-        [
-          {
-            model: ANALYZE_PRIMARY_MODEL,
-            execute: (model) =>
-              ai.models.generateContent({
-                model,
-                contents: { parts: safeParts },
-                config: {
-                  thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-                  responseMimeType: 'application/json',
-                  responseSchema,
-                },
-              }),
-          },
-          {
-            model: ANALYZE_FALLBACK_MODEL,
-            execute: (model) =>
-              ai.models.generateContent({
-                model,
-                contents: { parts: safeParts },
-                config: {
-                  thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL },
-                  responseMimeType: 'application/json',
-                  responseSchema,
-                },
-              }),
-          },
-        ],
-        {
-          stage: ANALYZE_STAGE,
-          maxAttemptsPerModel: 3,
-          backoffMs: [2000, 4000],
-        }
-      );
+      await callGeminiWithRetryAndFallback(candidates, {
+        stage: ANALYZE_STAGE,
+        maxAttemptsPerModel: 3,
+        backoffMs: [2000, 4000],
+      });
 
     const rawText = (response.text || '{}').trim();
     const parsed = JSON.parse(rawText) as {
       characterSheet?: string;
       palette?: Partial<PetPalette>;
       secondaryPalette?: Partial<PetPalette>;
+      speciesProfile?: Partial<SpeciesProfile>;
+      secondarySpeciesProfile?: Partial<SpeciesProfile>;
+      visualTraits?: string[];
+      customActions?: CustomActionDef[];
+      secondaryVisualTraits?: string[];
+      secondaryCustomActions?: CustomActionDef[];
     };
 
     const fallback1 = DEFAULT_PALETTES[pets[0].animalType] || DEFAULT_PALETTES.gato;
@@ -219,26 +420,53 @@ Retorne estritamente JSON no schema especificado, com cores hexadecimais reais (
       ? DEFAULT_PALETTES[pets[1].animalType] || SECONDARY_DUO_PALETTE
       : SECONDARY_DUO_PALETTE;
 
+    const speciesProfile = sanitizeSpeciesProfile(
+      parsed.speciesProfile,
+      pets[0].animalType,
+      pets[0].customAnimalLabel
+    );
+    const secondarySpeciesProfile =
+      packageType === 'duo' && pets[1]
+        ? sanitizeSpeciesProfile(
+            parsed.secondarySpeciesProfile,
+            pets[1].animalType,
+            pets[1].customAnimalLabel
+          )
+        : undefined;
+
+    const visualTraits = sanitizeVisualTraits(parsed.visualTraits, pets[0].accessories);
+    const customActions = sanitizeCustomActions(parsed.customActions);
+    const secondaryVisualTraits =
+      packageType === 'duo' && pets[1]
+        ? sanitizeVisualTraits(parsed.secondaryVisualTraits, pets[1].accessories)
+        : undefined;
+    const secondaryCustomActions =
+      packageType === 'duo' && pets[1]
+        ? sanitizeCustomActions(parsed.secondaryCustomActions)
+        : undefined;
+
     res.status(200).json({
       model: modelUsed,
       usedFallback,
       characterSheet:
         typeof parsed.characterSheet === 'string' && parsed.characterSheet.trim().length > 0
           ? parsed.characterSheet.trim().slice(0, 3500)
-          : `Folha de personagem Pixel Art 16-bit gerada para ${pets[0].name} com contorno escuro limpo para fundos escuros e 35 animações base alinhadas pela base.`,
+          : `Folha de personagem Pixel Art 16-bit gerada para ${pets[0].name} (${speciesProfile.speciesLabel}) com contorno escuro limpo para fundos escuros e animações adaptadas à espécie.`,
       palette: sanitizePalette(parsed.palette, fallback1),
       secondaryPalette:
         packageType === 'duo'
           ? sanitizePalette(parsed.secondaryPalette, fallback2)
           : undefined,
+      speciesProfile,
+      secondarySpeciesProfile,
+      visualTraits,
+      customActions,
+      secondaryVisualTraits,
+      secondaryCustomActions,
     });
   } catch (error) {
     console.error('Gemini pipeline analyze error:', error);
-    const formatted = formatPipelineErrorResponse(
-      error,
-      ANALYZE_STAGE,
-      ANALYZE_PRIMARY_MODEL
-    );
+    const formatted = formatPipelineErrorResponse(error, ANALYZE_STAGE, modelChain[0]);
     res.status(formatted.statusCode).json(formatted.payload);
   }
 }

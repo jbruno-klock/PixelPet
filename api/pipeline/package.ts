@@ -170,6 +170,14 @@ export async function buildOrderZipBuffer(order: BackendOrderInput): Promise<Buf
       const frame = buildPetSpriteFrame(pet1.animalType, palette1, pose, pet1.accessories || []);
       pet1Folder?.file(`${pose}.png`, renderFrameToPngBuffer(frame, 4));
     }
+    const customActions1 = order.pets[0]?.customActions ?? order.customActions ?? [];
+    for (let i = 0; i < customActions1.length && i < 3; i++) {
+      const cid = customActions1[i].id || `custom${i + 1}`;
+      const f1 = buildPetSpriteFrame(pet1.animalType, palette1, 'happy1', pet1.accessories || []);
+      const f2 = buildPetSpriteFrame(pet1.animalType, palette1, 'happy2', pet1.accessories || []);
+      pet1Folder?.file(`${cid}_1.png`, renderFrameToPngBuffer(f1, 4));
+      pet1Folder?.file(`${cid}_2.png`, renderFrameToPngBuffer(f2, 4));
+    }
     const iconFrame = buildPetSpriteFrame(
       pet1.animalType,
       palette1,
@@ -207,6 +215,14 @@ export async function buildOrderZipBuffer(order: BackendOrderInput): Promise<Buf
         );
         pet2Folder?.file(`${pose}.png`, renderFrameToPngBuffer(frame, 4));
       }
+      const customActions2 = order.pets[1]?.customActions ?? order.secondaryCustomActions ?? [];
+      for (let i = 0; i < customActions2.length && i < 3; i++) {
+        const cid = customActions2[i].id || `custom${i + 1}`;
+        const f1 = buildPetSpriteFrame(pet2.animalType, palette2, 'happy1', pet2.accessories || []);
+        const f2 = buildPetSpriteFrame(pet2.animalType, palette2, 'happy2', pet2.accessories || []);
+        pet2Folder?.file(`${cid}_1.png`, renderFrameToPngBuffer(f1, 4));
+        pet2Folder?.file(`${cid}_2.png`, renderFrameToPngBuffer(f2, 4));
+      }
     }
   }
 
@@ -232,7 +248,7 @@ export async function buildOrderZipBuffer(order: BackendOrderInput): Promise<Buf
   // Parameterized Windows config + Native C# 5.0 Engine (UTF-8 BOM + CRLF) + Launchers + Docs
   const runtimeConfig = buildPetRuntimeConfig(order);
   zip.file('pet-config.json', JSON.stringify(runtimeConfig, null, 2));
-  zip.file('PixelPetEngine.ps1', encodeUtf8BomCrlf(buildWindowsEnginePs1()));
+  zip.file('PixelPetEngine.ps1', encodeUtf8BomCrlf(buildWindowsEnginePs1(order)));
 
   const { openBat, silentVbs, diagnosticoBat, readme } = buildLaunchersAndReadme(order);
   zip.file('Abrir-Pet.bat', Buffer.from(openBat, 'utf8'));
