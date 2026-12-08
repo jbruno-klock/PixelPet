@@ -10,8 +10,9 @@ export const TARGET_FRAME_WIDTH = 220;
 export const TARGET_FRAME_HEIGHT = 180;
 export const TARGET_BOTTOM_Y = 176;
 export const MIN_SPRITE_FILL_WIDTH = 160;
-export const MAX_SPRITE_FILL_WIDTH = 196;
-export const MAX_SPRITE_FILL_HEIGHT = 158;
+export const MAX_SPRITE_FILL_WIDTH = 188;
+export const MAX_SPRITE_FILL_HEIGHT = 152;
+export const DEFAULT_ISLAND_DILATION_PX = 5;
 
 export interface RgbaImage {
   width: number;
@@ -42,6 +43,15 @@ export interface DetectedBackground {
   hex: string;
 }
 
+export interface DetectedIsland extends BoundingBox {
+  id: number;
+  fgPixels: number;
+  bboxArea: number;
+  centerX: number;
+  centerY: number;
+  memberIds: number[];
+}
+
 function clampByte(v: number): number {
   return v < 0 ? 0 : v > 255 ? 255 : Math.round(v);
 }
@@ -49,6 +59,22 @@ function clampByte(v: number): number {
 function rgbToHex(c: RgbColor): string {
   const toHex = (n: number) => clampByte(n).toString(16).padStart(2, '0').toUpperCase();
   return `#${toHex(c.r)}${toHex(c.g)}${toHex(c.b)}`;
+}
+
+function median(values: number[]): number {
+  if (values.length === 0) return 0;
+  const sorted = [...values].sort((a, b) => a - b);
+  const mid = Math.floor(sorted.length / 2);
+  return sorted.length % 2 === 0
+    ? (sorted[mid - 1] + sorted[mid]) / 2
+    : sorted[mid];
+}
+
+function mean(values: number[]): number {
+  if (values.length === 0) return 0;
+  let sum = 0;
+  for (const v of values) sum += v;
+  return sum / values.length;
 }
 
 /**
@@ -88,34 +114,47 @@ export function encodeRgbaToPngBuffer(img: RgbaImage): Buffer {
 }
 
 /**
- * Samples the 4 outer border edges of a cell to identify the exact solid chroma key background.
+ * Samples the 4 outer border edges & corners of an image to identify the dominant chroma key background.
  */
 export function detectCellBackground(img: RgbaImage): DetectedBackground {
   const { width, height, data } = img;
   const samples: RgbColor[] = [];
 
   const pushSample = (x: number, y: number) => {
+    if (x < 0 || x >= width || y < 0 || y >= height) return;
     const idx = (y * width + x) << 2;
     if (data[idx + 3] < 30) return;
     samples.push({ r: data[idx], g: data[idx + 1], b: data[idx + 2] });
   };
 
-  const stepX = Math.max(1, Math.floor(width / 24));
-  const stepY = Math.max(1, Math.floor(height / 24));
+  // Corners weighted heavily
+  for (let d = 0; d < 6; d++) {
+    pushSample(d, d);
+    pushSample(width - 1 - d, d);
+    pushSample(d, height - 1 - d);
+    pushSample(width - 1 - d, height - 1 - d);
+  }
+
+  const stepX = Math.max(1, Math.floor(width / 48));
+  const stepY = Math.max(1, Math.floor(height / 48));
   for (let x = 0; x < width; x += stepX) {
     pushSample(x, 0);
+    pushSample(x, 1);
     pushSample(x, height - 1);
+    pushSample(x, height - 2);
   }
   for (let y = 0; y < height; y += stepY) {
     pushSample(0, y);
+    pushSample(1, y);
     pushSample(width - 1, y);
+    pushSample(width - 2, y);
   }
 
   if (samples.length === 0) {
     return { color: { r: 0, g: 255, b: 0 }, mode: 'green', hex: '#00FF00' };
   }
 
-  // Use quantized histogram bucket to find the dominant border color (robust against stray edge touches)
+  // Quantized histogram bucket finds dominant border color (immune to stray sprite edge touches)
   const buckets = new Map<string, { count: number; rSum: number; gSum: number; bSum: number }>();
   for (const s of samples) {
     const key = `${s.r >> 4},${s.g >> 4},${s.b >> 4}`;
@@ -139,9 +178,9 @@ export function detectCellBackground(img: RgbaImage): DetectedBackground {
   };
 
   let mode: ChromaMode = 'generic';
-  if (color.g >= 150 && color.g - Math.max(color.r, color.b) >= 45) {
+  if (color.g >= 145 && color.g - Math.max(color.r, color.b) >= 42) {
     mode = 'green';
-  } else if (color.r >= 150 && color.b >= 150 && Math.min(color.r, color.b) - color.g >= 45) {
+  } else if (color.r >= 145 && color.b >= 145 && Math.min(color.r, color.b) - color.g >= 42) {
     mode = 'magenta';
   }
 
@@ -169,15 +208,17 @@ function isBackgroundMatch(
     if (strict) {
       return (g >= 145 && greenExcess >= 58) || (maxDiff <= 36 && greenExcess >= 35);
     }
-    return (g >= 120 && greenExcess >= 38) || maxDiff <= 48 || euclidSq <= 4200;
+    return (g >= 118 && greenExcess >= 36) || maxDiff <= 48 || euclidSq <= 4200;
   }
 
   if (bg.mode === 'magenta') {
     const magentaExcess = Math.min(r, b) - g;
     if (strict) {
-      return (r >= 145 && b >= 145 && magentaExcess >= 58) || (maxDiff <= 36 && magentaExcess >= 35);
+      return (
+        (r >= 145 && b >= 145 && magentaExcess >= 58) || (maxDiff <= 36 && magentaExcess >= 35)
+      );
     }
-    return (r >= 120 && b >= 120 && magentaExcess >= 38) || maxDiff <= 48 || euclidSq <= 4200;
+    return (r >= 118 && b >= 118 && magentaExcess >= 36) || maxDiff <= 48 || euclidSq <= 4200;
   }
 
   if (strict) {
@@ -187,7 +228,563 @@ function isBackgroundMatch(
 }
 
 /**
- * 1. Flood-fill from all 4 borders of the cell to remove exterior background.
+ * Global exterior flood-fill on the ENTIRE sprite sheet starting from all 4 borders.
+ * Produces the cleaned RGBA array and a binary foreground mask (1 = pet pixel, 0 = background).
+ */
+export function removeGlobalSheetChroma(
+  img: RgbaImage,
+  bg: DetectedBackground
+): { rgba: Uint8Array; fgMask: Uint8Array } {
+  const { width, height, data } = img;
+  const total = width * height;
+  const rgba = new Uint8Array(data);
+  const removed = new Uint8Array(total);
+  const queue = new Int32Array(total);
+  let head = 0;
+  let tail = 0;
+
+  const trySeed = (x: number, y: number) => {
+    const p = y * width + x;
+    if (removed[p]) return;
+    const idx = p << 2;
+    if (isBackgroundMatch(rgba[idx], rgba[idx + 1], rgba[idx + 2], rgba[idx + 3], bg, false)) {
+      removed[p] = 1;
+      queue[tail++] = p;
+    }
+  };
+
+  for (let x = 0; x < width; x++) {
+    trySeed(x, 0);
+    trySeed(x, height - 1);
+  }
+  for (let y = 0; y < height; y++) {
+    trySeed(0, y);
+    trySeed(width - 1, y);
+  }
+
+  while (head < tail) {
+    const p = queue[head++];
+    const x = p % width;
+    const y = (p - x) / width;
+
+    if (x > 0) trySeed(x - 1, y);
+    if (x + 1 < width) trySeed(x + 1, y);
+    if (y > 0) trySeed(x, y - 1);
+    if (y + 1 < height) trySeed(x, y + 1);
+  }
+
+  const fgMask = new Uint8Array(total);
+  for (let p = 0; p < total; p++) {
+    const idx = p << 2;
+    if (removed[p] || rgba[idx + 3] < 24) {
+      rgba[idx] = 0;
+      rgba[idx + 1] = 0;
+      rgba[idx + 2] = 0;
+      rgba[idx + 3] = 0;
+      fgMask[p] = 0;
+    } else {
+      // Also exclude strict interior chroma pixels from fgMask so they don't bias island area or valley density
+      if (isBackgroundMatch(rgba[idx], rgba[idx + 1], rgba[idx + 2], rgba[idx + 3], bg, true)) {
+        fgMask[p] = 0;
+      } else {
+        fgMask[p] = 1;
+      }
+    }
+  }
+
+  return { rgba, fgMask };
+}
+
+/**
+ * Separable O(W*H) morphological dilation on a binary mask with given pixel radius (~4-6px).
+ * Used ONLY for island grouping — never alters final sprite pixels or inflates final bounding boxes.
+ */
+export function dilateBinaryMask(
+  mask: Uint8Array,
+  width: number,
+  height: number,
+  radius: number
+): Uint8Array {
+  const r = Math.max(0, Math.floor(radius));
+  if (r === 0) return new Uint8Array(mask);
+
+  const total = width * height;
+  const horiz = new Uint8Array(total);
+  const out = new Uint8Array(total);
+
+  // Horizontal sliding window
+  for (let y = 0; y < height; y++) {
+    const rowOff = y * width;
+    let count = 0;
+    const initEnd = Math.min(width - 1, r);
+    for (let x = 0; x <= initEnd; x++) {
+      count += mask[rowOff + x];
+    }
+    for (let x = 0; x < width; x++) {
+      if (count > 0) horiz[rowOff + x] = 1;
+      const removeX = x - r;
+      if (removeX >= 0) count -= mask[rowOff + removeX];
+      const addX = x + r + 1;
+      if (addX < width) count += mask[rowOff + addX];
+    }
+  }
+
+  // Vertical sliding window
+  for (let x = 0; x < width; x++) {
+    let count = 0;
+    const initEnd = Math.min(height - 1, r);
+    for (let y = 0; y <= initEnd; y++) {
+      count += horiz[y * width + x];
+    }
+    for (let y = 0; y < height; y++) {
+      if (count > 0) out[y * width + x] = 1;
+      const removeY = y - r;
+      if (removeY >= 0) count -= horiz[removeY * width + x];
+      const addY = y + r + 1;
+      if (addY < height) count += horiz[addY * width + x];
+    }
+  }
+
+  return out;
+}
+
+function bboxEdgeDistance(a: BoundingBox, b: BoundingBox): number {
+  const dx = Math.max(0, a.minX - b.maxX, b.minX - a.maxX);
+  const dy = Math.max(0, a.minY - b.maxY, b.minY - a.maxY);
+  return Math.hypot(dx, dy);
+}
+
+function createIslandFromBounds(
+  id: number,
+  minX: number,
+  minY: number,
+  maxX: number,
+  maxY: number,
+  fgPixels: number,
+  memberIds: number[]
+): DetectedIsland {
+  const width = maxX - minX + 1;
+  const height = maxY - minY + 1;
+  return {
+    id,
+    minX,
+    minY,
+    maxX,
+    maxY,
+    width,
+    height,
+    fgPixels,
+    bboxArea: width * height,
+    centerX: (minX + maxX) / 2,
+    centerY: (minY + maxY) / 2,
+    memberIds,
+  };
+}
+
+/**
+ * Splits a merged double/multi-sprite island along its minimum-density valley (vertical or horizontal projection).
+ * Never slices through a solid body core; finds the exact lowest pixel density seam inside the middle band.
+ */
+function splitOversizedIslandByValley(
+  island: DetectedIsland,
+  axis: 'vertical' | 'horizontal',
+  fgMask: Uint8Array,
+  compMap: Int32Array,
+  sheetWidth: number,
+  nextIdRef: { current: number }
+): [DetectedIsland, DetectedIsland] | null {
+  const memberSet = new Set(island.memberIds);
+
+  if (axis === 'vertical') {
+    const span = island.width;
+    if (span < 20) return null;
+    const colCounts = new Int32Array(span);
+    for (let y = island.minY; y <= island.maxY; y++) {
+      const rowOff = y * sheetWidth;
+      for (let x = island.minX; x <= island.maxX; x++) {
+        const p = rowOff + x;
+        if (fgMask[p] && memberSet.has(compMap[p])) {
+          colCounts[x - island.minX]++;
+        }
+      }
+    }
+
+    // Search the central 25%..75% band for the deepest minimum density valley
+    const searchStart = Math.max(4, Math.floor(span * 0.25));
+    const searchEnd = Math.min(span - 5, Math.ceil(span * 0.75));
+    const center = span / 2;
+    let bestOffset = Math.floor(center);
+    let bestScore = Number.POSITIVE_INFINITY;
+
+    for (let i = searchStart; i <= searchEnd; i++) {
+      // Smooth over 3 columns so a 1px pinhole doesn't beat a true neck/gap valley
+      const density =
+        (colCounts[i - 1] ?? colCounts[i]) + colCounts[i] * 2 + (colCounts[i + 1] ?? colCounts[i]);
+      const centerBias = (Math.abs(i - center) / span) * 1.5;
+      const score = density + centerBias;
+      if (score < bestScore) {
+        bestScore = score;
+        bestOffset = i;
+      }
+    }
+
+    const splitX = island.minX + bestOffset;
+    const leftId = nextIdRef.current++;
+    const rightId = nextIdRef.current++;
+
+    let lMinX = sheetWidth,
+      lMinY = island.maxY + 1,
+      lMaxX = -1,
+      lMaxY = -1,
+      lPx = 0;
+    let rMinX = sheetWidth,
+      rMinY = island.maxY + 1,
+      rMaxX = -1,
+      rMaxY = -1,
+      rPx = 0;
+
+    for (let y = island.minY; y <= island.maxY; y++) {
+      const rowOff = y * sheetWidth;
+      for (let x = island.minX; x <= island.maxX; x++) {
+        const p = rowOff + x;
+        if (!fgMask[p] || !memberSet.has(compMap[p])) continue;
+        if (x < splitX) {
+          compMap[p] = leftId;
+          lPx++;
+          if (x < lMinX) lMinX = x;
+          if (y < lMinY) lMinY = y;
+          if (x > lMaxX) lMaxX = x;
+          if (y > lMaxY) lMaxY = y;
+        } else {
+          compMap[p] = rightId;
+          rPx++;
+          if (x < rMinX) rMinX = x;
+          if (y < rMinY) rMinY = y;
+          if (x > rMaxX) rMaxX = x;
+          if (y > rMaxY) rMaxY = y;
+        }
+      }
+    }
+
+    if (lPx < 16 || rPx < 16 || lMaxX < lMinX || rMaxX < rMinX) return null;
+    return [
+      createIslandFromBounds(leftId, lMinX, lMinY, lMaxX, lMaxY, lPx, [leftId]),
+      createIslandFromBounds(rightId, rMinX, rMinY, rMaxX, rMaxY, rPx, [rightId]),
+    ];
+  } else {
+    const span = island.height;
+    if (span < 20) return null;
+    const rowCounts = new Int32Array(span);
+    for (let y = island.minY; y <= island.maxY; y++) {
+      const rowOff = y * sheetWidth;
+      let count = 0;
+      for (let x = island.minX; x <= island.maxX; x++) {
+        const p = rowOff + x;
+        if (fgMask[p] && memberSet.has(compMap[p])) count++;
+      }
+      rowCounts[y - island.minY] = count;
+    }
+
+    const searchStart = Math.max(4, Math.floor(span * 0.25));
+    const searchEnd = Math.min(span - 5, Math.ceil(span * 0.75));
+    const center = span / 2;
+    let bestOffset = Math.floor(center);
+    let bestScore = Number.POSITIVE_INFINITY;
+
+    for (let i = searchStart; i <= searchEnd; i++) {
+      const density =
+        (rowCounts[i - 1] ?? rowCounts[i]) + rowCounts[i] * 2 + (rowCounts[i + 1] ?? rowCounts[i]);
+      const centerBias = (Math.abs(i - center) / span) * 1.5;
+      const score = density + centerBias;
+      if (score < bestScore) {
+        bestScore = score;
+        bestOffset = i;
+      }
+    }
+
+    const splitY = island.minY + bestOffset;
+    const topId = nextIdRef.current++;
+    const botId = nextIdRef.current++;
+
+    let tMinX = sheetWidth,
+      tMinY = island.maxY + 1,
+      tMaxX = -1,
+      tMaxY = -1,
+      tPx = 0;
+    let bMinX = sheetWidth,
+      bMinY = island.maxY + 1,
+      bMaxX = -1,
+      bMaxY = -1,
+      bPx = 0;
+
+    for (let y = island.minY; y <= island.maxY; y++) {
+      const rowOff = y * sheetWidth;
+      for (let x = island.minX; x <= island.maxX; x++) {
+        const p = rowOff + x;
+        if (!fgMask[p] || !memberSet.has(compMap[p])) continue;
+        if (y < splitY) {
+          compMap[p] = topId;
+          tPx++;
+          if (x < tMinX) tMinX = x;
+          if (y < tMinY) tMinY = y;
+          if (x > tMaxX) tMaxX = x;
+          if (y > tMaxY) tMaxY = y;
+        } else {
+          compMap[p] = botId;
+          bPx++;
+          if (x < bMinX) bMinX = x;
+          if (y < bMinY) bMinY = y;
+          if (x > bMaxX) bMaxX = x;
+          if (y > bMaxY) bMaxY = y;
+        }
+      }
+    }
+
+    if (tPx < 16 || bPx < 16 || tMaxX < tMinX || bMaxX < bMinX) return null;
+    return [
+      createIslandFromBounds(topId, tMinX, tMinY, tMaxX, tMaxY, tPx, [topId]),
+      createIslandFromBounds(botId, bMinX, bMinY, bMaxX, bMaxY, bPx, [botId]),
+    ];
+  }
+}
+
+/**
+ * Connected-components island detector on the full foreground mask:
+ * 1. Applies small morphological dilation (~4-6px) ONLY on the detection mask to bridge tiny pixel gaps.
+ * 2. Extracts exact undilated foreground bounding boxes & per-pixel component labels.
+ * 3. Merges nearby detached fragments (e.g. a paw or ear a few px away) into the nearest sprite.
+ * 4. Discards tiny noise specks (< 2% of average sprite area).
+ * 5. Splits touching double/multi-sprite islands (width > 1.7x avg/median or height > 1.7x avg/median)
+ *    strictly along the lowest pixel-density valley.
+ * 6. Groups islands into rows (centerY tolerance = 0.5 * avgHeight) and sorts left-to-right (centerX).
+ */
+export function detectSpriteIslands(params: {
+  fgMask: Uint8Array;
+  width: number;
+  height: number;
+  expectedCount: number;
+  dilationRadius?: number;
+}): {
+  islands: DetectedIsland[];
+  compMap: Int32Array;
+  splitCount: number;
+} {
+  const { fgMask, width, height, expectedCount } = params;
+  const total = width * height;
+  const dilationRadius = params.dilationRadius ?? DEFAULT_ISLAND_DILATION_PX;
+
+  const dilated = dilateBinaryMask(fgMask, width, height, dilationRadius);
+  const visited = new Uint8Array(total);
+  const compMap = new Int32Array(total); // 0 = background, >0 = island id
+  const queue = new Int32Array(total);
+
+  const nextIdRef = { current: 1 };
+  const rawIslands: DetectedIsland[] = [];
+
+  for (let p = 0; p < total; p++) {
+    if (!dilated[p] || visited[p]) continue;
+
+    const id = nextIdRef.current++;
+    let head = 0;
+    let tail = 0;
+    visited[p] = 1;
+    queue[tail++] = p;
+
+    let minX = width;
+    let minY = height;
+    let maxX = -1;
+    let maxY = -1;
+    let fgPixels = 0;
+
+    while (head < tail) {
+      const cur = queue[head++];
+      const cx = cur % width;
+      const cy = (cur - cx) / width;
+
+      if (fgMask[cur]) {
+        compMap[cur] = id;
+        fgPixels++;
+        if (cx < minX) minX = cx;
+        if (cy < minY) minY = cy;
+        if (cx > maxX) maxX = cx;
+        if (cy > maxY) maxY = cy;
+      }
+
+      for (let dy = -1; dy <= 1; dy++) {
+        const ny = cy + dy;
+        if (ny < 0 || ny >= height) continue;
+        const nRow = ny * width;
+        for (let dx = -1; dx <= 1; dx++) {
+          if (dx === 0 && dy === 0) continue;
+          const nx = cx + dx;
+          if (nx < 0 || nx >= width) continue;
+          const n = nRow + nx;
+          if (dilated[n] && !visited[n]) {
+            visited[n] = 1;
+            queue[tail++] = n;
+          }
+        }
+      }
+    }
+
+    if (fgPixels > 0 && maxX >= minX && maxY >= minY) {
+      rawIslands.push(createIslandFromBounds(id, minX, minY, maxX, maxY, fgPixels, [id]));
+    }
+  }
+
+  if (rawIslands.length === 0) {
+    return { islands: [], compMap, splitCount: 0 };
+  }
+
+  // Estimate typical sprite area using top-N largest islands so stray noise specks don't skew averages
+  const sortedByArea = [...rawIslands].sort((a, b) => b.fgPixels - a.fgPixels);
+  const sampleCount = Math.min(sortedByArea.length, Math.max(1, expectedCount));
+  const topSample = sortedByArea.slice(0, sampleCount);
+  const avgFgArea = mean(topSample.map((i) => i.fgPixels));
+  const avgBboxArea = mean(topSample.map((i) => i.bboxArea));
+  const avgDim = mean(topSample.map((i) => Math.max(i.width, i.height)));
+
+  // Step A: Discard ultra-tiny 1-9px dust specks before fragment merging
+  const nonDust = rawIslands.filter((isl) => isl.fgPixels >= 8);
+
+  // Step B: Merge small detached fragments (e.g. a floating ear tip, whisker, or paw) into nearest main sprite
+  const mainThreshold = Math.max(24, avgFgArea * 0.22);
+  const mainIslands = nonDust.filter((isl) => isl.fgPixels >= mainThreshold);
+  const fragments = nonDust.filter((isl) => isl.fgPixels < mainThreshold);
+
+  const mergeMaxDist = Math.max(14, Math.min(48, Math.round(avgDim * 0.22)));
+  const leftoverFragments: DetectedIsland[] = [];
+
+  for (const frag of fragments) {
+    let bestTarget: DetectedIsland | null = null;
+    let bestDist = Number.POSITIVE_INFINITY;
+
+    for (const target of mainIslands) {
+      const dist = bboxEdgeDistance(frag, target);
+      if (dist < bestDist) {
+        bestDist = dist;
+        bestTarget = target;
+      }
+    }
+
+    if (bestTarget && bestDist <= mergeMaxDist) {
+      bestTarget.minX = Math.min(bestTarget.minX, frag.minX);
+      bestTarget.minY = Math.min(bestTarget.minY, frag.minY);
+      bestTarget.maxX = Math.max(bestTarget.maxX, frag.maxX);
+      bestTarget.maxY = Math.max(bestTarget.maxY, frag.maxY);
+      bestTarget.width = bestTarget.maxX - bestTarget.minX + 1;
+      bestTarget.height = bestTarget.maxY - bestTarget.minY + 1;
+      bestTarget.fgPixels += frag.fgPixels;
+      bestTarget.bboxArea = bestTarget.width * bestTarget.height;
+      bestTarget.centerX = (bestTarget.minX + bestTarget.maxX) / 2;
+      bestTarget.centerY = (bestTarget.minY + bestTarget.maxY) / 2;
+      bestTarget.memberIds.push(...frag.memberIds);
+    } else {
+      leftoverFragments.push(frag);
+    }
+  }
+
+  // Step C: Discard tiny noise islands smaller than 2% of average sprite area
+  const minFgArea = Math.max(12, avgFgArea * 0.02);
+  const minBboxArea = Math.max(25, avgBboxArea * 0.02);
+  let islands = [...mainIslands, ...leftoverFragments].filter(
+    (isl) => isl.fgPixels >= minFgArea && isl.bboxArea >= minBboxArea
+  );
+
+  if (islands.length === 0) {
+    islands = [sortedByArea[0]];
+  }
+
+  // Step D: Fallback valley-split for touching/merged double-islands (width > 1.7x or height > 1.7x reference)
+  let splitCount = 0;
+  const maxSplitIterations = Math.max(4, expectedCount);
+
+  for (let iter = 0; iter < maxSplitIterations; iter++) {
+    if (islands.length === 0) break;
+
+    // Use median (or 40th percentile when few islands remain) so merged islands don't inflate the reference size
+    const widths = islands.map((i) => i.width).sort((a, b) => a - b);
+    const heights = islands.map((i) => i.height).sort((a, b) => a - b);
+    const refIdx = Math.floor((widths.length - 1) * 0.5);
+    const refW = Math.min(widths[refIdx], mean(widths));
+    const refH = Math.min(heights[refIdx], mean(heights));
+
+    let splitIdx = -1;
+    let splitAxis: 'vertical' | 'horizontal' = 'vertical';
+    let worstRatio = 1.7;
+
+    for (let i = 0; i < islands.length; i++) {
+      const wRatio = refW > 0 ? islands[i].width / refW : 1;
+      const hRatio = refH > 0 ? islands[i].height / refH : 1;
+      if (wRatio > worstRatio && wRatio >= hRatio) {
+        worstRatio = wRatio;
+        splitIdx = i;
+        splitAxis = 'vertical';
+      } else if (hRatio > worstRatio && hRatio > wRatio) {
+        worstRatio = hRatio;
+        splitIdx = i;
+        splitAxis = 'horizontal';
+      }
+    }
+
+    if (splitIdx < 0) break;
+
+    const splitResult = splitOversizedIslandByValley(
+      islands[splitIdx],
+      splitAxis,
+      fgMask,
+      compMap,
+      width,
+      nextIdRef
+    );
+    if (!splitResult) break;
+
+    islands.splice(splitIdx, 1, splitResult[0], splitResult[1]);
+    splitCount++;
+  }
+
+  // If stray extra islands still exceed expectedCount, keep the expectedCount largest sprites before ordering
+  if (expectedCount > 0 && islands.length > expectedCount) {
+    islands = [...islands]
+      .sort((a, b) => b.fgPixels - a.fgPixels)
+      .slice(0, expectedCount);
+  }
+
+  // Step E: Cluster islands into rows by centerY (tolerance = half of average height), then sort left-to-right by centerX
+  const avgHeight = mean(islands.map((i) => i.height));
+  const rowTolerance = Math.max(8, avgHeight * 0.5);
+
+  const byY = [...islands].sort((a, b) => a.centerY - b.centerY);
+  const rows: Array<{ meanY: number; items: DetectedIsland[] }> = [];
+
+  for (const isl of byY) {
+    let matchedRow: { meanY: number; items: DetectedIsland[] } | null = null;
+    for (const row of rows) {
+      if (Math.abs(isl.centerY - row.meanY) <= rowTolerance) {
+        matchedRow = row;
+        break;
+      }
+    }
+    if (matchedRow) {
+      matchedRow.items.push(isl);
+      matchedRow.meanY = mean(matchedRow.items.map((x) => x.centerY));
+    } else {
+      rows.push({ meanY: isl.centerY, items: [isl] });
+    }
+  }
+
+  rows.sort((a, b) => a.meanY - b.meanY);
+  const ordered: DetectedIsland[] = [];
+  for (const row of rows) {
+    row.items.sort((a, b) => a.centerX - b.centerX);
+    ordered.push(...row.items);
+  }
+
+  return { islands: ordered, compMap, splitCount };
+}
+
+/**
+ * 1. Flood-fill from all 4 borders of the cell/island crop to remove exterior background.
  * 2. Connected-component scan to remove isolated interior background pockets
  *    (such as triangles between crossed legs during walk/run animations).
  */
@@ -273,7 +870,6 @@ export function removeChromaBackgroundAndPockets(
       }
     }
 
-    // Remove isolated chroma pockets (>= 4px, or any pure chroma pocket >= 2px for green/magenta)
     const minPocket = bg.mode === 'generic' ? 8 : 2;
     if (compLen >= minPocket) {
       for (let i = 0; i < compLen; i++) {
@@ -358,7 +954,6 @@ export function applyAntiHaloAndCleanAlpha(
       const sat = maxC - minC;
       const lum = 0.299 * r + 0.587 * g + 0.114 * b;
 
-      // Remove chroma-contaminated 1px fringe pixels
       if (bg.mode === 'green' && g - Math.max(r, b) >= 16) {
         toErase[p] = 1;
         continue;
@@ -368,7 +963,6 @@ export function applyAntiHaloAndCleanAlpha(
         continue;
       }
 
-      // Remove bright/washed-out compression halo pixels on exterior rim (prevents white dots on black wallpaper)
       if (lum > 180 && sat < 36) {
         toErase[p] = 1;
       }
@@ -426,13 +1020,13 @@ export function applyAntiHaloAndCleanAlpha(
 }
 
 /**
- * Removes tiny disconnected noise speckles (stray compression dots or neighbor bleed) from a cell.
+ * Removes tiny disconnected noise speckles from an isolated sprite crop.
  */
 export function removeStraySpeckles(
   rgba: Uint8Array,
   width: number,
   height: number,
-  minComponentPixels = 16
+  minComponentPixels = 10
 ): Uint8Array {
   const out = new Uint8Array(rgba);
   const total = width * height;
@@ -478,8 +1072,7 @@ export function removeStraySpeckles(
     components.push({ pixels: compPixels.slice(0, len), size: len });
   }
 
-  // Keep the main sprite body and meaningful nearby details; discard stray dust specks
-  const threshold = Math.max(minComponentPixels, Math.floor(largestSize * 0.008));
+  const threshold = Math.max(minComponentPixels, Math.floor(largestSize * 0.006));
   for (const comp of components) {
     if (comp.size < threshold && comp.size < largestSize) {
       for (let i = 0; i < comp.size; i++) {
@@ -546,17 +1139,14 @@ export function alignAndScaleFrame(params: {
   const targetHeight = params.targetHeight ?? TARGET_FRAME_HEIGHT;
   const bottomY = params.bottomY ?? TARGET_BOTTOM_Y;
 
-  const canvas = new Uint8Array(targetWidth * targetHeight * 4); // already all zeros RGBA(0,0,0,0)
+  const canvas = new Uint8Array(targetWidth * targetHeight * 4);
   const { bbox } = params;
   if (!bbox) {
     return { width: targetWidth, height: targetHeight, data: canvas };
   }
 
   // Clamp scale ONLY if an unusually tall/wide pose would clip outside the target frame
-  const maxSafeScale = Math.min(
-    (targetWidth - 12) / bbox.width,
-    (bottomY - 6) / bbox.height
-  );
+  const maxSafeScale = Math.min((targetWidth - 12) / bbox.width, (bottomY - 6) / bbox.height);
   const finalScale = Math.min(params.scale, maxSafeScale);
 
   const dstW = Math.max(1, Math.round(bbox.width * finalScale));
@@ -568,18 +1158,12 @@ export function alignAndScaleFrame(params: {
   for (let dy = 0; dy < dstH; dy++) {
     const outY = offsetY + dy;
     if (outY < 0 || outY >= targetHeight) continue;
-    const srcY = Math.min(
-      bbox.maxY,
-      bbox.minY + Math.floor((dy / dstH) * bbox.height)
-    );
+    const srcY = Math.min(bbox.maxY, bbox.minY + Math.floor((dy / dstH) * bbox.height));
 
     for (let dx = 0; dx < dstW; dx++) {
       const outX = offsetX + dx;
       if (outX < 0 || outX >= targetWidth) continue;
-      const srcX = Math.min(
-        bbox.maxX,
-        bbox.minX + Math.floor((dx / dstW) * bbox.width)
-      );
+      const srcX = Math.min(bbox.maxX, bbox.minX + Math.floor((dx / dstW) * bbox.width));
 
       const srcIdx = (srcY * params.srcWidth + srcX) << 2;
       const a = params.rgba[srcIdx + 3];
@@ -596,24 +1180,52 @@ export function alignAndScaleFrame(params: {
   return { width: targetWidth, height: targetHeight, data: canvas };
 }
 
-function cropCell(
-  sheet: RgbaImage,
-  x0: number,
-  y0: number,
-  w: number,
-  h: number
+/**
+ * Extracts a single detected island into a padded RGBA crop, masking out pixels belonging
+ * to any OTHER island so adjacent tails/ears never bleed into this sprite's frame.
+ */
+function extractIsolatedIslandCrop(
+  sheetRgba: Uint8Array,
+  sheetWidth: number,
+  sheetHeight: number,
+  compMap: Int32Array,
+  island: DetectedIsland,
+  pad = 2
 ): RgbaImage {
-  const data = new Uint8Array(w * h * 4);
-  for (let y = 0; y < h; y++) {
-    const sy = y0 + y;
-    const srcRowStart = (sy * sheet.width + x0) << 2;
-    const dstRowStart = (y * w) << 2;
-    data.set(sheet.data.subarray(srcRowStart, srcRowStart + (w << 2)), dstRowStart);
+  const memberSet = new Set(island.memberIds);
+  const cropW = island.width + pad * 2;
+  const cropH = island.height + pad * 2;
+  const data = new Uint8Array(cropW * cropH * 4);
+
+  for (let sy = island.minY; sy <= island.maxY; sy++) {
+    if (sy < 0 || sy >= sheetHeight) continue;
+    const dy = sy - island.minY + pad;
+    const srcRow = sy * sheetWidth;
+    const dstRow = dy * cropW;
+    for (let sx = island.minX; sx <= island.maxX; sx++) {
+      if (sx < 0 || sx >= sheetWidth) continue;
+      const p = srcRow + sx;
+      const label = compMap[p];
+      // Copy pixels belonging to this island OR unlabelled interior pixels (chroma pockets inside the sprite body)
+      if (label !== 0 && !memberSet.has(label)) continue;
+      const sIdx = p << 2;
+      if (sheetRgba[sIdx + 3] === 0) continue;
+      const dIdx = (dstRow + (sx - island.minX + pad)) << 2;
+      data[dIdx] = sheetRgba[sIdx];
+      data[dIdx + 1] = sheetRgba[sIdx + 1];
+      data[dIdx + 2] = sheetRgba[sIdx + 2];
+      data[dIdx + 3] = sheetRgba[sIdx + 3];
+    }
   }
-  return { width: w, height: h, data };
+
+  return { width: cropW, height: cropH, data };
 }
 
-function computeUniformScale(
+/**
+ * Computes a consistent per-sheet scale factor based on the MEDIAN width and height of the sheet's islands,
+ * so crouched/sleeping poses stay naturally proportional and never blow up into giant frames.
+ */
+export function computeMedianSheetScale(
   boxes: Array<BoundingBox | null>,
   targetWidth: number,
   bottomY: number
@@ -621,24 +1233,23 @@ function computeUniformScale(
   const valid = boxes.filter((b): b is BoundingBox => b !== null && b.width > 8 && b.height > 8);
   if (valid.length === 0) return 1;
 
-  // Use the 75th-percentile bounding box so sleeping/crouching poses don't shrink or bloat standing poses
-  const sortedHeights = valid.map((b) => b.height).sort((a, b) => a - b);
-  const sortedWidths = valid.map((b) => b.width).sort((a, b) => a - b);
-  const p75Idx = Math.min(valid.length - 1, Math.floor(valid.length * 0.75));
-  const refH = sortedHeights[p75Idx];
-  const refW = sortedWidths[p75Idx];
+  const medH = median(valid.map((b) => b.height));
+  const medW = median(valid.map((b) => b.width));
+  if (medH <= 0 || medW <= 0) return 1;
 
-  const desiredH = Math.min(MAX_SPRITE_FILL_HEIGHT, bottomY - 18);
-  const desiredW = Math.min(MAX_SPRITE_FILL_WIDTH, targetWidth - 24);
-  return Math.min(desiredW / refW, desiredH / refH);
+  const desiredH = Math.min(MAX_SPRITE_FILL_HEIGHT, bottomY - 24);
+  const desiredW = Math.min(MAX_SPRITE_FILL_WIDTH, targetWidth - 32);
+  return Math.min(desiredW / medW, desiredH / medH);
 }
 
 /**
- * Slices a generated sprite sheet into individual high-definition 220x180px transparent PNGs:
- * - Flood-fill exterior chroma removal + isolated interior pocket removal
- * - 1px exterior anti-halo cleanup & green/magenta despill
- * - Premultiplied clean alpha RGBA(0,0,0,0) on all transparent pixels
- * - Uniform scale & bottom-baseline alignment (bottom_y = 176) across all poses
+ * Slices a generated sprite sheet into individual high-definition 220x180px transparent PNGs
+ * using full-sheet chroma-key removal + connected-components island detection (NOT rigid grid division):
+ * 1. Global chroma-key detection + exterior flood-fill across the ENTIRE sheet.
+ * 2. Connected components with ~5px morphological dilation on detection mask -> exact bounding boxes.
+ * 3. Nearby fragment merging + <2% noise removal + valley-projection split for touching double-islands.
+ * 4. Row clustering (centerY tolerance = 0.5 * avgHeight) + left-to-right ordering -> poseNames mapping.
+ * 5. Per-island interior pocket removal + 1px anti-halo cleanup + consistent median-based scaling to 220x180px.
  */
 export function sliceAndProcessSpriteSheet(params: {
   imageBuffer: Buffer;
@@ -650,6 +1261,7 @@ export function sliceAndProcessSpriteSheet(params: {
   targetWidth?: number;
   targetHeight?: number;
   bottomY?: number;
+  dilationRadius?: number;
 }): {
   sprites: GeneratedSpriteAsset[];
   metrics: SheetProcessingMetrics;
@@ -661,10 +1273,20 @@ export function sliceAndProcessSpriteSheet(params: {
   const fullSheet = decodeImageRgba(params.imageBuffer);
   const sheetBg = detectCellBackground(fullSheet);
 
-  const cellW = Math.floor(fullSheet.width / params.cols);
-  const cellH = Math.floor(fullSheet.height / params.rows);
+  // 1. Remove exterior chroma background across the ENTIRE sheet
+  const { rgba: sheetRgba, fgMask } = removeGlobalSheetChroma(fullSheet, sheetBg);
 
-  const cleanedCells: Array<{
+  // 2. Detect whole sprite islands via connected components (+ morphological dilation & valley split fallback)
+  const { islands, compMap, splitCount } = detectSpriteIslands({
+    fgMask,
+    width: fullSheet.width,
+    height: fullSheet.height,
+    expectedCount: params.poseNames.length,
+    dilationRadius: params.dilationRadius,
+  });
+
+  // 3. Extract each isolated island, remove interior chroma pockets, and apply 1px anti-halo cleanup
+  const cleanedIslands: Array<{
     name: string;
     rgba: Uint8Array;
     width: number;
@@ -672,48 +1294,45 @@ export function sliceAndProcessSpriteSheet(params: {
     bbox: BoundingBox | null;
   }> = [];
 
-  for (let i = 0; i < params.poseNames.length; i++) {
-    const col = i % params.cols;
-    const row = Math.floor(i / params.cols);
-    if (row >= params.rows) break;
+  const matchedCount = Math.min(islands.length, params.poseNames.length);
+  for (let i = 0; i < matchedCount; i++) {
+    const island = islands[i];
+    const rawCrop = extractIsolatedIslandCrop(
+      sheetRgba,
+      fullSheet.width,
+      fullSheet.height,
+      compMap,
+      island,
+      2
+    );
+    const noPockets = removeChromaBackgroundAndPockets(rawCrop, sheetBg);
+    const antiHalo = applyAntiHaloAndCleanAlpha(noPockets, rawCrop.width, rawCrop.height, sheetBg);
+    const clean = removeStraySpeckles(antiHalo, rawCrop.width, rawCrop.height);
+    const bbox = extractOpaqueBoundingBox(clean, rawCrop.width, rawCrop.height);
 
-    const x0 = col * cellW;
-    const y0 = row * cellH;
-    const rawCell = cropCell(fullSheet, x0, y0, cellW, cellH);
-    const cellBg = sheetBg.mode !== 'generic' ? sheetBg : detectCellBackground(rawCell);
-
-    const noBg = removeChromaBackgroundAndPockets(rawCell, cellBg);
-    const antiHalo = applyAntiHaloAndCleanAlpha(noBg, cellW, cellH, cellBg);
-    const clean = removeStraySpeckles(antiHalo, cellW, cellH);
-    const bbox = extractOpaqueBoundingBox(clean, cellW, cellH);
-
-    cleanedCells.push({
+    cleanedIslands.push({
       name: params.poseNames[i],
       rgba: clean,
-      width: cellW,
-      height: cellH,
+      width: rawCrop.width,
+      height: rawCrop.height,
       bbox,
     });
   }
 
-  const computedScale = computeUniformScale(
-    cleanedCells.map((c) => c.bbox),
+  // 4. Consistent per-sheet scale factor based on median island width/height
+  const appliedScale = computeMedianSheetScale(
+    cleanedIslands.map((c) => c.bbox),
     targetWidth,
     bottomY
   );
-  const appliedScale =
-    typeof params.referenceScale === 'number' &&
-    Number.isFinite(params.referenceScale) &&
-    params.referenceScale > 0.05
-      ? params.referenceScale
-      : computedScale;
 
-  const sprites: GeneratedSpriteAsset[] = cleanedCells.map((cell) => {
+  // 5. Frame every whole sprite in 220x180px, centered on X and aligned on fixed bottom_y
+  const sprites: GeneratedSpriteAsset[] = cleanedIslands.map((item) => {
     const aligned = alignAndScaleFrame({
-      rgba: cell.rgba,
-      srcWidth: cell.width,
-      srcHeight: cell.height,
-      bbox: cell.bbox,
+      rgba: item.rgba,
+      srcWidth: item.width,
+      srcHeight: item.height,
+      bbox: item.bbox,
       scale: appliedScale,
       targetWidth,
       targetHeight,
@@ -721,7 +1340,7 @@ export function sliceAndProcessSpriteSheet(params: {
     });
     const pngBuffer = encodeRgbaToPngBuffer(aligned);
     return {
-      name: cell.name,
+      name: item.name,
       width: targetWidth,
       height: targetHeight,
       bottomY,
@@ -739,6 +1358,8 @@ export function sliceAndProcessSpriteSheet(params: {
       appliedScale: Number(appliedScale.toFixed(4)),
       spriteCount: sprites.length,
       detectedBgHex: sheetBg.hex,
+      detectedIslands: islands.length,
+      splitCount,
     },
   };
 }
@@ -763,11 +1384,13 @@ export function createTrayIconFromPngBuffer(pngBuffer: Buffer): Buffer {
 }
 
 /**
- * Downscales & JPEG-encodes the generated primary master sheet to a compact visual anchor
- * (~250-500 KB, max 1024px wide) so Sheet 2 requests stay safely below Vercel's payload limit
- * while preserving exact palette, markings, proportions, and art style.
+ * Downscales & JPEG-encodes a generated sheet into a compact preview/visual anchor
+ * (~150-350 KB) so Sheet 2/3 requests and debug inspection stay well below Vercel payload limits.
  */
-export function createCompactAnchorJpeg(imageBuffer: Buffer, maxWidth = 1024): {
+export function createCompactAnchorJpeg(
+  imageBuffer: Buffer,
+  maxWidth = 1024
+): {
   base64: string;
   mimeType: 'image/jpeg';
 } {
@@ -790,7 +1413,7 @@ export function createCompactAnchorJpeg(imageBuffer: Buffer, maxWidth = 1024): {
     }
   }
 
-  const encoded = jpeg.encode({ data: Buffer.from(dst), width: dstW, height: dstH }, 88);
+  const encoded = jpeg.encode({ data: Buffer.from(dst), width: dstW, height: dstH }, 86);
   return {
     base64: Buffer.from(encoded.data).toString('base64'),
     mimeType: 'image/jpeg',

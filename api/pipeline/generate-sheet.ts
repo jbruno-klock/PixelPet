@@ -16,10 +16,9 @@ import {
   sliceAndProcessSpriteSheet,
 } from '../_lib/spriteProcessor.js';
 import {
-  PRIMARY_SHEET_GRID,
+  buildAnchoredSheetPrompt,
   buildPrimarySheetPrompt,
-  buildSecondarySheetPrompt,
-  getSecondarySheetGrid,
+  getSheetGridSpec,
 } from '../_lib/spritePrompts.js';
 import type {
   ApiRequest,
@@ -30,6 +29,7 @@ import type {
 } from '../_lib/types.js';
 
 const ALLOWED_IMAGE_MIMES = new Set(['image/jpeg', 'image/png', 'image/webp']);
+const VALID_SHEETS = new Set<SpriteSheetKind>(['primary', 'secondary', 'tertiary']);
 const DEFAULT_IMAGE_MODEL_CHAIN = [
   'gemini-2.5-flash-image',
   'gemini-2.5-flash-image-preview',
@@ -59,6 +59,16 @@ function getGeminiClient(): GoogleGenAI | null {
   });
 }
 
+function getStageLabel(sheet: SpriteSheetKind): string {
+  if (sheet === 'primary') {
+    return 'Fábrica de Sprites — Folha 1 (âncora visual · 12 poses base)';
+  }
+  if (sheet === 'secondary') {
+    return 'Fábrica de Sprites — Folha 2 (movimento e sono · 12 poses)';
+  }
+  return 'Fábrica de Sprites — Folha 3 (ações e personalidade · 12 poses)';
+}
+
 export default async function handler(req: ApiRequest, res: ApiResponse) {
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
 
@@ -86,7 +96,6 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
       photos,
       anchorSheetBase64,
       anchorSheetMimeType,
-      referenceScale,
     } = parsedBody as {
       sheet?: SpriteSheetKind;
       pet?: BackendPetInput;
@@ -95,28 +104,27 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
       photos?: Array<{ mimeType: string; base64: string }>;
       anchorSheetBase64?: string;
       anchorSheetMimeType?: string;
-      referenceScale?: number;
     };
 
-    if (sheet !== 'primary' && sheet !== 'secondary') {
-      res.status(400).json({ error: 'Informe sheet="primary" ou sheet="secondary".' });
+    if (!sheet || !VALID_SHEETS.has(sheet)) {
+      res.status(400).json({
+        error: 'Informe sheet="primary", sheet="secondary" ou sheet="tertiary".',
+      });
       return;
     }
 
-    stageLabel =
-      sheet === 'primary'
-        ? 'Fábrica de Sprites — Folha Principal (âncora visual)'
-        : 'Fábrica de Sprites — Folha Extra (poses dinâmicas)';
+    stageLabel = getStageLabel(sheet);
 
     if (!pet || typeof pet.name !== 'string' || !pet.animalType) {
       res.status(400).json({ error: 'Dados do pet inválidos para geração da folha de sprites.' });
       return;
     }
 
-    if (sheet === 'secondary' && (!anchorSheetBase64 || typeof anchorSheetBase64 !== 'string')) {
+    const isAnchoredSheet = sheet === 'secondary' || sheet === 'tertiary';
+    if (isAnchoredSheet && (!anchorSheetBase64 || typeof anchorSheetBase64 !== 'string')) {
       res.status(400).json({
         error:
-          'A folha principal (anchorSheetBase64) é obrigatória como âncora visual para gerar a segunda folha.',
+          'A folha principal (anchorSheetBase64) é obrigatória como âncora visual para gerar a Folha 2 e a Folha 3.',
       });
       return;
     }
@@ -142,10 +150,7 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
         ? characterSheet.trim().slice(0, 3500)
         : `Pet ${pet.name} (${pet.animalType}) com pelagem fiel às fotos enviadas e personalidade ${pet.personality}.`;
 
-    const grid =
-      sheet === 'primary'
-        ? PRIMARY_SHEET_GRID
-        : getSecondarySheetGrid(pet.personality || 'carinhoso');
+    const grid = getSheetGridSpec(sheet, pet.personality || 'carinhoso');
 
     const promptText =
       sheet === 'primary'
@@ -154,7 +159,7 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
             characterSheet: safeCharacterSheet,
             palette: safePalette,
           })
-        : buildSecondarySheetPrompt({
+        : buildAnchoredSheetPrompt({
             pet,
             characterSheet: safeCharacterSheet,
             palette: safePalette,
@@ -165,8 +170,8 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
       { inlineData: { mimeType: string; data: string } } | { text: string }
     > = [];
 
-    // Sheet 2 uses Sheet 1 as its visual anchor reference image
-    if (sheet === 'secondary' && anchorSheetBase64) {
+    // Sheet 2 and Sheet 3 always use Sheet 1 as visual anchor reference image
+    if (isAnchoredSheet && anchorSheetBase64) {
       const safeAnchorMime =
         typeof anchorSheetMimeType === 'string' && ALLOWED_IMAGE_MIMES.has(anchorSheetMimeType)
           ? anchorSheetMimeType
@@ -179,7 +184,7 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
       });
     }
 
-    // Attach client pet reference photos (up to 3 for Sheet 1, 1 supplementary for Sheet 2)
+    // Attach client pet reference photos (up to 3 for Sheet 1, 1 supplementary for Sheet 2/3)
     if (Array.isArray(photos)) {
       const limit = sheet === 'primary' ? 3 : 1;
       for (const photo of photos.slice(0, limit)) {
@@ -252,21 +257,23 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
       cols: grid.cols,
       rows: grid.rows,
       sheet,
-      referenceScale: sheet === 'secondary' ? referenceScale : undefined,
       targetWidth: TARGET_FRAME_WIDTH,
       targetHeight: TARGET_FRAME_HEIGHT,
       bottomY: TARGET_BOTTOM_Y,
     });
 
-    // Only return compact anchor JPEG for Sheet 1 so Sheet 2 can lock onto the exact visual design
-    const anchor = sheet === 'primary' ? createCompactAnchorJpeg(rawSheetBuffer, 1024) : null;
+    // Compact JPEG preview of the uncropped original sheet (also serves as Sheet 1 visual anchor for Sheets 2 & 3)
+    const compactRaw = createCompactAnchorJpeg(rawSheetBuffer, 1024);
+    const rawSheetDataUrl = `data:${compactRaw.mimeType};base64,${compactRaw.base64}`;
 
     res.status(200).json({
       sheet,
       model: modelUsed,
       usedFallback,
-      anchorSheetBase64: anchor?.base64,
-      anchorSheetMimeType: anchor?.mimeType,
+      expectedCount: grid.poses.length,
+      anchorSheetBase64: sheet === 'primary' ? compactRaw.base64 : undefined,
+      anchorSheetMimeType: sheet === 'primary' ? compactRaw.mimeType : undefined,
+      rawSheetDataUrl,
       sprites: processed.sprites,
       metrics: processed.metrics,
     });

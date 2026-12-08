@@ -9,7 +9,7 @@ export type PersonalityId =
   | 'dorminhoco'
   | 'personalizado';
 
-export type SpriteSheetKind = 'primary' | 'secondary';
+export type SpriteSheetKind = 'primary' | 'secondary' | 'tertiary';
 
 export interface PetPalette {
   primary: string;
@@ -39,6 +39,8 @@ export interface SheetProcessingMetrics {
   appliedScale: number;
   spriteCount: number;
   detectedBgHex: string;
+  detectedIslands?: number;
+  splitCount?: number;
 }
 
 export interface BackendPetInput {

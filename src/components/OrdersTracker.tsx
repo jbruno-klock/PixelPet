@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Check, Download, Loader2, Package, Pause, Play, RefreshCw } from 'lucide-react';
+import { Check, Download, Eye, EyeOff, Loader2, Package, Pause, Play, RefreshCw } from 'lucide-react';
+import { OrderSpriteSimulator } from './OrderSpriteSimulator';
 import { PixelSpriteCanvas } from './PixelSpriteCanvas';
 import { DEFAULT_PALETTES, SECONDARY_DUO_PALETTE } from '../lib/defaults';
 import { extractApiErrorMessage } from '../lib/httpResponse';
 import { formatBRL } from '../lib/pricing';
 import type { SpritePoseName } from '../lib/pixelRenderer';
-import type { GeneratedSpriteAsset, Order } from '../types';
+import type { GeneratedSpriteAsset, Order, RawSpriteSheetPreview } from '../types';
 
 interface OrdersTrackerProps {
   orders: Order[];
@@ -17,10 +18,10 @@ interface OrdersTrackerProps {
 
 const PIPELINE_STAGES = [
   { step: 1, label: 'Analisando fotos do pet e extraindo paleta fiel (multimodal)...' },
-  { step: 2, label: 'Gerando Folha 1 HD 16-bit/32-bit (âncora visual — 18 poses)...' },
-  { step: 3, label: 'Gerando Folha 2 HD ancorada na Folha 1 (run1–4, ações e bater na tela)...' },
-  { step: 4, label: 'Recorte chroma-key, remoção de bolsões, anti-halo 1px e alinhamento bottom_y...' },
-  { step: 5, label: 'Pronto! Sprites 220×180px limpos para fundo escuro/claro e ZIP disponível.' },
+  { step: 2, label: 'Gerando Folha 1/3 HD 16-bit/32-bit (âncora visual — 12 poses espaçadas)...' },
+  { step: 3, label: 'Gerando Folha 2/3 HD ancorada na Folha 1 (corrida, sono e física)...' },
+  { step: 4, label: 'Gerando Folha 3/3 HD ancorada na Folha 1 + recorte por detecção de ilhas...' },
+  { step: 5, label: 'Pronto! Sprites 220×180px limpos, alinhados pela base e ZIP disponível.' },
 ];
 
 const LEGACY_PREVIEW_POSES: Array<{ pose: SpritePoseName; label: string }> = [
@@ -39,7 +40,7 @@ const LEGACY_PREVIEW_POSES: Array<{ pose: SpritePoseName; label: string }> = [
 ];
 
 type PreviewBgMode = 'split' | 'black' | 'light';
-type SheetFilterMode = 'all' | 'primary' | 'secondary';
+type SheetFilterMode = 'all' | 'primary' | 'secondary' | 'tertiary';
 
 const ANIMATION_CYCLES: Array<{ id: string; label: string; poses: string[] }> = [
   { id: 'idle', label: 'Idle', poses: ['idle1', 'idle2', 'idle3', 'idle1'] },
@@ -63,6 +64,7 @@ export function OrdersTracker({
   const [activePetTab, setActivePetTab] = useState<'pet1' | 'pet2'>('pet1');
   const [selectedPoseName, setSelectedPoseName] = useState<string>('idle1');
   const [showBaselineGuide, setShowBaselineGuide] = useState<boolean>(true);
+  const [showRawDebugSheets, setShowRawDebugSheets] = useState<boolean>(false);
   const [isPlayingCycle, setIsPlayingCycle] = useState<boolean>(false);
   const [activeCycleId, setActiveCycleId] = useState<string>('walk');
   const [cycleFrameIdx, setCycleFrameIdx] = useState<number>(0);
@@ -75,6 +77,14 @@ export function OrdersTracker({
       return activeOrder.generatedSprites.pet2;
     }
     return activeOrder.generatedSprites.pet1 || [];
+  }, [activeOrder, activePetTab]);
+
+  const activeRawSheets: RawSpriteSheetPreview[] = useMemo(() => {
+    if (!activeOrder?.rawSheets) return [];
+    if (activePetTab === 'pet2' && activeOrder.rawSheets.pet2?.length) {
+      return activeOrder.rawSheets.pet2;
+    }
+    return activeOrder.rawSheets.pet1 || [];
   }, [activeOrder, activePetTab]);
 
   const filteredHdSprites = useMemo(() => {
@@ -117,10 +127,13 @@ export function OrdersTracker({
     setDownloadingId(order.id);
     setDownloadError(null);
     try {
+      // Omit rawSheets debug previews from ZIP packaging request to keep payload lightweight
+      const { rawSheets: _omitRawSheets, ...packageOrder } = order;
+      void _omitRawSheets;
       const response = await fetch('/api/pipeline/package', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ order }),
+        body: JSON.stringify({ order: packageOrder }),
       });
       if (!response.ok) {
         throw new Error(
@@ -418,39 +431,138 @@ export function OrdersTracker({
                     </p>
                   </div>
 
-                  {hasPet2Hd && activeOrder.pets[1] && (
-                    <div className="flex items-center gap-1 p-1 bg-[#F1F3F5] rounded-lg">
+                  <div className="flex flex-wrap items-center gap-2">
+                    {activeRawSheets.length > 0 && (
                       <button
                         type="button"
-                        onClick={() => {
-                          setActivePetTab('pet1');
-                          setIsPlayingCycle(false);
-                        }}
-                        className={`px-2.5 py-1 text-xs font-medium rounded-md ${
-                          activePetTab === 'pet1'
-                            ? 'bg-white text-[#111318] shadow-sm'
-                            : 'text-[#525866]'
-                        }`}
+                        onClick={() => setShowRawDebugSheets((v) => !v)}
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-[11px] font-medium text-[#525866] hover:text-[#111318] bg-[#F8F9FA] hover:bg-[#F1F3F5] border border-[#E4E6EB] rounded-lg transition-colors"
                       >
-                        Pet 1: {pet1.name}
+                        {showRawDebugSheets ? (
+                          <EyeOff className="w-3.5 h-3.5" />
+                        ) : (
+                          <Eye className="w-3.5 h-3.5" />
+                        )}
+                        {showRawDebugSheets
+                          ? 'Ocultar folhas originais (debug)'
+                          : 'Ver folhas originais (debug)'}
                       </button>
+                    )}
+
+                    {hasPet2Hd && activeOrder.pets[1] && (
+                      <div className="flex items-center gap-1 p-1 bg-[#F1F3F5] rounded-lg">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setActivePetTab('pet1');
+                            setIsPlayingCycle(false);
+                          }}
+                          className={`px-2.5 py-1 text-xs font-medium rounded-md ${
+                            activePetTab === 'pet1'
+                              ? 'bg-white text-[#111318] shadow-sm'
+                              : 'text-[#525866]'
+                          }`}
+                        >
+                          Pet 1: {pet1.name}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setActivePetTab('pet2');
+                            setIsPlayingCycle(false);
+                          }}
+                          className={`px-2.5 py-1 text-xs font-medium rounded-md ${
+                            activePetTab === 'pet2'
+                              ? 'bg-white text-[#111318] shadow-sm'
+                              : 'text-[#525866]'
+                          }`}
+                        >
+                          Pet 2: {activeOrder.pets[1].name}
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                {/* Collapsible Debug Inspection Panel: Raw Uncropped Sheets Before Island Slicing */}
+                {showRawDebugSheets && activeRawSheets.length > 0 && (
+                  <div className="rounded-xl border border-[#E4E6EB] bg-[#F8F9FA] p-4 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <h4 className="text-xs font-semibold text-[#111318]">
+                          Inspeção das Folhas Originais (antes do recorte por ilhas)
+                        </h4>
+                        <p className="text-[11px] text-[#525866]">
+                          Folhas brutas retornadas pelo modelo de imagem antes da remoção de chroma-key e detecção de componentes conectados.
+                        </p>
+                      </div>
                       <button
                         type="button"
-                        onClick={() => {
-                          setActivePetTab('pet2');
-                          setIsPlayingCycle(false);
-                        }}
-                        className={`px-2.5 py-1 text-xs font-medium rounded-md ${
-                          activePetTab === 'pet2'
-                            ? 'bg-white text-[#111318] shadow-sm'
-                            : 'text-[#525866]'
-                        }`}
+                        onClick={() => setShowRawDebugSheets(false)}
+                        className="text-[11px] font-medium text-[#525866] hover:text-[#111318]"
                       >
-                        Pet 2: {activeOrder.pets[1].name}
+                        Fechar
                       </button>
                     </div>
-                  )}
-                </div>
+
+                    <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                      {activeRawSheets.map((rawSheet) => (
+                        <div
+                          key={rawSheet.sheet}
+                          className="rounded-lg border border-[#E4E6EB] bg-white overflow-hidden"
+                        >
+                          <div className="px-3 py-2 border-b border-[#E4E6EB] bg-[#F8F9FA]">
+                            <p className="text-[11px] font-semibold text-[#111318] truncate">
+                              {rawSheet.label}
+                            </p>
+                            <p className="font-mono text-[10px] text-[#525866] mt-0.5">
+                              {rawSheet.detectedIslands !== undefined
+                                ? `${rawSheet.detectedIslands}/${rawSheet.expectedCount ?? 12} ilhas`
+                                : 'Folha bruta'}
+                              {rawSheet.detectedBgHex ? ` · BG ${rawSheet.detectedBgHex}` : ''}
+                              {rawSheet.model ? ` · ${rawSheet.model}` : ''}
+                            </p>
+                          </div>
+                          <div className="p-2 bg-[#111318]">
+                            <img
+                              src={rawSheet.dataUrl}
+                              alt={`Folha original bruta — ${rawSheet.label}`}
+                              className="w-full h-auto rounded object-contain select-none"
+                            />
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {/* Interactive Web Simulator using the real newly generated HD sprites */}
+                <OrderSpriteSimulator
+                  petName={
+                    activePetTab === 'pet2' && activeOrder.pets[1]
+                      ? activeOrder.pets[1].name
+                      : pet1.name
+                  }
+                  species={
+                    activePetTab === 'pet2' && activeOrder.pets[1]
+                      ? activeOrder.pets[1].animalType
+                      : pet1.animalType
+                  }
+                  personality={
+                    activePetTab === 'pet2' && activeOrder.pets[1]
+                      ? activeOrder.pets[1].personality
+                      : pet1.personality
+                  }
+                  sprites={activeHdSprites}
+                  partnerName={
+                    activePetTab === 'pet1' && hasPet2Hd ? activeOrder.pets[1]?.name : undefined
+                  }
+                  partnerSprites={
+                    activePetTab === 'pet1' && hasPet2Hd
+                      ? activeOrder.generatedSprites?.pet2
+                      : undefined
+                  }
+                />
 
                 {/* Enlarged Side-by-Side Dark (#000000) vs Light (#FFFFFF) Cutout Inspector */}
                 <div className="rounded-xl border border-[#E4E6EB] overflow-hidden">
@@ -565,17 +677,21 @@ export function OrdersTracker({
 
                 {/* Full Sprite Sheet Grid Controls */}
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-1 p-1 bg-[#F1F3F5] rounded-lg text-xs">
+                  <div className="flex flex-wrap items-center gap-1 p-1 bg-[#F1F3F5] rounded-lg text-xs">
                     {(
                       [
                         { id: 'all', label: `Todas (${activeHdSprites.length})` },
                         {
                           id: 'primary',
-                          label: `Folha 1 — Âncora (${activeHdSprites.filter((s) => s.sheet === 'primary').length})`,
+                          label: `Folha 1 (${activeHdSprites.filter((s) => s.sheet === 'primary').length})`,
                         },
                         {
                           id: 'secondary',
-                          label: `Folha 2 — Extras (${activeHdSprites.filter((s) => s.sheet === 'secondary').length})`,
+                          label: `Folha 2 (${activeHdSprites.filter((s) => s.sheet === 'secondary').length})`,
+                        },
+                        {
+                          id: 'tertiary',
+                          label: `Folha 3 (${activeHdSprites.filter((s) => s.sheet === 'tertiary').length})`,
                         },
                       ] as const
                     ).map((tab) => (
@@ -658,7 +774,11 @@ export function OrdersTracker({
                             {sprite.name}
                           </span>
                           <span className="font-mono text-[10px] text-[#525866]">
-                            {sprite.sheet === 'primary' ? 'F1' : 'F2'}
+                            {sprite.sheet === 'primary'
+                              ? 'F1'
+                              : sprite.sheet === 'secondary'
+                                ? 'F2'
+                                : 'F3'}
                           </span>
                         </div>
                       </button>

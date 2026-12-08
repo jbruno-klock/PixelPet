@@ -109,13 +109,15 @@ export interface Coupon {
   updatedAt?: unknown;
 }
 
+export type SpriteSheetKind = 'primary' | 'secondary' | 'tertiary';
+
 export interface GeneratedSpriteAsset {
   name: string;
   width: number;
   height: number;
   bottomY: number;
   dataUrl: string;
-  sheet: 'primary' | 'secondary';
+  sheet: SpriteSheetKind;
 }
 
 export interface SpritePipelineMetrics {
@@ -125,6 +127,18 @@ export interface SpritePipelineMetrics {
   appliedScale: number;
   spriteCount: number;
   detectedBgHex: string;
+  detectedIslands?: number;
+  splitCount?: number;
+}
+
+export interface RawSpriteSheetPreview {
+  sheet: SpriteSheetKind;
+  label: string;
+  dataUrl: string;
+  model?: string;
+  detectedIslands?: number;
+  expectedCount?: number;
+  detectedBgHex?: string;
 }
 
 export interface Order {
@@ -152,6 +166,10 @@ export interface Order {
   generatedSprites?: {
     pet1: GeneratedSpriteAsset[];
     pet2?: GeneratedSpriteAsset[];
+  };
+  rawSheets?: {
+    pet1: RawSpriteSheetPreview[];
+    pet2?: RawSpriteSheetPreview[];
   };
   spriteMetrics?: SpritePipelineMetrics;
   reprocessCount?: number;

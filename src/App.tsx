@@ -31,7 +31,9 @@ import type {
   HiddenAdminQuickSettings,
   Order,
   PetPalette,
+  RawSpriteSheetPreview,
   SpritePipelineMetrics,
+  SpriteSheetKind,
   StoreConfig,
 } from './types';
 
@@ -172,12 +174,34 @@ function PixelPetApp() {
     }
 
     type SheetApiResponse = {
-      sheet: 'primary' | 'secondary';
+      sheet: SpriteSheetKind;
+      model?: string;
+      expectedCount?: number;
       anchorSheetBase64?: string;
       anchorSheetMimeType?: string;
+      rawSheetDataUrl?: string;
       sprites?: GeneratedSpriteAsset[];
       metrics?: SpritePipelineMetrics;
       error?: string;
+    };
+
+    const sheetMetaLabel = (sheet: SpriteSheetKind): string => {
+      if (sheet === 'primary') return 'Folha 1 — Base & Caminhada (Âncora)';
+      if (sheet === 'secondary') return 'Folha 2 — Corrida, Sono & Física';
+      return 'Folha 3 — Ações, Personalidade & Interação';
+    };
+
+    const makeRawPreview = (res: SheetApiResponse): RawSpriteSheetPreview | null => {
+      if (!res.rawSheetDataUrl) return null;
+      return {
+        sheet: res.sheet,
+        label: sheetMetaLabel(res.sheet),
+        dataUrl: res.rawSheetDataUrl,
+        model: res.model,
+        detectedIslands: res.metrics?.detectedIslands,
+        expectedCount: res.expectedCount,
+        detectedBgHex: res.metrics?.detectedBgHex,
+      };
     };
 
     try {
@@ -217,11 +241,13 @@ function PixelPetApp() {
       const palette1 = analyzeBody.palette;
       const palette2 = analyzeBody.secondaryPalette || SECONDARY_DUO_PALETTE;
 
-      // Etapa 2: Folha Principal (Âncora Visual — 18 poses 220x180px em Pixel Art 16-bit/32-bit)
+      const pet1RawSheets: RawSpriteSheetPreview[] = [];
+
+      // Etapa 2: Folha 1 (Âncora Visual — 12 poses espaçadas 4x3)
       patchLocal({
         status: 'generating',
         pipelineStep: 2,
-        pipelineStatusMessage: `Gerando Folha Principal HD de ${order.pets[0].name} (18 poses base + âncora visual)...`,
+        pipelineStatusMessage: `Gerando Folha 1/3 HD de ${order.pets[0].name} (12 poses base + âncora visual)...`,
         characterSheet,
         palette: palette1,
         secondaryPalette: analyzeBody.secondaryPalette,
@@ -250,21 +276,27 @@ function PixelPetApp() {
 
       const primaryData = await parseApiJsonResponse<SheetApiResponse>(
         primaryRes,
-        'Falha ao gerar a folha principal de sprites em alta definição.'
+        'Falha ao gerar a Folha 1 de sprites em alta definição.'
       );
       if (!primaryData.sprites || primaryData.sprites.length === 0 || !primaryData.anchorSheetBase64) {
         throw new Error(
-          primaryData.error || 'A folha principal não retornou sprites válidos para recorte.'
+          primaryData.error || 'A Folha 1 não retornou sprites válidos para detecção de ilhas.'
         );
       }
 
-      // Mostra imediatamente os primeiros 18 sprites já recortados e limpos
+      const raw1 = makeRawPreview(primaryData);
+      if (raw1) pet1RawSheets.push(raw1);
+
+      // Etapa 3: Folha 2 (12 poses de movimento/sono ancoradas na Folha 1)
       patchLocal({
         status: 'cleaning',
         pipelineStep: 3,
-        pipelineStatusMessage: `Gerando Folha Extra de ${order.pets[0].name} usando a Folha 1 como âncora visual (run1–4, ações e bater na tela)...`,
+        pipelineStatusMessage: `Gerando Folha 2/3 de ${order.pets[0].name} ancorada na Folha 1 (corrida, sono e física)...`,
         generatedSprites: {
           pet1: primaryData.sprites,
+        },
+        rawSheets: {
+          pet1: [...pet1RawSheets],
         },
         spriteMetrics: primaryData.metrics,
       });
@@ -272,7 +304,6 @@ function PixelPetApp() {
         await updateCloudOrderPipeline(order.id, { status: 'cleaning', pipelineStep: 3 });
       }
 
-      // Etapa 3: Folha Extra (16 poses extras ancoradas na imagem da Folha 1)
       const secondaryRes = await fetch('/api/pipeline/generate-sheet', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -284,38 +315,37 @@ function PixelPetApp() {
           photos: effectivePhotos.slice(0, 1),
           anchorSheetBase64: primaryData.anchorSheetBase64,
           anchorSheetMimeType: primaryData.anchorSheetMimeType || 'image/jpeg',
-          referenceScale: primaryData.metrics?.appliedScale,
         }),
       });
 
       const secondaryData = await parseApiJsonResponse<SheetApiResponse>(
         secondaryRes,
-        'Falha ao gerar a folha extra de animações com âncora visual.'
+        'Falha ao gerar a Folha 2 de animações com âncora visual.'
       );
       if (!secondaryData.sprites || secondaryData.sprites.length === 0) {
         throw new Error(
-          secondaryData.error || 'A segunda folha de sprites não retornou quadros válidos.'
+          secondaryData.error || 'A Folha 2 de sprites não retornou quadros válidos.'
         );
       }
 
-      const pet1AllSprites = [...primaryData.sprites, ...secondaryData.sprites];
-      let pet2AllSprites: GeneratedSpriteAsset[] | undefined;
+      const raw2 = makeRawPreview(secondaryData);
+      if (raw2) pet1RawSheets.push(raw2);
 
-      // Etapa 4: Se for pacote Dupla, gerar folhas do Pet 2 em chamadas separadas (sem estourar timeout)
+      // Etapa 4: Folha 3 (12 poses de ações/personalidade/interação ancoradas na Folha 1)
       patchLocal({
         status: 'packaging',
         pipelineStep: 4,
-        pipelineStatusMessage:
-          order.packageType === 'duo' && order.pets[1]
-            ? `Gerando folhas HD do segundo pet (${order.pets[1].name})...`
-            : 'Validando recorte anti-halo, alinhamento bottom_y e preparando pacote Windows...',
+        pipelineStatusMessage: `Gerando Folha 3/3 de ${order.pets[0].name} ancorada na Folha 1 (ações, personalidade e interação)...`,
         generatedSprites: {
-          pet1: pet1AllSprites,
+          pet1: [...primaryData.sprites, ...secondaryData.sprites],
+        },
+        rawSheets: {
+          pet1: [...pet1RawSheets],
         },
         spriteMetrics: primaryData.metrics
           ? {
               ...primaryData.metrics,
-              spriteCount: pet1AllSprites.length,
+              spriteCount: primaryData.sprites.length + secondaryData.sprites.length,
             }
           : undefined,
       });
@@ -323,7 +353,52 @@ function PixelPetApp() {
         await updateCloudOrderPipeline(order.id, { status: 'packaging', pipelineStep: 4 });
       }
 
+      const tertiaryRes = await fetch('/api/pipeline/generate-sheet', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          sheet: 'tertiary',
+          pet: order.pets[0],
+          characterSheet,
+          palette: palette1,
+          photos: effectivePhotos.slice(0, 1),
+          anchorSheetBase64: primaryData.anchorSheetBase64,
+          anchorSheetMimeType: primaryData.anchorSheetMimeType || 'image/jpeg',
+        }),
+      });
+
+      const tertiaryData = await parseApiJsonResponse<SheetApiResponse>(
+        tertiaryRes,
+        'Falha ao gerar a Folha 3 de ações e personalidade.'
+      );
+      if (!tertiaryData.sprites || tertiaryData.sprites.length === 0) {
+        throw new Error(
+          tertiaryData.error || 'A Folha 3 de sprites não retornou quadros válidos.'
+        );
+      }
+
+      const raw3 = makeRawPreview(tertiaryData);
+      if (raw3) pet1RawSheets.push(raw3);
+
+      const pet1AllSprites = [
+        ...primaryData.sprites,
+        ...secondaryData.sprites,
+        ...tertiaryData.sprites,
+      ];
+      let pet2AllSprites: GeneratedSpriteAsset[] | undefined;
+      let pet2RawSheets: RawSpriteSheetPreview[] | undefined;
+
+      // Se for pacote Dupla, gerar as 3 folhas do Pet 2 em chamadas separadas
       if (order.packageType === 'duo' && order.pets[1]) {
+        const pet2Name = order.pets[1].name;
+        const rawList2: RawSpriteSheetPreview[] = [];
+
+        patchLocal({
+          pipelineStatusMessage: `Gerando Folha 1/3 HD do segundo pet (${pet2Name})...`,
+          generatedSprites: { pet1: pet1AllSprites },
+          rawSheets: { pet1: [...pet1RawSheets] },
+        });
+
         const pet2PrimaryRes = await fetch('/api/pipeline/generate-sheet', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -337,16 +412,17 @@ function PixelPetApp() {
         });
         const pet2Primary = await parseApiJsonResponse<SheetApiResponse>(
           pet2PrimaryRes,
-          `Falha ao gerar a folha principal do segundo pet (${order.pets[1].name}).`
+          `Falha ao gerar a Folha 1 do segundo pet (${pet2Name}).`
         );
 
         if (pet2Primary.sprites?.length && pet2Primary.anchorSheetBase64) {
+          const p2r1 = makeRawPreview(pet2Primary);
+          if (p2r1) rawList2.push(p2r1);
+
           patchLocal({
-            pipelineStatusMessage: `Gerando folha extra do segundo pet (${order.pets[1].name}) com âncora visual...`,
-            generatedSprites: {
-              pet1: pet1AllSprites,
-              pet2: pet2Primary.sprites,
-            },
+            pipelineStatusMessage: `Gerando Folha 2/3 do segundo pet (${pet2Name}) com âncora visual...`,
+            generatedSprites: { pet1: pet1AllSprites, pet2: pet2Primary.sprites },
+            rawSheets: { pet1: [...pet1RawSheets], pet2: [...rawList2] },
           });
 
           const pet2SecondaryRes = await fetch('/api/pipeline/generate-sheet', {
@@ -360,28 +436,66 @@ function PixelPetApp() {
               photos: effectivePhotos.slice(0, 1),
               anchorSheetBase64: pet2Primary.anchorSheetBase64,
               anchorSheetMimeType: pet2Primary.anchorSheetMimeType || 'image/jpeg',
-              referenceScale: pet2Primary.metrics?.appliedScale,
             }),
           });
           const pet2Secondary = await parseApiJsonResponse<SheetApiResponse>(
             pet2SecondaryRes,
-            `Falha ao gerar a folha extra do segundo pet (${order.pets[1].name}).`
+            `Falha ao gerar a Folha 2 do segundo pet (${pet2Name}).`
           );
+          const p2r2 = makeRawPreview(pet2Secondary);
+          if (p2r2) rawList2.push(p2r2);
+
+          patchLocal({
+            pipelineStatusMessage: `Gerando Folha 3/3 do segundo pet (${pet2Name}) com âncora visual...`,
+            generatedSprites: {
+              pet1: pet1AllSprites,
+              pet2: [...pet2Primary.sprites, ...(pet2Secondary.sprites || [])],
+            },
+            rawSheets: { pet1: [...pet1RawSheets], pet2: [...rawList2] },
+          });
+
+          const pet2TertiaryRes = await fetch('/api/pipeline/generate-sheet', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              sheet: 'tertiary',
+              pet: order.pets[1],
+              characterSheet,
+              palette: palette2,
+              photos: effectivePhotos.slice(0, 1),
+              anchorSheetBase64: pet2Primary.anchorSheetBase64,
+              anchorSheetMimeType: pet2Primary.anchorSheetMimeType || 'image/jpeg',
+            }),
+          });
+          const pet2Tertiary = await parseApiJsonResponse<SheetApiResponse>(
+            pet2TertiaryRes,
+            `Falha ao gerar a Folha 3 do segundo pet (${pet2Name}).`
+          );
+          const p2r3 = makeRawPreview(pet2Tertiary);
+          if (p2r3) rawList2.push(p2r3);
+
           pet2AllSprites = [
             ...pet2Primary.sprites,
             ...(pet2Secondary.sprites || []),
+            ...(pet2Tertiary.sprites || []),
           ];
+          pet2RawSheets = rawList2;
         }
       }
 
-      // Etapa 5: Pronto para inspeção em fundo preto/claro e download ZIP
+      // Etapa 5: Pronto para inspeção em fundo preto/claro, folhas originais (debug) e download ZIP
       patchLocal({
         status: 'ready',
         pipelineStep: 5,
-        pipelineStatusMessage: 'Sprites HD recortados, alinhados pela base e prontos para download.',
+        pipelineStatusMessage:
+          'Sprites HD recortados por detecção de ilhas, alinhados pela base e prontos para download.',
         generatedSprites: {
           pet1: pet1AllSprites,
           ...(pet2AllSprites ? { pet2: pet2AllSprites } : {}),
+        },
+        rawSheets: {
+          pet1: pet1RawSheets,
+          ...(pet2RawSheets ? { pet2: pet2RawSheets } : {}),
         },
         spriteMetrics: primaryData.metrics
           ? {

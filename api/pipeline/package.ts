@@ -15,6 +15,7 @@ import {
   buildPetRuntimeConfig,
   buildPythonSpriteCleanerScript,
   buildWindowsEnginePs1,
+  encodeUtf8BomCrlf,
 } from '../_lib/windowsEngine.js';
 import {
   DEFAULT_PALETTES,
@@ -117,7 +118,7 @@ function writeHdSpritesToFolder(
     written.set(safePose, buf);
   }
 
-  // Mirror 4-frame walk/run cycles to 8-frame keys if needed by the Windows runtime
+  // Mirror 4-frame walk/run cycles to 8-frame keys if needed by any legacy consumer
   for (let i = 1; i <= 4; i++) {
     const walkSrc = written.get(`walk${i}`);
     if (walkSrc && !written.has(`walk${i + 4}`)) {
@@ -130,6 +131,120 @@ function writeHdSpritesToFolder(
   }
 
   return written;
+}
+
+export async function buildOrderZipBuffer(order: BackendOrderInput): Promise<Buffer> {
+  const zip = new JSZip();
+  const pet1 = order.pets[0];
+  const palette1 = sanitizePalette(
+    order.palette,
+    DEFAULT_PALETTES[pet1.animalType] || DEFAULT_PALETTES.gato
+  );
+
+  const pet1Folder = zip.folder('sprites/pet1');
+  const hdPet1Sprites = Array.isArray(order.generatedSprites?.pet1)
+    ? order.generatedSprites.pet1
+    : [];
+
+  if (hdPet1Sprites.length > 0) {
+    const written1 = writeHdSpritesToFolder(pet1Folder, hdPet1Sprites);
+    const iconSource =
+      written1.get('happy1') || written1.get('idle1') || written1.values().next().value;
+    if (iconSource) {
+      zip.file('icon.png', createTrayIconFromPngBuffer(iconSource));
+    } else {
+      const fallbackIcon = buildPetSpriteFrame(
+        pet1.animalType,
+        palette1,
+        'happy1',
+        pet1.accessories || []
+      );
+      zip.file('icon.png', renderTrayIconBuffer(fallbackIcon));
+    }
+  } else {
+    const poses1 = new Set<SpritePoseName>([
+      ...BASE_35_SPRITES,
+      ...(PERSONALITY_EXTRA_SPRITES[pet1.personality] || []),
+    ]);
+    for (const pose of poses1) {
+      const frame = buildPetSpriteFrame(pet1.animalType, palette1, pose, pet1.accessories || []);
+      pet1Folder?.file(`${pose}.png`, renderFrameToPngBuffer(frame, 4));
+    }
+    const iconFrame = buildPetSpriteFrame(
+      pet1.animalType,
+      palette1,
+      'happy1',
+      pet1.accessories || []
+    );
+    zip.file('icon.png', renderTrayIconBuffer(iconFrame));
+  }
+
+  // Secondary pet if duo
+  if (order.packageType === 'duo' && order.pets[1]) {
+    const pet2 = order.pets[1];
+    const pet2Folder = zip.folder('sprites/pet2');
+    const hdPet2Sprites = Array.isArray(order.generatedSprites?.pet2)
+      ? order.generatedSprites.pet2
+      : [];
+
+    if (hdPet2Sprites.length > 0) {
+      writeHdSpritesToFolder(pet2Folder, hdPet2Sprites);
+    } else {
+      const palette2 = sanitizePalette(
+        order.secondaryPalette,
+        DEFAULT_PALETTES[pet2.animalType] || SECONDARY_DUO_PALETTE
+      );
+      const poses2 = new Set<SpritePoseName>([
+        ...BASE_35_SPRITES,
+        ...(PERSONALITY_EXTRA_SPRITES[pet2.personality] || []),
+      ]);
+      for (const pose of poses2) {
+        const frame = buildPetSpriteFrame(
+          pet2.animalType,
+          palette2,
+          pose,
+          pet2.accessories || []
+        );
+        pet2Folder?.file(`${pose}.png`, renderFrameToPngBuffer(frame, 4));
+      }
+    }
+  }
+
+  // Toys sprites
+  const toysFolder = zip.folder('sprites/toys');
+  const toySprites: ToySpriteName[] = [
+    'ball1',
+    'ball2',
+    'ball3',
+    'ball4',
+    'mouse1',
+    'mouse2',
+    'butterfly1',
+    'butterfly2',
+  ];
+  for (const toySprite of toySprites) {
+    toysFolder?.file(
+      `${toySprite}.png`,
+      renderFrameToPngBuffer(buildToySpriteFrame(toySprite), 4)
+    );
+  }
+
+  // Parameterized Windows config + Native C# 5.0 Engine (UTF-8 BOM + CRLF) + Launchers + Docs
+  const runtimeConfig = buildPetRuntimeConfig(order);
+  zip.file('pet-config.json', JSON.stringify(runtimeConfig, null, 2));
+  zip.file('PixelPetEngine.ps1', encodeUtf8BomCrlf(buildWindowsEnginePs1()));
+
+  const { openBat, silentVbs, diagnosticoBat, readme } = buildLaunchersAndReadme(order);
+  zip.file('Abrir-Pet.bat', Buffer.from(openBat, 'utf8'));
+  zip.file('iniciar-silencioso.vbs', Buffer.from(silentVbs, 'utf8'));
+  zip.file('diagnostico.bat', Buffer.from(diagnosticoBat, 'utf8'));
+  zip.file('LEIA-ME.txt', encodeUtf8BomCrlf(readme));
+  zip.file('worker/process_sprites.py', buildPythonSpriteCleanerScript());
+  if (order.characterSheet) {
+    zip.file('character-sheet.txt', encodeUtf8BomCrlf(order.characterSheet));
+  }
+
+  return zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' });
 }
 
 export default async function handler(req: ApiRequest, res: ApiResponse) {
@@ -154,116 +269,8 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
       return;
     }
 
-    const zip = new JSZip();
+    const zipBuffer = await buildOrderZipBuffer(order);
     const pet1 = order.pets[0];
-    const palette1 = sanitizePalette(
-      order.palette,
-      DEFAULT_PALETTES[pet1.animalType] || DEFAULT_PALETTES.gato
-    );
-
-    const pet1Folder = zip.folder('sprites/pet1');
-    const hdPet1Sprites = Array.isArray(order.generatedSprites?.pet1)
-      ? order.generatedSprites.pet1
-      : [];
-
-    if (hdPet1Sprites.length > 0) {
-      const written1 = writeHdSpritesToFolder(pet1Folder, hdPet1Sprites);
-      const iconSource =
-        written1.get('happy1') || written1.get('idle1') || written1.values().next().value;
-      if (iconSource) {
-        zip.file('icon.png', createTrayIconFromPngBuffer(iconSource));
-      } else {
-        const fallbackIcon = buildPetSpriteFrame(
-          pet1.animalType,
-          palette1,
-          'happy1',
-          pet1.accessories || []
-        );
-        zip.file('icon.png', renderTrayIconBuffer(fallbackIcon));
-      }
-    } else {
-      const poses1 = new Set<SpritePoseName>([
-        ...BASE_35_SPRITES,
-        ...(PERSONALITY_EXTRA_SPRITES[pet1.personality] || []),
-      ]);
-      for (const pose of poses1) {
-        const frame = buildPetSpriteFrame(pet1.animalType, palette1, pose, pet1.accessories || []);
-        pet1Folder?.file(`${pose}.png`, renderFrameToPngBuffer(frame, 4));
-      }
-      const iconFrame = buildPetSpriteFrame(
-        pet1.animalType,
-        palette1,
-        'happy1',
-        pet1.accessories || []
-      );
-      zip.file('icon.png', renderTrayIconBuffer(iconFrame));
-    }
-
-    // Secondary pet if duo
-    if (order.packageType === 'duo' && order.pets[1]) {
-      const pet2 = order.pets[1];
-      const pet2Folder = zip.folder('sprites/pet2');
-      const hdPet2Sprites = Array.isArray(order.generatedSprites?.pet2)
-        ? order.generatedSprites.pet2
-        : [];
-
-      if (hdPet2Sprites.length > 0) {
-        writeHdSpritesToFolder(pet2Folder, hdPet2Sprites);
-      } else {
-        const palette2 = sanitizePalette(
-          order.secondaryPalette,
-          DEFAULT_PALETTES[pet2.animalType] || SECONDARY_DUO_PALETTE
-        );
-        const poses2 = new Set<SpritePoseName>([
-          ...BASE_35_SPRITES,
-          ...(PERSONALITY_EXTRA_SPRITES[pet2.personality] || []),
-        ]);
-        for (const pose of poses2) {
-          const frame = buildPetSpriteFrame(
-            pet2.animalType,
-            palette2,
-            pose,
-            pet2.accessories || []
-          );
-          pet2Folder?.file(`${pose}.png`, renderFrameToPngBuffer(frame, 4));
-        }
-      }
-    }
-
-    // Toys sprites
-    const toysFolder = zip.folder('sprites/toys');
-    const toySprites: ToySpriteName[] = [
-      'ball1',
-      'ball2',
-      'ball3',
-      'ball4',
-      'mouse1',
-      'mouse2',
-      'butterfly1',
-      'butterfly2',
-    ];
-    for (const toySprite of toySprites) {
-      toysFolder?.file(
-        `${toySprite}.png`,
-        renderFrameToPngBuffer(buildToySpriteFrame(toySprite), 4)
-      );
-    }
-
-    // Parameterized Windows config + Native C#/.NET Engine + Launchers + Python Worker
-    const runtimeConfig = buildPetRuntimeConfig(order);
-    zip.file('pet-config.json', JSON.stringify(runtimeConfig, null, 2));
-    zip.file('PixelPetEngine.ps1', buildWindowsEnginePs1());
-
-    const { openBat, silentVbs, readme } = buildLaunchersAndReadme(order);
-    zip.file('Abrir-Pet.bat', openBat);
-    zip.file('iniciar-silencioso.vbs', silentVbs);
-    zip.file('LEIA-ME.txt', readme);
-    zip.file('worker/process_sprites.py', buildPythonSpriteCleanerScript());
-    if (order.characterSheet) {
-      zip.file('character-sheet.txt', order.characterSheet);
-    }
-
-    const zipBuffer = await zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' });
     const safeName =
       (pet1.name || 'PixelPet').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 24) || 'PixelPet';
     const safeOrder = (order.orderNumber || 'ORDER')
