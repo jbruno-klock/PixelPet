@@ -9,6 +9,10 @@ import {
   isTransientGeminiError,
 } from '../api/_lib/geminiRetry.js';
 import { getImageModelFallbackChain } from '../api/pipeline/generate-sheet.js';
+import {
+  getAnalyzeModelFallbackChain,
+  parseAnalyzeJsonResponse,
+} from '../api/pipeline/analyze.js';
 
 test('getImageModelFallbackChain returns official Gemini image models in exact order and honors GEMINI_IMAGE_MODEL', () => {
   const previous = process.env.GEMINI_IMAGE_MODEL;
@@ -390,3 +394,56 @@ test('returns HTTP 500 without wasting retries on real non-transient code errors
   assert.equal(formatted.payload.model, 'gemini-4-hydrogen');
   assert.ok(formatted.payload.error.includes('Unexpected JSON bug'));
 });
+
+test('getAnalyzeModelFallbackChain defaults to gemini-3.5-flash-lite, excludes discontinued 2.5 flash models, and honors GEMINI_ANALYSIS_MODEL', () => {
+  const prevAnalysis = process.env.GEMINI_ANALYSIS_MODEL;
+  const prevLegacy = process.env.GEMINI_ANALYZE_MODEL;
+  try {
+    delete process.env.GEMINI_ANALYSIS_MODEL;
+    delete process.env.GEMINI_ANALYZE_MODEL;
+
+    const defaultChain = getAnalyzeModelFallbackChain();
+    assert.deepEqual(defaultChain, ['gemini-3.5-flash-lite']);
+    assert.equal(defaultChain.includes('gemini-2.5-flash'), false);
+    assert.equal(defaultChain.includes('gemini-2.5-flash-lite'), false);
+
+    process.env.GEMINI_ANALYSIS_MODEL = '  gemini-custom-vision  ';
+    assert.deepEqual(getAnalyzeModelFallbackChain(), [
+      'gemini-custom-vision',
+      'gemini-3.5-flash-lite',
+    ]);
+
+    // Deduplicates when GEMINI_ANALYSIS_MODEL matches default
+    process.env.GEMINI_ANALYSIS_MODEL = 'gemini-3.5-flash-lite';
+    assert.deepEqual(getAnalyzeModelFallbackChain(), ['gemini-3.5-flash-lite']);
+  } finally {
+    if (prevAnalysis === undefined) delete process.env.GEMINI_ANALYSIS_MODEL;
+    else process.env.GEMINI_ANALYSIS_MODEL = prevAnalysis;
+    if (prevLegacy === undefined) delete process.env.GEMINI_ANALYZE_MODEL;
+    else process.env.GEMINI_ANALYZE_MODEL = prevLegacy;
+  }
+});
+
+test('parseAnalyzeJsonResponse parses plain JSON, Markdown fences, and prose-wrapped JSON safely', () => {
+  assert.deepEqual(parseAnalyzeJsonResponse('{"characterSheet":"Gato laranja"}'), {
+    characterSheet: 'Gato laranja',
+  });
+
+  assert.deepEqual(
+    parseAnalyzeJsonResponse('```json\n{"characterSheet":"Calopsita","visualTraits":["crista"]}\n```'),
+    { characterSheet: 'Calopsita', visualTraits: ['crista'] }
+  );
+
+  assert.deepEqual(
+    parseAnalyzeJsonResponse('Aqui está a análise:\n```\n{"characterSheet":"Peixe Betta"}\n```\nPronto!'),
+    { characterSheet: 'Peixe Betta' }
+  );
+
+  assert.deepEqual(
+    parseAnalyzeJsonResponse('Resultado: {"characterSheet":"Tartaruga"} fim.'),
+    { characterSheet: 'Tartaruga' }
+  );
+
+  assert.throws(() => parseAnalyzeJsonResponse('sem json algum'));
+});
+

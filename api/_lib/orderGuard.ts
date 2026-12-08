@@ -32,6 +32,7 @@ export interface GuardedOrderRecord {
 
 export interface OrderAuthorizationOptions {
   isNewRun?: boolean;
+  enforceQuotaOnly?: boolean;
   supabaseClient?: SupabaseClient;
 }
 
@@ -159,7 +160,7 @@ export async function assertOrderAuthorizedForPipeline(
 
   // Admin always has free internal testing & reprocessing access
   if (isAdmin) {
-    if (options.isNewRun) {
+    if (options.isNewRun && !options.enforceQuotaOnly) {
       const nextAttempts = Math.max(0, Number(order.generation_attempts || 0)) + 1;
       await client
         .from('orders')
@@ -200,8 +201,8 @@ export async function assertOrderAuthorizedForPipeline(
     };
   }
 
-  // 3) Check & increment generation quota on new run (analyze step)
-  if (options.isNewRun) {
+  // 3) Check generation quota (and increment immediately only when isNewRun && !enforceQuotaOnly)
+  if (options.isNewRun || options.enforceQuotaOnly) {
     const currentAttempts = Math.max(0, Number(order.generation_attempts ?? 0));
     const maxAttempts = Math.max(1, Number(order.max_generation_attempts ?? 3));
 
@@ -214,7 +215,94 @@ export async function assertOrderAuthorizedForPipeline(
       };
     }
 
+    if (options.isNewRun && !options.enforceQuotaOnly) {
+      const nextAttempts = currentAttempts + 1;
+      const { data: updatedRows, error: updateError } = await client
+        .from('orders')
+        .update({
+          generation_attempts: nextAttempts,
+          status: 'gerando_sprites',
+        })
+        .eq('id', order.id)
+        .eq('generation_attempts', currentAttempts)
+        .select('id, generation_attempts, status');
+
+      if (updateError) {
+        console.error('orderGuard increment error:', updateError);
+        return {
+          authorized: false,
+          statusCode: 500,
+          error: 'Erro ao registrar tentativa de geração do pedido.',
+          isAdmin: false,
+        };
+      }
+
+      if (!Array.isArray(updatedRows) || updatedRows.length === 0) {
+        // Fallback if generation_attempts was NULL in DB before first run
+        if (order.generation_attempts === null || order.generation_attempts === undefined) {
+          const { error: nullFixError } = await client
+            .from('orders')
+            .update({
+              generation_attempts: nextAttempts,
+              status: 'gerando_sprites',
+            })
+            .eq('id', order.id)
+            .is('generation_attempts', null);
+          if (nullFixError) {
+            return {
+              authorized: false,
+              statusCode: 429,
+              error: 'Limite de gerações atingido para este pedido. Fale com o suporte.',
+              isAdmin: false,
+            };
+          }
+        } else {
+          return {
+            authorized: false,
+            statusCode: 429,
+            error: 'Outra geração já está em andamento para este pedido. Aguarde alguns segundos.',
+            isAdmin: false,
+          };
+        }
+      }
+
+      order.generation_attempts = nextAttempts;
+      order.status = 'gerando_sprites';
+    }
+  }
+
+  return {
+    authorized: true,
+    statusCode: 200,
+    isAdmin: false,
+    order,
+  };
+}
+
+export async function commitOrderGenerationAttempt(
+  order: GuardedOrderRecord | undefined,
+  isAdmin: boolean,
+  supabaseClient?: SupabaseClient
+): Promise<void> {
+  if (!order?.id) return;
+  try {
+    const client = supabaseClient || getSupabaseAdmin();
+    const currentAttempts = Math.max(0, Number(order.generation_attempts ?? 0));
     const nextAttempts = currentAttempts + 1;
+
+    if (isAdmin) {
+      await client
+        .from('orders')
+        .update({
+          generation_attempts: nextAttempts,
+          status: 'gerando_sprites',
+        })
+        .eq('id', order.id);
+      order.generation_attempts = nextAttempts;
+      order.status = 'gerando_sprites';
+      return;
+    }
+
     const { data: updatedRows, error: updateError } = await client
       .from('orders')
       .update({
@@ -226,54 +314,29 @@ export async function assertOrderAuthorizedForPipeline(
       .select('id, generation_attempts, status');
 
     if (updateError) {
-      console.error('orderGuard increment error:', updateError);
-      return {
-        authorized: false,
-        statusCode: 500,
-        error: 'Erro ao registrar tentativa de geração do pedido.',
-        isAdmin: false,
-      };
+      console.warn('Unable to commit generation_attempts in Supabase:', updateError);
+      return;
     }
 
-    if (!Array.isArray(updatedRows) || updatedRows.length === 0) {
-      // Fallback if generation_attempts was NULL in DB before first run
-      if (order.generation_attempts === null || order.generation_attempts === undefined) {
-        const { error: nullFixError } = await client
-          .from('orders')
-          .update({
-            generation_attempts: nextAttempts,
-            status: 'gerando_sprites',
-          })
-          .eq('id', order.id)
-          .is('generation_attempts', null);
-        if (nullFixError) {
-          return {
-            authorized: false,
-            statusCode: 429,
-            error: 'Limite de gerações atingido para este pedido. Fale com o suporte.',
-            isAdmin: false,
-          };
-        }
-      } else {
-        return {
-          authorized: false,
-          statusCode: 429,
-          error: 'Outra geração já está em andamento para este pedido. Aguarde alguns segundos.',
-          isAdmin: false,
-        };
-      }
+    if (
+      (!Array.isArray(updatedRows) || updatedRows.length === 0) &&
+      (order.generation_attempts === null || order.generation_attempts === undefined)
+    ) {
+      await client
+        .from('orders')
+        .update({
+          generation_attempts: nextAttempts,
+          status: 'gerando_sprites',
+        })
+        .eq('id', order.id)
+        .is('generation_attempts', null);
     }
 
     order.generation_attempts = nextAttempts;
     order.status = 'gerando_sprites';
+  } catch (err) {
+    console.warn('Unable to commit generation_attempts in Supabase:', err);
   }
-
-  return {
-    authorized: true,
-    statusCode: 200,
-    isAdmin: false,
-    order,
-  };
 }
 
 export async function markOrderStatusReady(

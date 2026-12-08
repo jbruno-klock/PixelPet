@@ -3,6 +3,7 @@ import test from 'node:test';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import {
   assertOrderAuthorizedForPipeline,
+  commitOrderGenerationAttempt,
   timingSafeTokenEqual,
   verifyAdmin,
 } from '../api/_lib/orderGuard.js';
@@ -934,5 +935,57 @@ test('payments/cancel validates token, blocks customer cancel on approved orders
     else process.env.ADMIN_EMAIL = prevAdminEmail;
   }
 });
+
+test('orderGuard enforceQuotaOnly checks quota without consuming attempts on 404 and commitOrderGenerationAttempt records on success', async () => {
+  const mock = createMockSupabase({
+    orders: [
+      {
+        id: 'ord-deferred',
+        access_token: 'tok-def',
+        status: 'pago',
+        payment_status: 'approved',
+        total_price: 29.9,
+        generation_attempts: 0,
+        max_generation_attempts: 2,
+      },
+      {
+        id: 'ord-exhausted',
+        access_token: 'tok-exh',
+        status: 'pago',
+        payment_status: 'approved',
+        total_price: 29.9,
+        generation_attempts: 2,
+        max_generation_attempts: 2,
+      },
+    ],
+  });
+
+  // Quota check passes WITHOUT incrementing attempts or mutating status (so a 404 model error never burns a try)
+  const preCheck = await assertOrderAuthorizedForPipeline(
+    { headers: {} },
+    'ord-deferred',
+    'tok-def',
+    { isNewRun: false, enforceQuotaOnly: true, supabaseClient: mock.client }
+  );
+  assert.equal(preCheck.authorized, true);
+  assert.equal(mock.getOrder('ord-deferred')?.generation_attempts, 0);
+  assert.equal(mock.getOrder('ord-deferred')?.status, 'pago');
+
+  // Exhausted order is still blocked BEFORE calling Gemini
+  const blocked = await assertOrderAuthorizedForPipeline(
+    { headers: {} },
+    'ord-exhausted',
+    'tok-exh',
+    { isNewRun: false, enforceQuotaOnly: true, supabaseClient: mock.client }
+  );
+  assert.equal(blocked.authorized, false);
+  assert.equal(blocked.statusCode, 429);
+
+  // Committing after successful analysis increments generation_attempts and sets gerando_sprites
+  await commitOrderGenerationAttempt(preCheck.order, preCheck.isAdmin, mock.client);
+  assert.equal(mock.getOrder('ord-deferred')?.generation_attempts, 1);
+  assert.equal(mock.getOrder('ord-deferred')?.status, 'gerando_sprites');
+});
+
 
 

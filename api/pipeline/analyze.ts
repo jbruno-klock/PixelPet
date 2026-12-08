@@ -14,6 +14,7 @@ import {
 } from '../_lib/geminiRetry.js';
 import {
   assertOrderAuthorizedForPipeline,
+  commitOrderGenerationAttempt,
   downloadOrderPhotosFromStorage,
 } from '../_lib/orderGuard.js';
 import type {
@@ -27,14 +28,50 @@ import type {
 
 const ALLOWED_IMAGE_MIMES = new Set(['image/jpeg', 'image/png', 'image/webp']);
 const ANALYZE_STAGE = 'Análise multimodal das fotos';
-const DEFAULT_ANALYZE_MODEL_CHAIN = ['gemini-2.5-flash', 'gemini-2.5-flash-lite'] as const;
+const DEFAULT_ANALYZE_MODEL_CHAIN = ['gemini-3.5-flash-lite'] as const;
 
 export function getAnalyzeModelFallbackChain(): string[] {
-  const custom = (process.env.GEMINI_ANALYZE_MODEL || '').trim();
+  const custom = (
+    process.env.GEMINI_ANALYSIS_MODEL ||
+    process.env.GEMINI_ANALYZE_MODEL ||
+    ''
+  ).trim();
   const ordered = custom
     ? [custom, ...DEFAULT_ANALYZE_MODEL_CHAIN]
     : [...DEFAULT_ANALYZE_MODEL_CHAIN];
   return Array.from(new Set(ordered));
+}
+
+export function parseAnalyzeJsonResponse(rawText: string): Record<string, unknown> {
+  const trimmed = String(rawText || '').trim();
+  if (!trimmed) return {};
+
+  const fencedMatch = /```(?:json)?\s*([\s\S]*?)\s*```/i.exec(trimmed);
+  const candidate = fencedMatch
+    ? fencedMatch[1].trim()
+    : trimmed
+        .replace(/^```(?:json)?\s*/i, '')
+        .replace(/\s*```$/i, '')
+        .trim();
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(candidate);
+  } catch {
+    const firstBrace = candidate.indexOf('{');
+    const lastBrace = candidate.lastIndexOf('}');
+    if (firstBrace !== -1 && lastBrace > firstBrace) {
+      parsed = JSON.parse(candidate.slice(firstBrace, lastBrace + 1));
+    } else {
+      throw new Error('Resposta JSON inválida retornada pelo modelo na análise multimodal.');
+    }
+  }
+
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new Error('Estrutura JSON inesperada retornada pelo modelo na análise multimodal.');
+  }
+
+  return parsed as Record<string, unknown>;
 }
 
 function getGeminiClient(): GoogleGenAI | null {
@@ -95,9 +132,12 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
       return;
     }
 
-    // HARD PAYMENT & QUOTA GUARD: Must run BEFORE any Gemini API call
+    // HARD PAYMENT & QUOTA GUARD: Must run BEFORE any Gemini API call.
+    // Quota is checked here without incrementing yet so HTTP 404 model-config errors
+    // or missing API keys never consume the customer's generation attempts.
     const auth = await assertOrderAuthorizedForPipeline(req, orderId, accessToken, {
-      isNewRun: true,
+      isNewRun: false,
+      enforceQuotaOnly: true,
     });
     if (!auth.authorized) {
       res.status(auth.statusCode).json({
@@ -436,7 +476,7 @@ Retorne estritamente JSON no schema especificado.`,
       });
 
     const rawText = (response.text || '{}').trim();
-    const parsed = JSON.parse(rawText) as {
+    const parsed = parseAnalyzeJsonResponse(rawText) as {
       characterSheet?: string;
       palette?: Partial<PetPalette>;
       secondaryPalette?: Partial<PetPalette>;
@@ -447,6 +487,10 @@ Retorne estritamente JSON no schema especificado.`,
       secondaryVisualTraits?: string[];
       secondaryCustomActions?: CustomActionDef[];
     };
+
+    // Only commit the generation attempt & transition to "gerando_sprites"
+    // once the multimodal analysis call succeeds without 404/config errors.
+    await commitOrderGenerationAttempt(auth.order, auth.isAdmin);
 
     const fallback1 = DEFAULT_PALETTES[pets[0].animalType] || DEFAULT_PALETTES.gato;
     const fallback2 = pets[1]
