@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import fs from 'node:fs';
 import {
   GeminiPipelineError,
   callGeminiWithRetryAndFallback,
@@ -8,37 +9,39 @@ import {
   isImmediateFallbackError,
   isTransientGeminiError,
 } from '../api/_lib/geminiRetry.js';
-import { getImageModelFallbackChain } from '../api/pipeline/generate-sheet.js';
+import {
+  IMAGE_SHEET_ATTEMPT_TIMEOUT_MS,
+  IMAGE_SHEET_MIN_REMAINING_FOR_RETRY_MS,
+  IMAGE_SHEET_TOTAL_BUDGET_MS,
+  getImageModelFallbackChain,
+  maxDuration as generateSheetMaxDuration,
+} from '../api/pipeline/generate-sheet.js';
 import {
   getAnalyzeModelFallbackChain,
+  maxDuration as analyzeMaxDuration,
   parseAnalyzeJsonResponse,
 } from '../api/pipeline/analyze.js';
+import { maxDuration as cropMaxDuration } from '../api/pipeline/crop.js';
+import { maxDuration as packageMaxDuration } from '../api/pipeline/package.js';
 
-test('getImageModelFallbackChain returns official Gemini image models in exact order and honors GEMINI_IMAGE_MODEL', () => {
+test('getImageModelFallbackChain uses only gemini-2.5-flash-image (no dead preview/pro models) and honors GEMINI_IMAGE_MODEL', () => {
   const previous = process.env.GEMINI_IMAGE_MODEL;
   try {
     delete process.env.GEMINI_IMAGE_MODEL;
-    assert.deepEqual(getImageModelFallbackChain(), [
-      'gemini-2.5-flash-image',
-      'gemini-2.5-flash-image-preview',
-      'gemini-3-pro-image-preview',
-    ]);
+    const defaultChain = getImageModelFallbackChain();
+    assert.deepEqual(defaultChain, ['gemini-2.5-flash-image']);
+    assert.equal(defaultChain.includes('gemini-2.5-flash-image-preview'), false);
+    assert.equal(defaultChain.includes('gemini-3-pro-image-preview'), false);
 
     process.env.GEMINI_IMAGE_MODEL = 'gemini-2.5-flash-image-custom';
     assert.deepEqual(getImageModelFallbackChain(), [
       'gemini-2.5-flash-image-custom',
       'gemini-2.5-flash-image',
-      'gemini-2.5-flash-image-preview',
-      'gemini-3-pro-image-preview',
     ]);
 
-    // Deduplicates if GEMINI_IMAGE_MODEL is already in the default list
-    process.env.GEMINI_IMAGE_MODEL = 'gemini-3-pro-image-preview';
-    assert.deepEqual(getImageModelFallbackChain(), [
-      'gemini-3-pro-image-preview',
-      'gemini-2.5-flash-image',
-      'gemini-2.5-flash-image-preview',
-    ]);
+    // Deduplicates if GEMINI_IMAGE_MODEL matches default
+    process.env.GEMINI_IMAGE_MODEL = 'gemini-2.5-flash-image';
+    assert.deepEqual(getImageModelFallbackChain(), ['gemini-2.5-flash-image']);
   } finally {
     if (previous === undefined) {
       delete process.env.GEMINI_IMAGE_MODEL;
@@ -46,6 +49,29 @@ test('getImageModelFallbackChain returns official Gemini image models in exact o
       process.env.GEMINI_IMAGE_MODEL = previous;
     }
   }
+});
+
+test('all api/pipeline routes export maxDuration=60 and vercel.json covers api/**/*.js and api/**/*.ts', () => {
+  assert.equal(analyzeMaxDuration, 60);
+  assert.equal(generateSheetMaxDuration, 60);
+  assert.equal(cropMaxDuration, 60);
+  assert.equal(packageMaxDuration, 60);
+  assert.equal(IMAGE_SHEET_TOTAL_BUDGET_MS, 50_000);
+  assert.equal(IMAGE_SHEET_ATTEMPT_TIMEOUT_MS, 42_000);
+  assert.equal(IMAGE_SHEET_MIN_REMAINING_FOR_RETRY_MS, 18_000);
+
+  const vercelJson = JSON.parse(fs.readFileSync('vercel.json', 'utf8'));
+  assert.equal(vercelJson.functions['api/**/*.js']?.maxDuration, 60);
+  assert.equal(vercelJson.functions['api/**/*.ts']?.maxDuration, 60);
+  assert.ok(
+    Array.isArray(vercelJson.rewrites) &&
+      vercelJson.rewrites.some(
+        (r: { source?: string; destination?: string }) =>
+          typeof r.source === 'string' &&
+          r.source.includes('!api') &&
+          r.destination === '/index.html'
+      )
+  );
 });
 
 test('classifies transient (503/429) vs immediate-fallback (404/400) vs auth/runtime errors accurately', () => {
@@ -446,4 +472,110 @@ test('parseAnalyzeJsonResponse parses plain JSON, Markdown fences, and prose-wra
 
   assert.throws(() => parseAnalyzeJsonResponse('sem json algum'));
 });
+
+test('aborts stalled image call via AbortController timeout and returns friendly HTTP 503 without server retry', async () => {
+  let receivedSignal: AbortSignal | undefined;
+  let calls = 0;
+  let caught: unknown = null;
+
+  try {
+    await callGeminiWithRetryAndFallback(
+      [
+        {
+          model: 'gemini-2.5-flash-image',
+          execute: async (_model, signal) => {
+            calls++;
+            receivedSignal = signal;
+            return await new Promise<string>((_resolve, reject) => {
+              signal?.addEventListener('abort', () => {
+                reject(new Error('Request aborted'));
+              });
+            });
+          },
+        },
+      ],
+      {
+        stage: 'Fábrica de Sprites — Folha 2',
+        maxAttemptsPerModel: 2,
+        backoffMs: [1500],
+        totalBudgetMs: 60,
+        attemptTimeoutMs: 30,
+        minRemainingForRetryMs: 40,
+        timeoutErrorMessage: 'A IA demorou mais que o esperado nesta folha. Tente reprocessar.',
+        sleepFn: async () => {},
+        logger: () => {},
+      }
+    );
+  } catch (err) {
+    caught = err;
+  }
+
+  assert.equal(calls, 1);
+  assert.equal(receivedSignal?.aborted, true);
+  assert.ok(caught instanceof GeminiPipelineError);
+  const formatted = formatPipelineErrorResponse(
+    caught,
+    'Fábrica de Sprites — Folha 2',
+    'gemini-2.5-flash-image'
+  );
+  assert.equal(formatted.statusCode, 503);
+  assert.equal(formatted.payload.code, 'TIMEOUT_BUDGET_EXCEEDED');
+  assert.equal(formatted.payload.retryable, true);
+  assert.equal(
+    formatted.payload.error,
+    'A IA demorou mais que o esperado nesta folha. Tente reprocessar.'
+  );
+});
+
+test('skips server retry immediately when remaining time budget is below 18s (prevents Vercel 504)', async () => {
+  let fakeNow = 0;
+  let calls = 0;
+  const sleeps: number[] = [];
+  let caught: unknown = null;
+
+  try {
+    await callGeminiWithRetryAndFallback(
+      [
+        {
+          model: 'gemini-2.5-flash-image',
+          execute: async () => {
+            calls++;
+            // Simulate a slow 35-second Gemini call that ends with 503 -> only 15s left (< 18s)
+            fakeNow += 35_000;
+            throw Object.assign(new Error('503 UNAVAILABLE'), { status: 503 });
+          },
+        },
+      ],
+      {
+        stage: 'Fábrica de Sprites — Folha 1',
+        maxAttemptsPerModel: 2,
+        backoffMs: [1500],
+        totalBudgetMs: 50_000,
+        attemptTimeoutMs: 42_000,
+        minRemainingForRetryMs: 18_000,
+        timeoutErrorMessage: 'A IA demorou mais que o esperado nesta folha. Tente reprocessar.',
+        nowFn: () => fakeNow,
+        sleepFn: async (ms) => {
+          sleeps.push(ms);
+          fakeNow += ms;
+        },
+        logger: () => {},
+      }
+    );
+  } catch (err) {
+    caught = err;
+  }
+
+  assert.equal(calls, 1);
+  assert.deepEqual(sleeps, []);
+  const formatted = formatPipelineErrorResponse(
+    caught,
+    'Fábrica de Sprites — Folha 1',
+    'gemini-2.5-flash-image'
+  );
+  assert.equal(formatted.statusCode, 503);
+  assert.equal(formatted.payload.code, 'TIMEOUT_BUDGET_EXCEEDED');
+  assert.equal(formatted.payload.retryable, true);
+});
+
 

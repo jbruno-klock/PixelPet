@@ -26,6 +26,8 @@ import type {
   SpeciesProfile,
 } from '../_lib/types.js';
 
+export const maxDuration = 60;
+
 const ALLOWED_IMAGE_MIMES = new Set(['image/jpeg', 'image/png', 'image/webp']);
 const ANALYZE_STAGE = 'Análise multimodal das fotos';
 const DEFAULT_ANALYZE_MODEL_CHAIN = ['gemini-3.5-flash-lite'] as const;

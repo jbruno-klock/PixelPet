@@ -35,6 +35,8 @@ import type {
   GeneratedSpriteAsset,
 } from '../_lib/types.js';
 
+export const maxDuration = 60;
+
 function hexToRgba(hex: string): [number, number, number, number] {
   const clean = HEX_COLOR_RE.test(hex) ? hex.slice(1) : '1E1B18';
   const r = parseInt(clean.slice(0, 2), 16);

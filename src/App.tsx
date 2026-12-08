@@ -21,6 +21,15 @@ import {
 } from './lib/firestoreService';
 import { calculateOrderPricing } from './lib/pricing';
 import { parseApiJsonResponse } from './lib/httpResponse';
+import {
+  compressAnchorSheetToJpeg,
+  createEmptyOrderCheckpoint,
+  fetchPipelineJsonWithAutoRetry,
+  type CroppedSheetApiResponse,
+  type GeneratedRawSheetAsset,
+  type PetPipelineSheetCache,
+  type PipelineOrderCheckpoint,
+} from './lib/pipelineClient';
 import { isSupabaseConfigured, supabaseConfigError } from './lib/supabaseClient';
 import {
   fetchPublicStoreSettingsFromSupabase,
@@ -243,6 +252,7 @@ function PixelPetApp() {
   // Discreet 5-click shortcut detector on the footer brand name (navigation only, still requires login)
   const footerShortcutRef = useRef(createRapidClickDetector(5, 2500));
   const orderPhotosRef = useRef<Map<string, Array<{ mimeType: string; base64: string }>>>(new Map());
+  const pipelineCheckpointRef = useRef<Map<string, PipelineOrderCheckpoint>>(new Map());
   const ordersRef = useRef<Order[]>(userOrders);
   const startedPipelineOrderIdsRef = useRef<Set<string>>(new Set());
   const checkingPaymentRef = useRef<Set<string>>(new Set());
@@ -382,15 +392,12 @@ function PixelPetApp() {
         orderPhotosRef.current.set(order.id, photos);
       }
 
-      type SheetApiResponse = {
+      type GenerateSheetApiResponse = {
         sheet: SpriteSheetKind;
         model?: string;
         expectedCount?: number;
-        anchorSheetBase64?: string;
-        anchorSheetMimeType?: string;
-        rawSheetDataUrl?: string;
-        sprites?: GeneratedSpriteAsset[];
-        metrics?: SpritePipelineMetrics;
+        rawSheetBase64?: string;
+        rawSheetMimeType?: string;
         error?: string;
       };
 
@@ -400,378 +407,471 @@ function PixelPetApp() {
         return 'Folha 3 — Ações, Personalidade & Interação';
       };
 
-      const makeRawPreview = (res: SheetApiResponse): RawSpriteSheetPreview | null => {
-        if (!res.rawSheetDataUrl) return null;
+      const sheetNumberLabel = (sheet: SpriteSheetKind): string => {
+        if (sheet === 'primary') return 'Folha 1/3';
+        if (sheet === 'secondary') return 'Folha 2/3';
+        return 'Folha 3/3';
+      };
+
+      // Reuse partial checkpoint if resuming after an error so completed analysis / earlier sheets are never redone
+      let checkpoint =
+        order.status === 'error' ? pipelineCheckpointRef.current.get(order.id) : undefined;
+      if (!checkpoint) {
+        checkpoint = createEmptyOrderCheckpoint();
+        pipelineCheckpointRef.current.set(order.id, checkpoint);
+      }
+
+      const buildPreviewFromCrop = (
+        sheet: SpriteSheetKind,
+        model: string | undefined,
+        cropRes: CroppedSheetApiResponse
+      ): RawSpriteSheetPreview | null => {
+        if (!cropRes.rawSheetDataUrl) return null;
         return {
-          sheet: res.sheet,
-          label: sheetMetaLabel(res.sheet),
-          dataUrl: res.rawSheetDataUrl,
-          model: res.model,
-          detectedIslands: res.metrics?.detectedIslands,
-          expectedCount: res.expectedCount,
-          detectedBgHex: res.metrics?.detectedBgHex,
+          sheet,
+          label: sheetMetaLabel(sheet),
+          dataUrl: cropRes.rawSheetDataUrl,
+          model,
+          detectedIslands: cropRes.metrics?.detectedIslands,
+          expectedCount: cropRes.expectedCount,
+          detectedBgHex: cropRes.metrics?.detectedBgHex,
         };
       };
 
-      try {
-        // Etapa 1: Análise multimodal das fotos + paleta fiel
+      const collectOrderedSprites = (cache: PetPipelineSheetCache): GeneratedSpriteAsset[] => [
+        ...(cache.croppedSprites.primary || []),
+        ...(cache.croppedSprites.secondary || []),
+        ...(cache.croppedSprites.tertiary || []),
+      ];
+
+      const collectOrderedPreviews = (cache: PetPipelineSheetCache): RawSpriteSheetPreview[] =>
+        (['primary', 'secondary', 'tertiary'] as const)
+          .map((s) => cache.rawPreviews[s])
+          .filter((item): item is RawSpriteSheetPreview => Boolean(item));
+
+      const generateSingleSheet = async (params: {
+        sheet: SpriteSheetKind;
+        pet: PetConfigInput;
+        petLabel: string;
+        characterSheet: string;
+        palette: PetPalette;
+        visualTraits: string[];
+        customActions?: CustomActionDef[];
+        speciesProfile?: SpeciesProfile;
+        anchorBase64?: string;
+        anchorMimeType?: string;
+        sheetCache: PetPipelineSheetCache;
+      }): Promise<GeneratedRawSheetAsset> => {
+        const cached = params.sheetCache.rawSheets[params.sheet];
+        if (cached?.rawSheetBase64) {
+          return cached;
+        }
+
+        const response = await fetchPipelineJsonWithAutoRetry<GenerateSheetApiResponse>({
+          url: '/api/pipeline/generate-sheet',
+          headers: authHeaders,
+          body: {
+            ...orderAuthPayload,
+            sheet: params.sheet,
+            pet: params.pet,
+            characterSheet: params.characterSheet,
+            palette: params.palette,
+            visualTraits: params.visualTraits,
+            ...(params.sheet === 'tertiary' && params.customActions
+              ? { customActions: params.customActions }
+              : {}),
+            speciesProfile: params.speciesProfile,
+            photos: params.sheet === 'primary' ? effectivePhotos : effectivePhotos.slice(0, 1),
+            ...(params.anchorBase64
+              ? {
+                  anchorSheetBase64: params.anchorBase64,
+                  anchorSheetMimeType: params.anchorMimeType || 'image/jpeg',
+                }
+              : {}),
+          },
+          fallbackError: `Falha ao gerar ${sheetNumberLabel(params.sheet)} de ${params.petLabel}.`,
+          maxAutoRetries: 1,
+          retryDelayMs: 1500,
+          onRetry: (_attempt, statusCode) => {
+            patchLocal({
+              pipelineStatusMessage: `${sheetNumberLabel(params.sheet)} de ${params.petLabel} demorou mais que o esperado (HTTP ${statusCode}). Tentando novamente apenas esta folha sem refazer as anteriores...`,
+            });
+          },
+        });
+
+        if (!response.rawSheetBase64) {
+          throw new Error(
+            response.error ||
+              `${sheetNumberLabel(params.sheet)} de ${params.petLabel} não retornou a imagem gerada.`
+          );
+        }
+
+        const asset: GeneratedRawSheetAsset = {
+          sheet: params.sheet,
+          model: response.model,
+          expectedCount: response.expectedCount,
+          rawSheetBase64: response.rawSheetBase64,
+          rawSheetMimeType: response.rawSheetMimeType || 'image/png',
+        };
+        params.sheetCache.rawSheets[params.sheet] = asset;
+        return asset;
+      };
+
+      const cropSingleSheet = async (params: {
+        sheet: SpriteSheetKind;
+        pet: PetConfigInput;
+        petLabel: string;
+        speciesProfile?: SpeciesProfile;
+        customActions?: CustomActionDef[];
+        rawAsset: GeneratedRawSheetAsset;
+        isFinalSheet?: boolean;
+        sheetCache: PetPipelineSheetCache;
+      }): Promise<GeneratedSpriteAsset[]> => {
+        const cachedSprites = params.sheetCache.croppedSprites[params.sheet];
+        if (cachedSprites && cachedSprites.length > 0) {
+          return cachedSprites;
+        }
+
+        const cropRes = await fetchPipelineJsonWithAutoRetry<CroppedSheetApiResponse>({
+          url: '/api/pipeline/crop',
+          headers: authHeaders,
+          body: {
+            ...orderAuthPayload,
+            sheet: params.sheet,
+            isFinalSheet: Boolean(params.isFinalSheet),
+            pet: params.pet,
+            speciesProfile: params.speciesProfile,
+            customActions: params.sheet === 'tertiary' ? params.customActions : undefined,
+            imageBase64: params.rawAsset.rawSheetBase64,
+          },
+          fallbackError: `Falha ao recortar ${sheetNumberLabel(params.sheet)} de ${params.petLabel}.`,
+          maxAutoRetries: 1,
+          retryDelayMs: 1000,
+          onRetry: (_attempt, statusCode) => {
+            patchLocal({
+              pipelineStatusMessage: `Recorte de ${sheetNumberLabel(params.sheet)} de ${params.petLabel} instável (HTTP ${statusCode}). Tentando novamente apenas o recorte...`,
+            });
+          },
+        });
+
+        if (!cropRes.sprites || cropRes.sprites.length === 0) {
+          throw new Error(
+            cropRes.error ||
+              `O recorte por detecção de ilhas de ${sheetNumberLabel(params.sheet)} não retornou quadros válidos.`
+          );
+        }
+
+        params.sheetCache.croppedSprites[params.sheet] = cropRes.sprites;
+        if (params.sheet === 'primary' && cropRes.metrics) {
+          params.sheetCache.primaryMetrics = cropRes.metrics;
+        }
+        const preview = buildPreviewFromCrop(params.sheet, params.rawAsset.model, cropRes);
+        if (preview) {
+          params.sheetCache.rawPreviews[params.sheet] = preview;
+        }
+
+        return cropRes.sprites;
+      };
+
+      const runPetGenerationAndCrop = async (params: {
+        petIndex: 1 | 2;
+        pet: PetConfigInput;
+        characterSheet: string;
+        palette: PetPalette;
+        visualTraits: string[];
+        customActions: CustomActionDef[];
+        speciesProfile?: SpeciesProfile;
+        sheetCache: PetPipelineSheetCache;
+        isLastPetInOrder: boolean;
+      }) => {
+        const petLabel =
+          params.petIndex === 1 ? params.pet.name : `${params.pet.name} (Pet 2)`;
+
+        // 2) Gerar SOMENTE a Folha 1 (âncora visual)
         patchLocal({
-          status: 'analyzing',
-          pipelineStep: 1,
-          pipelineStatusMessage: 'Analisando fotos e extraindo paleta de cores fiel do pet...',
+          status: 'generating',
+          pipelineStep: params.petIndex === 1 ? 2 : 4,
+          pipelineStatusMessage: `Gerando Folha 1/3 HD de ${petLabel} (12 poses base + âncora visual)...`,
+        });
+        if (isCloud && params.petIndex === 1) {
+          await updateCloudOrderPipeline(order.id, {
+            status: 'generating',
+            pipelineStep: 2,
+            characterSheet: params.characterSheet,
+            palette: params.palette,
+            secondaryPalette: checkpoint.analysis?.secondaryPalette,
+            visualTraits: checkpoint.analysis?.visualTraits1,
+            customActions: checkpoint.analysis?.customActions1,
+            secondaryVisualTraits: checkpoint.analysis?.visualTraits2,
+            secondaryCustomActions: checkpoint.analysis?.customActions2,
+            speciesProfile: checkpoint.analysis?.speciesProfile1,
+            secondarySpeciesProfile: checkpoint.analysis?.speciesProfile2,
+          });
+        }
+
+        const rawPrimary = await generateSingleSheet({
+          sheet: 'primary',
+          pet: params.pet,
+          petLabel,
+          characterSheet: params.characterSheet,
+          palette: params.palette,
+          visualTraits: params.visualTraits,
+          speciesProfile: params.speciesProfile,
+          sheetCache: params.sheetCache,
+        });
+
+        // Comprimir cópia de referência da Folha 1 no navegador para <= 1024px JPEG (0.85)
+        // mantendo o PNG original intacto em rawPrimary.rawSheetBase64 para o recorte final
+        if (!params.sheetCache.compressedAnchor) {
+          params.sheetCache.compressedAnchor = await compressAnchorSheetToJpeg(
+            rawPrimary.rawSheetBase64,
+            rawPrimary.rawSheetMimeType,
+            1024,
+            0.85
+          );
+        }
+        const anchorRef = params.sheetCache.compressedAnchor;
+
+        // 3) Gerar SOMENTE a Folha 2 usando a Folha 1 compactada como âncora
+        patchLocal({
+          status: 'cleaning',
+          pipelineStep: params.petIndex === 1 ? 3 : 4,
+          pipelineStatusMessage: `Gerando Folha 2/3 de ${petLabel} ancorada na Folha 1 (corrida, sono e física)...`,
+        });
+        if (isCloud && params.petIndex === 1) {
+          await updateCloudOrderPipeline(order.id, { status: 'cleaning', pipelineStep: 3 });
+        }
+
+        const rawSecondary = await generateSingleSheet({
+          sheet: 'secondary',
+          pet: params.pet,
+          petLabel,
+          characterSheet: params.characterSheet,
+          palette: params.palette,
+          visualTraits: params.visualTraits,
+          speciesProfile: params.speciesProfile,
+          anchorBase64: anchorRef.base64,
+          anchorMimeType: anchorRef.mimeType,
+          sheetCache: params.sheetCache,
+        });
+
+        // 4) Gerar SOMENTE a Folha 3 usando a Folha 1 compactada como âncora
+        patchLocal({
+          status: 'packaging',
+          pipelineStep: 4,
+          pipelineStatusMessage:
+            params.customActions.length > 0
+              ? `Gerando Folha 3/3 de ${petLabel} com ${params.customActions.length} truque(s) exclusivo(s) do pedido...`
+              : `Gerando Folha 3/3 de ${petLabel} ancorada na Folha 1 (ações, personalidade e interação)...`,
+        });
+        if (isCloud && params.petIndex === 1) {
+          await updateCloudOrderPipeline(order.id, { status: 'packaging', pipelineStep: 4 });
+        }
+
+        const rawTertiary = await generateSingleSheet({
+          sheet: 'tertiary',
+          pet: params.pet,
+          petLabel,
+          characterSheet: params.characterSheet,
+          palette: params.palette,
+          visualTraits: params.visualTraits,
+          customActions: params.customActions,
+          speciesProfile: params.speciesProfile,
+          anchorBase64: anchorRef.base64,
+          anchorMimeType: anchorRef.mimeType,
+          sheetCache: params.sheetCache,
+        });
+
+        // 5) Recorte isolado por detecção de ilhas, anti-halo 1px e alinhamento (zero chamadas de IA)
+        const sheetsToCrop: Array<{ sheet: SpriteSheetKind; raw: GeneratedRawSheetAsset }> = [
+          { sheet: 'primary', raw: rawPrimary },
+          { sheet: 'secondary', raw: rawSecondary },
+          { sheet: 'tertiary', raw: rawTertiary },
+        ];
+
+        for (let idx = 0; idx < sheetsToCrop.length; idx++) {
+          const item = sheetsToCrop[idx];
+          const isFinalOrderSheet = params.isLastPetInOrder && idx === sheetsToCrop.length - 1;
+          patchLocal({
+            status: 'packaging',
+            pipelineStep: 4,
+            pipelineStatusMessage: `Recortando ${sheetNumberLabel(item.sheet)} de ${petLabel} por detecção de ilhas e limpeza anti-halo 1px...`,
+          });
+
+          await cropSingleSheet({
+            sheet: item.sheet,
+            pet: params.pet,
+            petLabel,
+            speciesProfile: params.speciesProfile,
+            customActions: params.customActions,
+            rawAsset: item.raw,
+            isFinalSheet: isFinalOrderSheet,
+            sheetCache: params.sheetCache,
+          });
+
+          const pet1SoFar = collectOrderedSprites(checkpoint.pet1);
+          const pet2SoFar = collectOrderedSprites(checkpoint.pet2);
+          patchLocal({
+            generatedSprites: {
+              pet1: pet1SoFar,
+              ...(pet2SoFar.length > 0 ? { pet2: pet2SoFar } : {}),
+            },
+            rawSheets: {
+              pet1: collectOrderedPreviews(checkpoint.pet1),
+              ...(collectOrderedPreviews(checkpoint.pet2).length > 0
+                ? { pet2: collectOrderedPreviews(checkpoint.pet2) }
+                : {}),
+            },
+            spriteMetrics: checkpoint.pet1.primaryMetrics
+              ? {
+                  ...checkpoint.pet1.primaryMetrics,
+                  spriteCount: pet1SoFar.length + pet2SoFar.length,
+                }
+              : undefined,
+          });
+        }
+      };
+
+      try {
+        // Etapa 1: Análise multimodal das fotos + paleta fiel (1 chamada isolada)
+        if (!checkpoint.analysis) {
+          patchLocal({
+            status: 'analyzing',
+            pipelineStep: 1,
+            pipelineStatusMessage: 'Analisando fotos e extraindo paleta de cores fiel do pet...',
+            errorMessage: undefined,
+          });
+          if (isCloud) {
+            await updateCloudOrderPipeline(order.id, { status: 'analyzing', pipelineStep: 1 });
+          }
+
+          const analyzeBody = await fetchPipelineJsonWithAutoRetry<{
+            characterSheet?: string;
+            palette?: PetPalette;
+            secondaryPalette?: PetPalette;
+            visualTraits?: string[];
+            customActions?: CustomActionDef[];
+            secondaryVisualTraits?: string[];
+            secondaryCustomActions?: CustomActionDef[];
+            speciesProfile?: SpeciesProfile;
+            secondarySpeciesProfile?: SpeciesProfile;
+            error?: string;
+          }>({
+            url: '/api/pipeline/analyze',
+            headers: authHeaders,
+            body: {
+              ...orderAuthPayload,
+              packageType: order.packageType,
+              pets: order.pets,
+              toys: order.toys,
+              photos: effectivePhotos,
+            },
+            fallbackError: 'Falha na análise das fotos pela IA.',
+            maxAutoRetries: 1,
+            retryDelayMs: 1500,
+            onRetry: (_attempt, statusCode) => {
+              patchLocal({
+                pipelineStatusMessage: `Análise multimodal demorou mais que o esperado (HTTP ${statusCode}). Tentando novamente...`,
+              });
+            },
+          });
+
+          if (!analyzeBody.palette) {
+            throw new Error(analyzeBody.error || 'Falha na análise das fotos pela IA.');
+          }
+
+          checkpoint.analysis = {
+            characterSheet: analyzeBody.characterSheet || '',
+            palette1: analyzeBody.palette,
+            palette2: analyzeBody.secondaryPalette || SECONDARY_DUO_PALETTE,
+            secondaryPalette: analyzeBody.secondaryPalette,
+            visualTraits1: Array.isArray(analyzeBody.visualTraits) ? analyzeBody.visualTraits : [],
+            customActions1: Array.isArray(analyzeBody.customActions) ? analyzeBody.customActions : [],
+            visualTraits2: Array.isArray(analyzeBody.secondaryVisualTraits)
+              ? analyzeBody.secondaryVisualTraits
+              : [],
+            customActions2: Array.isArray(analyzeBody.secondaryCustomActions)
+              ? analyzeBody.secondaryCustomActions
+              : [],
+            speciesProfile1: analyzeBody.speciesProfile,
+            speciesProfile2: analyzeBody.secondarySpeciesProfile,
+          };
+        }
+
+        const analysis = checkpoint.analysis;
+        patchLocal({
           errorMessage: undefined,
+          characterSheet: analysis.characterSheet,
+          palette: analysis.palette1,
+          secondaryPalette: analysis.secondaryPalette,
+          visualTraits: analysis.visualTraits1,
+          customActions: analysis.customActions1,
+          secondaryVisualTraits: analysis.visualTraits2,
+          secondaryCustomActions: analysis.customActions2,
+          speciesProfile: analysis.speciesProfile1,
+          secondarySpeciesProfile: analysis.speciesProfile2,
+        });
+
+        const hasSecondPet = order.packageType === 'duo' && Boolean(order.pets[1]);
+
+        await runPetGenerationAndCrop({
+          petIndex: 1,
+          pet: order.pets[0],
+          characterSheet: analysis.characterSheet,
+          palette: analysis.palette1,
+          visualTraits: analysis.visualTraits1,
+          customActions: analysis.customActions1,
+          speciesProfile: analysis.speciesProfile1,
+          sheetCache: checkpoint.pet1,
+          isLastPetInOrder: !hasSecondPet,
+        });
+
+        if (hasSecondPet && order.pets[1]) {
+          await runPetGenerationAndCrop({
+            petIndex: 2,
+            pet: order.pets[1],
+            characterSheet: analysis.characterSheet,
+            palette: analysis.palette2,
+            visualTraits: analysis.visualTraits2,
+            customActions: analysis.customActions2,
+            speciesProfile: analysis.speciesProfile2,
+            sheetCache: checkpoint.pet2,
+            isLastPetInOrder: true,
+          });
+        }
+
+        const pet1AllSprites = collectOrderedSprites(checkpoint.pet1);
+        const pet1RawSheets = collectOrderedPreviews(checkpoint.pet1);
+        const pet2AllSprites = hasSecondPet ? collectOrderedSprites(checkpoint.pet2) : undefined;
+        const pet2RawSheets = hasSecondPet ? collectOrderedPreviews(checkpoint.pet2) : undefined;
+
+        // Clear checkpoint on full completion so future manual reprocessing generates fresh art
+        pipelineCheckpointRef.current.delete(order.id);
+
+        // Etapa Final: Pronto para inspeção em fundo preto/claro, folhas originais (debug) e download ZIP
+        patchLocal({
+          status: 'ready',
+          pipelineStep: 5,
+          pipelineStatusMessage:
+            'Sprites HD recortados por detecção de ilhas, alinhados pela base e prontos para download.',
+          generatedSprites: {
+            pet1: pet1AllSprites,
+            ...(pet2AllSprites && pet2AllSprites.length > 0 ? { pet2: pet2AllSprites } : {}),
+          },
+          rawSheets: {
+            pet1: pet1RawSheets,
+            ...(pet2RawSheets && pet2RawSheets.length > 0 ? { pet2: pet2RawSheets } : {}),
+          },
+          spriteMetrics: checkpoint.pet1.primaryMetrics
+            ? {
+                ...checkpoint.pet1.primaryMetrics,
+                spriteCount: pet1AllSprites.length + (pet2AllSprites?.length || 0),
+              }
+            : undefined,
         });
         if (isCloud) {
-          await updateCloudOrderPipeline(order.id, { status: 'analyzing', pipelineStep: 1 });
+          await updateCloudOrderPipeline(order.id, { status: 'ready', pipelineStep: 5 });
         }
-
-        const analyzeRes = await fetch('/api/pipeline/analyze', {
-          method: 'POST',
-          headers: authHeaders,
-          body: JSON.stringify({
-            ...orderAuthPayload,
-            packageType: order.packageType,
-            pets: order.pets,
-            toys: order.toys,
-            photos: effectivePhotos,
-          }),
-        });
-
-      const analyzeBody = await parseApiJsonResponse<{
-        characterSheet?: string;
-        palette?: PetPalette;
-        secondaryPalette?: PetPalette;
-        visualTraits?: string[];
-        customActions?: CustomActionDef[];
-        secondaryVisualTraits?: string[];
-        secondaryCustomActions?: CustomActionDef[];
-        speciesProfile?: SpeciesProfile;
-        secondarySpeciesProfile?: SpeciesProfile;
-        error?: string;
-      }>(analyzeRes, 'Falha na análise das fotos pela IA.');
-
-      if (!analyzeBody.palette) {
-        throw new Error(analyzeBody.error || 'Falha na análise das fotos pela IA.');
-      }
-
-      const characterSheet = analyzeBody.characterSheet || '';
-      const palette1 = analyzeBody.palette;
-      const palette2 = analyzeBody.secondaryPalette || SECONDARY_DUO_PALETTE;
-      const visualTraits1 = Array.isArray(analyzeBody.visualTraits) ? analyzeBody.visualTraits : [];
-      const customActions1 = Array.isArray(analyzeBody.customActions) ? analyzeBody.customActions : [];
-      const visualTraits2 = Array.isArray(analyzeBody.secondaryVisualTraits)
-        ? analyzeBody.secondaryVisualTraits
-        : [];
-      const customActions2 = Array.isArray(analyzeBody.secondaryCustomActions)
-        ? analyzeBody.secondaryCustomActions
-        : [];
-      const speciesProfile1 = analyzeBody.speciesProfile;
-      const speciesProfile2 = analyzeBody.secondarySpeciesProfile;
-
-      const pet1RawSheets: RawSpriteSheetPreview[] = [];
-
-      // Etapa 2: Folha 1 (Âncora Visual — 12 poses espaçadas 4x3)
-      patchLocal({
-        status: 'generating',
-        pipelineStep: 2,
-        pipelineStatusMessage: `Gerando Folha 1/3 HD de ${order.pets[0].name} (12 poses base + âncora visual)...`,
-        characterSheet,
-        palette: palette1,
-        secondaryPalette: analyzeBody.secondaryPalette,
-        visualTraits: visualTraits1,
-        customActions: customActions1,
-        secondaryVisualTraits: visualTraits2,
-        secondaryCustomActions: customActions2,
-        speciesProfile: speciesProfile1,
-        secondarySpeciesProfile: speciesProfile2,
-      });
-      if (isCloud) {
-        await updateCloudOrderPipeline(order.id, {
-          status: 'generating',
-          pipelineStep: 2,
-          characterSheet,
-          palette: palette1,
-          secondaryPalette: analyzeBody.secondaryPalette,
-          visualTraits: visualTraits1,
-          customActions: customActions1,
-          secondaryVisualTraits: visualTraits2,
-          secondaryCustomActions: customActions2,
-          speciesProfile: speciesProfile1,
-          secondarySpeciesProfile: speciesProfile2,
-        });
-      }
-
-      const primaryRes = await fetch('/api/pipeline/generate-sheet', {
-        method: 'POST',
-        headers: authHeaders,
-        body: JSON.stringify({
-          ...orderAuthPayload,
-          sheet: 'primary',
-          pet: order.pets[0],
-          characterSheet,
-          palette: palette1,
-          visualTraits: visualTraits1,
-          speciesProfile: speciesProfile1,
-          photos: effectivePhotos,
-        }),
-      });
-
-      const primaryData = await parseApiJsonResponse<SheetApiResponse>(
-        primaryRes,
-        'Falha ao gerar a Folha 1 de sprites em alta definição.'
-      );
-      if (!primaryData.sprites || primaryData.sprites.length === 0 || !primaryData.anchorSheetBase64) {
-        throw new Error(
-          primaryData.error || 'A Folha 1 não retornou sprites válidos para detecção de ilhas.'
-        );
-      }
-
-      const raw1 = makeRawPreview(primaryData);
-      if (raw1) pet1RawSheets.push(raw1);
-
-      // Etapa 3: Folha 2 (12 poses de movimento/sono ancoradas na Folha 1)
-      patchLocal({
-        status: 'cleaning',
-        pipelineStep: 3,
-        pipelineStatusMessage: `Gerando Folha 2/3 de ${order.pets[0].name} ancorada na Folha 1 (corrida, sono e física)...`,
-        generatedSprites: {
-          pet1: primaryData.sprites,
-        },
-        rawSheets: {
-          pet1: [...pet1RawSheets],
-        },
-        spriteMetrics: primaryData.metrics,
-      });
-      if (isCloud) {
-        await updateCloudOrderPipeline(order.id, { status: 'cleaning', pipelineStep: 3 });
-      }
-
-      const secondaryRes = await fetch('/api/pipeline/generate-sheet', {
-        method: 'POST',
-        headers: authHeaders,
-        body: JSON.stringify({
-          ...orderAuthPayload,
-          sheet: 'secondary',
-          pet: order.pets[0],
-          characterSheet,
-          palette: palette1,
-          visualTraits: visualTraits1,
-          speciesProfile: speciesProfile1,
-          photos: effectivePhotos.slice(0, 1),
-          anchorSheetBase64: primaryData.anchorSheetBase64,
-          anchorSheetMimeType: primaryData.anchorSheetMimeType || 'image/jpeg',
-        }),
-      });
-
-      const secondaryData = await parseApiJsonResponse<SheetApiResponse>(
-        secondaryRes,
-        'Falha ao gerar a Folha 2 de animações com âncora visual.'
-      );
-      if (!secondaryData.sprites || secondaryData.sprites.length === 0) {
-        throw new Error(
-          secondaryData.error || 'A Folha 2 de sprites não retornou quadros válidos.'
-        );
-      }
-
-      const raw2 = makeRawPreview(secondaryData);
-      if (raw2) pet1RawSheets.push(raw2);
-
-      // Etapa 4: Folha 3 (12 poses de ações/personalidade/truques exclusivos ancoradas na Folha 1)
-      patchLocal({
-        status: 'packaging',
-        pipelineStep: 4,
-        pipelineStatusMessage:
-          customActions1.length > 0
-            ? `Gerando Folha 3/3 de ${order.pets[0].name} com ${customActions1.length} truque(s) exclusivo(s) do pedido...`
-            : `Gerando Folha 3/3 de ${order.pets[0].name} ancorada na Folha 1 (ações, personalidade e interação)...`,
-        generatedSprites: {
-          pet1: [...primaryData.sprites, ...secondaryData.sprites],
-        },
-        rawSheets: {
-          pet1: [...pet1RawSheets],
-        },
-        spriteMetrics: primaryData.metrics
-          ? {
-              ...primaryData.metrics,
-              spriteCount: primaryData.sprites.length + secondaryData.sprites.length,
-            }
-          : undefined,
-      });
-      if (isCloud) {
-        await updateCloudOrderPipeline(order.id, { status: 'packaging', pipelineStep: 4 });
-      }
-
-      const isSinglePetFinal = order.packageType !== 'duo' || !order.pets[1];
-      const tertiaryRes = await fetch('/api/pipeline/generate-sheet', {
-        method: 'POST',
-        headers: authHeaders,
-        body: JSON.stringify({
-          ...orderAuthPayload,
-          sheet: 'tertiary',
-          isFinalSheet: isSinglePetFinal,
-          pet: order.pets[0],
-          characterSheet,
-          palette: palette1,
-          visualTraits: visualTraits1,
-          customActions: customActions1,
-          speciesProfile: speciesProfile1,
-          photos: effectivePhotos.slice(0, 1),
-          anchorSheetBase64: primaryData.anchorSheetBase64,
-          anchorSheetMimeType: primaryData.anchorSheetMimeType || 'image/jpeg',
-        }),
-      });
-
-      const tertiaryData = await parseApiJsonResponse<SheetApiResponse>(
-        tertiaryRes,
-        'Falha ao gerar a Folha 3 de ações e personalidade.'
-      );
-      if (!tertiaryData.sprites || tertiaryData.sprites.length === 0) {
-        throw new Error(
-          tertiaryData.error || 'A Folha 3 de sprites não retornou quadros válidos.'
-        );
-      }
-
-      const raw3 = makeRawPreview(tertiaryData);
-      if (raw3) pet1RawSheets.push(raw3);
-
-      const pet1AllSprites = [
-        ...primaryData.sprites,
-        ...secondaryData.sprites,
-        ...tertiaryData.sprites,
-      ];
-      let pet2AllSprites: GeneratedSpriteAsset[] | undefined;
-      let pet2RawSheets: RawSpriteSheetPreview[] | undefined;
-
-      // Se for pacote Dupla, gerar as 3 folhas do Pet 2 em chamadas separadas
-      if (order.packageType === 'duo' && order.pets[1]) {
-        const pet2Name = order.pets[1].name;
-        const rawList2: RawSpriteSheetPreview[] = [];
-
-        patchLocal({
-          pipelineStatusMessage: `Gerando Folha 1/3 HD do segundo pet (${pet2Name})...`,
-          generatedSprites: { pet1: pet1AllSprites },
-          rawSheets: { pet1: [...pet1RawSheets] },
-        });
-
-        const pet2PrimaryRes = await fetch('/api/pipeline/generate-sheet', {
-          method: 'POST',
-          headers: authHeaders,
-          body: JSON.stringify({
-            ...orderAuthPayload,
-            sheet: 'primary',
-            pet: order.pets[1],
-            characterSheet,
-            palette: palette2,
-            visualTraits: visualTraits2,
-            speciesProfile: speciesProfile2,
-            photos: effectivePhotos,
-          }),
-        });
-        const pet2Primary = await parseApiJsonResponse<SheetApiResponse>(
-          pet2PrimaryRes,
-          `Falha ao gerar a Folha 1 do segundo pet (${pet2Name}).`
-        );
-
-        if (pet2Primary.sprites?.length && pet2Primary.anchorSheetBase64) {
-          const p2r1 = makeRawPreview(pet2Primary);
-          if (p2r1) rawList2.push(p2r1);
-
-          patchLocal({
-            pipelineStatusMessage: `Gerando Folha 2/3 do segundo pet (${pet2Name}) com âncora visual...`,
-            generatedSprites: { pet1: pet1AllSprites, pet2: pet2Primary.sprites },
-            rawSheets: { pet1: [...pet1RawSheets], pet2: [...rawList2] },
-          });
-
-          const pet2SecondaryRes = await fetch('/api/pipeline/generate-sheet', {
-            method: 'POST',
-            headers: authHeaders,
-            body: JSON.stringify({
-              ...orderAuthPayload,
-              sheet: 'secondary',
-              pet: order.pets[1],
-              characterSheet,
-              palette: palette2,
-              visualTraits: visualTraits2,
-              speciesProfile: speciesProfile2,
-              photos: effectivePhotos.slice(0, 1),
-              anchorSheetBase64: pet2Primary.anchorSheetBase64,
-              anchorSheetMimeType: pet2Primary.anchorSheetMimeType || 'image/jpeg',
-            }),
-          });
-          const pet2Secondary = await parseApiJsonResponse<SheetApiResponse>(
-            pet2SecondaryRes,
-            `Falha ao gerar a Folha 2 do segundo pet (${pet2Name}).`
-          );
-          const p2r2 = makeRawPreview(pet2Secondary);
-          if (p2r2) rawList2.push(p2r2);
-
-          patchLocal({
-            pipelineStatusMessage: `Gerando Folha 3/3 do segundo pet (${pet2Name}) com âncora visual...`,
-            generatedSprites: {
-              pet1: pet1AllSprites,
-              pet2: [...pet2Primary.sprites, ...(pet2Secondary.sprites || [])],
-            },
-            rawSheets: { pet1: [...pet1RawSheets], pet2: [...rawList2] },
-          });
-
-          const pet2TertiaryRes = await fetch('/api/pipeline/generate-sheet', {
-            method: 'POST',
-            headers: authHeaders,
-            body: JSON.stringify({
-              ...orderAuthPayload,
-              sheet: 'tertiary',
-              isFinalSheet: true,
-              pet: order.pets[1],
-              characterSheet,
-              palette: palette2,
-              visualTraits: visualTraits2,
-              customActions: customActions2,
-              speciesProfile: speciesProfile2,
-              photos: effectivePhotos.slice(0, 1),
-              anchorSheetBase64: pet2Primary.anchorSheetBase64,
-              anchorSheetMimeType: pet2Primary.anchorSheetMimeType || 'image/jpeg',
-            }),
-          });
-          const pet2Tertiary = await parseApiJsonResponse<SheetApiResponse>(
-            pet2TertiaryRes,
-            `Falha ao gerar a Folha 3 do segundo pet (${pet2Name}).`
-          );
-          const p2r3 = makeRawPreview(pet2Tertiary);
-          if (p2r3) rawList2.push(p2r3);
-
-          pet2AllSprites = [
-            ...pet2Primary.sprites,
-            ...(pet2Secondary.sprites || []),
-            ...(pet2Tertiary.sprites || []),
-          ];
-          pet2RawSheets = rawList2;
-        }
-      }
-
-      // Etapa 5: Pronto para inspeção em fundo preto/claro, folhas originais (debug) e download ZIP
-      patchLocal({
-        status: 'ready',
-        pipelineStep: 5,
-        pipelineStatusMessage:
-          'Sprites HD recortados por detecção de ilhas, alinhados pela base e prontos para download.',
-        generatedSprites: {
-          pet1: pet1AllSprites,
-          ...(pet2AllSprites ? { pet2: pet2AllSprites } : {}),
-        },
-        rawSheets: {
-          pet1: pet1RawSheets,
-          ...(pet2RawSheets ? { pet2: pet2RawSheets } : {}),
-        },
-        spriteMetrics: primaryData.metrics
-          ? {
-              ...primaryData.metrics,
-              spriteCount: pet1AllSprites.length + (pet2AllSprites?.length || 0),
-            }
-          : undefined,
-      });
-      if (isCloud) {
-        await updateCloudOrderPipeline(order.id, { status: 'ready', pipelineStep: 5 });
-      }
       } catch (err) {
         const msg = err instanceof Error ? err.message : 'Erro inesperado no pipeline.';
         patchLocal({ status: 'error', errorMessage: msg, pipelineStatusMessage: undefined });

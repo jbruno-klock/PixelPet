@@ -6,6 +6,7 @@ import { createServer as createViteServer } from 'vite';
 import healthHandler from './api/health.js';
 import analyzeHandler from './api/pipeline/analyze.js';
 import generateSheetHandler from './api/pipeline/generate-sheet.js';
+import cropHandler from './api/pipeline/crop.js';
 import packageHandler from './api/pipeline/package.js';
 import createPaymentHandler from './api/payments/create.js';
 import paymentWebhookHandler from './api/payments/webhook.js';
@@ -46,6 +47,10 @@ async function createApp() {
 
   app.all('/api/pipeline/generate-sheet', (req, res) => {
     void generateSheetHandler(req, res);
+  });
+
+  app.all('/api/pipeline/crop', (req, res) => {
+    void cropHandler(req, res);
   });
 
   app.all('/api/pipeline/package', (req, res) => {

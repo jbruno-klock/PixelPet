@@ -14,15 +14,7 @@ import {
 import {
   assertOrderAuthorizedForPipeline,
   downloadOrderPhotosFromStorage,
-  markOrderStatusReady,
 } from '../_lib/orderGuard.js';
-import {
-  TARGET_BOTTOM_Y,
-  TARGET_FRAME_HEIGHT,
-  TARGET_FRAME_WIDTH,
-  createCompactAnchorJpeg,
-  sliceAndProcessSpriteSheet,
-} from '../_lib/spriteProcessor.js';
 import {
   buildAnchoredSheetPrompt,
   buildPrimarySheetPrompt,
@@ -38,13 +30,15 @@ import type {
   SpriteSheetKind,
 } from '../_lib/types.js';
 
+export const maxDuration = 60;
+
 const ALLOWED_IMAGE_MIMES = new Set(['image/jpeg', 'image/png', 'image/webp']);
 const VALID_SHEETS = new Set<SpriteSheetKind>(['primary', 'secondary', 'tertiary']);
-const DEFAULT_IMAGE_MODEL_CHAIN = [
-  'gemini-2.5-flash-image',
-  'gemini-2.5-flash-image-preview',
-  'gemini-3-pro-image-preview',
-] as const;
+const DEFAULT_IMAGE_MODEL_CHAIN = ['gemini-2.5-flash-image'] as const;
+
+export const IMAGE_SHEET_TOTAL_BUDGET_MS = 50_000;
+export const IMAGE_SHEET_ATTEMPT_TIMEOUT_MS = 42_000;
+export const IMAGE_SHEET_MIN_REMAINING_FOR_RETRY_MS = 18_000;
 
 export function getImageModelFallbackChain(): string[] {
   const custom = (process.env.GEMINI_IMAGE_MODEL || '').trim();
@@ -101,7 +95,6 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
     const {
       orderId,
       accessToken,
-      isFinalSheet,
       sheet,
       pet,
       characterSheet,
@@ -115,7 +108,6 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
     } = parsedBody as {
       orderId?: string;
       accessToken?: string;
-      isFinalSheet?: boolean;
       sheet?: SpriteSheetKind;
       pet?: BackendPetInput;
       characterSheet?: string;
@@ -278,11 +270,12 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
 
     const candidates = modelChain.map((modelName) => ({
       model: modelName,
-      execute: (model: string) =>
+      execute: (model: string, signal?: AbortSignal) =>
         ai.models.generateContent({
           model,
           contents: { parts },
           config: {
+            abortSignal: signal,
             responseModalities: ['TEXT', 'IMAGE'],
             imageConfig: {
               aspectRatio: grid.aspectRatio,
@@ -294,14 +287,26 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
     const { result: response, modelUsed, usedFallback } =
       await callGeminiWithRetryAndFallback(candidates, {
         stage: stageLabel,
-        maxAttemptsPerModel: 3,
-        backoffMs: [2000, 4000],
+        maxAttemptsPerModel: 2,
+        backoffMs: [1500],
+        totalBudgetMs: IMAGE_SHEET_TOTAL_BUDGET_MS,
+        attemptTimeoutMs: IMAGE_SHEET_ATTEMPT_TIMEOUT_MS,
+        minRemainingForRetryMs: IMAGE_SHEET_MIN_REMAINING_FOR_RETRY_MS,
+        timeoutErrorMessage:
+          'A IA demorou mais que o esperado nesta folha. Tente reprocessar.',
       });
 
     let generatedImageBase64: string | null = null;
+    let generatedImageMimeType = 'image/png';
     for (const part of response.candidates?.[0]?.content?.parts ?? []) {
       if (part.inlineData?.data) {
         generatedImageBase64 = part.inlineData.data;
+        if (
+          typeof part.inlineData.mimeType === 'string' &&
+          ALLOWED_IMAGE_MIMES.has(part.inlineData.mimeType)
+        ) {
+          generatedImageMimeType = part.inlineData.mimeType;
+        }
         break;
       }
     }
@@ -318,43 +323,16 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
       return;
     }
 
-    const rawSheetBuffer = Buffer.from(generatedImageBase64, 'base64');
-    const alignmentMode =
-      safeSpeciesProfile.locomotionType === 'aquatic' ||
-      safeSpeciesProfile.locomotionType === 'flyer'
-        ? 'center_base'
-        : 'bottom';
-    const processed = sliceAndProcessSpriteSheet({
-      imageBuffer: rawSheetBuffer,
-      poseNames: grid.poses.map((p) => p.name),
-      cols: grid.cols,
-      rows: grid.rows,
-      sheet,
-      targetWidth: TARGET_FRAME_WIDTH,
-      targetHeight: TARGET_FRAME_HEIGHT,
-      bottomY: TARGET_BOTTOM_Y,
-      alignmentMode,
-    });
-
-    // Compact JPEG preview of the uncropped original sheet (also serves as Sheet 1 visual anchor for Sheets 2 & 3)
-    const compactRaw = createCompactAnchorJpeg(rawSheetBuffer, 1024);
-    const rawSheetDataUrl = `data:${compactRaw.mimeType};base64,${compactRaw.base64}`;
-
-    // Mark order status as "pronto" in Supabase once the final sheet of the order succeeds
-    if (isFinalSheet === true && auth.order?.id) {
-      await markOrderStatusReady(auth.order.id);
-    }
-
+    // Return the single generated sheet immediately (zero heavy server-side cropping here
+    // so the serverless function finishes well under the Vercel timeout limit).
+    // Island-detection cropping runs in the isolated /api/pipeline/crop route.
     res.status(200).json({
       sheet,
       model: modelUsed,
       usedFallback,
       expectedCount: grid.poses.length,
-      anchorSheetBase64: sheet === 'primary' ? compactRaw.base64 : undefined,
-      anchorSheetMimeType: sheet === 'primary' ? compactRaw.mimeType : undefined,
-      rawSheetDataUrl,
-      sprites: processed.sprites,
-      metrics: processed.metrics,
+      rawSheetBase64: generatedImageBase64,
+      rawSheetMimeType: generatedImageMimeType,
     });
   } catch (error) {
     console.error('Sprite sheet generation error:', error);
