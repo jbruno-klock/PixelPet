@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { Download, Loader2, RefreshCw, Search } from 'lucide-react';
 import { computeSalesSummary, extractOrderDateKey, formatBRL } from '../../lib/pricing';
+import { extractApiErrorMessage } from '../../lib/httpResponse';
 import type { Order, OrderStatus } from '../../types';
 
 interface AdminSalesTabProps {
@@ -54,15 +55,26 @@ export function AdminSalesTab({
 
   const maxDailyRevenue = Math.max(1, ...summary.dailyRevenue.map((d) => d.revenue));
 
+  const [downloadError, setDownloadError] = useState<string | null>(null);
+
   const handleDownloadOrderZip = async (order: Order) => {
     setBusyId(order.id);
+    setDownloadError(null);
     try {
       const res = await fetch('/api/pipeline/package', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ order }),
       });
-      if (!res.ok) return;
+      if (!res.ok) {
+        throw new Error(await extractApiErrorMessage(res, 'Falha ao baixar pacote ZIP.'));
+      }
+      const contentType = (res.headers.get('content-type') || '').toLowerCase();
+      if (contentType.includes('text/html') || contentType.includes('application/json')) {
+        throw new Error(
+          await extractApiErrorMessage(res, 'Resposta inesperada ao baixar arquivo ZIP.')
+        );
+      }
       const blob = await res.blob();
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
@@ -72,6 +84,8 @@ export function AdminSalesTab({
       a.click();
       a.remove();
       URL.revokeObjectURL(url);
+    } catch (err) {
+      setDownloadError(err instanceof Error ? err.message : 'Erro ao baixar pacote ZIP.');
     } finally {
       setBusyId(null);
     }
@@ -98,6 +112,12 @@ export function AdminSalesTab({
           Atualizar dados
         </button>
       </div>
+
+      {downloadError && (
+        <div role="alert" className="p-3 text-xs text-red-800 bg-red-50 border border-red-200 rounded-lg">
+          {downloadError}
+        </div>
+      )}
 
       {/* KPI Strip */}
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">

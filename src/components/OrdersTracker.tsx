@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Check, Download, Loader2, Package, RefreshCw } from 'lucide-react';
 import { PixelSpriteCanvas } from './PixelSpriteCanvas';
 import { DEFAULT_PALETTES, SECONDARY_DUO_PALETTE } from '../lib/defaults';
+import { extractApiErrorMessage } from '../lib/httpResponse';
 import { formatBRL } from '../lib/pricing';
 import type { SpritePoseName } from '../lib/pixelRenderer';
 import type { Order } from '../types';
@@ -59,8 +60,18 @@ export function OrdersTracker({
         body: JSON.stringify({ order }),
       });
       if (!response.ok) {
-        const errBody = await response.json().catch(() => ({ error: 'Falha ao gerar arquivo ZIP.' }));
-        throw new Error(errBody.error || 'Falha ao baixar pacote.');
+        throw new Error(
+          await extractApiErrorMessage(response, 'Falha ao gerar o pacote ZIP.')
+        );
+      }
+      const contentType = (response.headers.get('content-type') || '').toLowerCase();
+      if (contentType.includes('text/html') || contentType.includes('application/json')) {
+        throw new Error(
+          await extractApiErrorMessage(
+            response,
+            'O servidor retornou uma resposta inesperada em vez do arquivo ZIP.'
+          )
+        );
       }
       const blob = await response.blob();
       const url = URL.createObjectURL(blob);

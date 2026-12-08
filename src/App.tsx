@@ -20,6 +20,7 @@ import {
   updateCloudOrderPipeline,
 } from './lib/firestoreService';
 import { calculateOrderPricing } from './lib/pricing';
+import { parseApiJsonResponse } from './lib/httpResponse';
 import { isSupabaseConfigured, supabaseConfigError } from './lib/supabaseClient';
 import {
   fetchPublicStoreSettingsFromSupabase,
@@ -176,14 +177,14 @@ function PixelPetApp() {
         }),
       });
 
-      const body = (await res.json()) as {
+      const body = await parseApiJsonResponse<{
         characterSheet?: string;
         palette?: PetPalette;
         secondaryPalette?: PetPalette;
         error?: string;
-      };
+      }>(res, 'Falha na análise das fotos pela IA.');
 
-      if (!res.ok || !body.palette) {
+      if (!body.palette) {
         throw new Error(body.error || 'Falha na análise das fotos pela IA.');
       }
 
