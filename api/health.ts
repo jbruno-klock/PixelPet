@@ -1,16 +1,4 @@
-export interface ApiRequest {
-  method?: string;
-  body?: unknown;
-  headers?: Record<string, string | string[] | undefined>;
-}
-
-export interface ApiResponse {
-  status: (code: number) => ApiResponse;
-  setHeader: (name: string, value: string) => unknown;
-  json: (body: unknown) => unknown;
-  send: (body: unknown) => unknown;
-  end?: () => unknown;
-}
+import type { ApiRequest, ApiResponse } from './_lib/types.js';
 
 export default async function handler(req: ApiRequest, res: ApiResponse) {
   res.setHeader('Content-Type', 'application/json; charset=utf-8');

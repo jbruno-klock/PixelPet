@@ -8,31 +8,21 @@ import {
   type PixelSpriteFrame,
   type SpritePoseName,
   type ToySpriteName,
-} from '../../src/lib/pixelRenderer';
+} from '../_lib/pixelRenderer.js';
 import {
   buildLaunchersAndReadme,
   buildPetRuntimeConfig,
   buildPythonSpriteCleanerScript,
   buildWindowsEnginePs1,
-} from '../../src/lib/windowsEngine';
-import { DEFAULT_PALETTES, SECONDARY_DUO_PALETTE } from '../../src/lib/defaults';
-import type { Order, PetPalette } from '../../src/types';
-
-export interface ApiRequest {
-  method?: string;
-  body?: unknown;
-  headers?: Record<string, string | string[] | undefined>;
-}
-
-export interface ApiResponse {
-  status: (code: number) => ApiResponse;
-  setHeader: (name: string, value: string) => unknown;
-  json: (body: unknown) => unknown;
-  send: (body: unknown) => unknown;
-  end?: () => unknown;
-}
-
-const HEX_COLOR_RE = /^#[0-9A-Fa-f]{6}$/;
+} from '../_lib/windowsEngine.js';
+import {
+  DEFAULT_PALETTES,
+  HEX_COLOR_RE,
+  SECONDARY_DUO_PALETTE,
+  parseRequestBody,
+  sanitizePalette,
+} from '../_lib/defaults.js';
+import type { ApiRequest, ApiResponse, BackendOrderInput } from '../_lib/types.js';
 
 function hexToRgba(hex: string): [number, number, number, number] {
   const clean = HEX_COLOR_RE.test(hex) ? hex.slice(1) : '1E1B18';
@@ -94,69 +84,6 @@ function renderTrayIconBuffer(frame: PixelSpriteFrame): Buffer {
   return PNG.sync.write(png);
 }
 
-function sanitizePalette(
-  candidate: Partial<PetPalette> | undefined,
-  fallback: PetPalette
-): PetPalette {
-  const validPatterns = new Set(['solid', 'tabby', 'spotted', 'tuxedo', 'calico']);
-  return {
-    primary:
-      candidate?.primary && HEX_COLOR_RE.test(candidate.primary)
-        ? candidate.primary
-        : fallback.primary,
-    secondary:
-      candidate?.secondary && HEX_COLOR_RE.test(candidate.secondary)
-        ? candidate.secondary
-        : fallback.secondary,
-    accent:
-      candidate?.accent && HEX_COLOR_RE.test(candidate.accent)
-        ? candidate.accent
-        : fallback.accent,
-    belly:
-      candidate?.belly && HEX_COLOR_RE.test(candidate.belly)
-        ? candidate.belly
-        : fallback.belly,
-    outline:
-      candidate?.outline && HEX_COLOR_RE.test(candidate.outline)
-        ? candidate.outline
-        : fallback.outline,
-    eyes:
-      candidate?.eyes && HEX_COLOR_RE.test(candidate.eyes) ? candidate.eyes : fallback.eyes,
-    nose:
-      candidate?.nose && HEX_COLOR_RE.test(candidate.nose) ? candidate.nose : fallback.nose,
-    collar:
-      candidate?.collar && HEX_COLOR_RE.test(candidate.collar)
-        ? candidate.collar
-        : fallback.collar,
-    pattern:
-      candidate?.pattern && validPatterns.has(candidate.pattern)
-        ? (candidate.pattern as PetPalette['pattern'])
-        : fallback.pattern,
-  };
-}
-
-function parseRequestBody(body: unknown): Record<string, unknown> {
-  if (!body) return {};
-  if (typeof body === 'string') {
-    try {
-      return JSON.parse(body) as Record<string, unknown>;
-    } catch {
-      return {};
-    }
-  }
-  if (Buffer.isBuffer(body)) {
-    try {
-      return JSON.parse(body.toString('utf8')) as Record<string, unknown>;
-    } catch {
-      return {};
-    }
-  }
-  if (typeof body === 'object') {
-    return body as Record<string, unknown>;
-  }
-  return {};
-}
-
 export default async function handler(req: ApiRequest, res: ApiResponse) {
   if (req.method === 'OPTIONS') {
     res.status(204);
@@ -172,7 +99,7 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
 
   try {
     const parsedBody = parseRequestBody(req.body);
-    const { order } = parsedBody as { order?: Order };
+    const { order } = parsedBody as { order?: BackendOrderInput };
     if (!order || !Array.isArray(order.pets) || order.pets.length === 0) {
       res.setHeader('Content-Type', 'application/json; charset=utf-8');
       res.status(400).json({ error: 'Pedido inválido para empacotamento.' });

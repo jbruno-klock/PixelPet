@@ -3,9 +3,9 @@ import express from 'express';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createServer as createViteServer } from 'vite';
-import healthHandler from './api/health';
-import analyzeHandler from './api/pipeline/analyze';
-import packageHandler from './api/pipeline/package';
+import healthHandler from './api/health.js';
+import analyzeHandler from './api/pipeline/analyze.js';
+import packageHandler from './api/pipeline/package.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
