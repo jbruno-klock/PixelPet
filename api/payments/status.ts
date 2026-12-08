@@ -1,9 +1,9 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import {
-  MISSING_MP_TOKEN_ERROR,
-  buildMercadoPagoAuthHeader,
-  resolveMercadoPagoToken,
-} from '../_lib/mercadoPagoAuth.js';
+  MercadoPagoConfigError,
+  buildMercadoPagoDebug,
+  getMercadoPagoTokenOrThrow,
+} from '../_lib/mercadoPago.js';
 import { timingSafeTokenEqual, verifyAdmin } from '../_lib/orderGuard.js';
 import { getSupabaseAdmin } from '../_lib/supabaseAdmin.js';
 import type { ApiRequest, ApiResponse } from '../_lib/types.js';
@@ -51,7 +51,6 @@ export async function processPaymentStatus(
   const orderId = getQueryParam(req, 'orderId');
   const token = getQueryParam(req, 'token');
   const fetchFn = deps.fetchFn || fetch;
-  const mpToken = resolveMercadoPagoToken(deps.mpAccessToken);
 
   if (!orderId) {
     return {
@@ -112,13 +111,19 @@ export async function processPaymentStatus(
 
   // Actively reconcile with Mercado Pago if still pending
   if (currentPaymentStatus === 'pending') {
-    if (!mpToken) {
-      return {
-        statusCode: 500,
-        body: { error: MISSING_MP_TOKEN_ERROR },
-      };
+    let mpToken: string;
+    try {
+      mpToken = getMercadoPagoTokenOrThrow(deps.mpAccessToken);
+    } catch (err) {
+      if (err instanceof MercadoPagoConfigError) {
+        return {
+          statusCode: err.statusCode,
+          body: err.payload as unknown as Record<string, unknown>,
+        };
+      }
+      throw err;
     }
-    const authorizationHeader = buildMercadoPagoAuthHeader(mpToken);
+
     try {
       let mpPayment: MpPaymentEntry | null = null;
 
@@ -128,20 +133,33 @@ export async function processPaymentStatus(
           {
             method: 'GET',
             headers: {
-              Authorization: authorizationHeader,
+              Authorization: `Bearer ${mpToken}`,
               'Content-Type': 'application/json',
             },
           }
         );
         if (mpRes.ok) {
           mpPayment = (await mpRes.json()) as MpPaymentEntry;
+        } else {
+          const mpErr = (await mpRes.json().catch(() => ({}))) as { message?: string };
+          const debug = buildMercadoPagoDebug(mpToken);
+          console.error('payments/status MP lookup error:', mpRes.status, mpErr?.message, debug);
+          if (mpRes.status === 401 || mpRes.status === 403) {
+            return {
+              statusCode: 502,
+              body: {
+                error: `Erro ao consultar pagamento no Mercado Pago: ${mpErr?.message || `HTTP ${mpRes.status}`}`,
+                debug,
+              },
+            };
+          }
         }
       } else {
         const searchUrl = `https://api.mercadopago.com/v1/payments/search?external_reference=${encodeURIComponent(order.id)}&sort=date_created&criteria=desc`;
         const searchRes = await fetchFn(searchUrl, {
           method: 'GET',
           headers: {
-            Authorization: authorizationHeader,
+            Authorization: `Bearer ${mpToken}`,
             'Content-Type': 'application/json',
           },
         });
@@ -153,6 +171,19 @@ export async function processPaymentStatus(
             results.find((r) => String(r.status || '').toLowerCase() === 'approved') ||
             results[0] ||
             null;
+        } else {
+          const mpErr = (await searchRes.json().catch(() => ({}))) as { message?: string };
+          const debug = buildMercadoPagoDebug(mpToken);
+          console.error('payments/status MP search error:', searchRes.status, mpErr?.message, debug);
+          if (searchRes.status === 401 || searchRes.status === 403) {
+            return {
+              statusCode: 502,
+              body: {
+                error: `Erro ao buscar pagamento no Mercado Pago: ${mpErr?.message || `HTTP ${searchRes.status}`}`,
+                debug,
+              },
+            };
+          }
         }
       }
 

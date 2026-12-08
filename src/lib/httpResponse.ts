@@ -29,7 +29,17 @@ export async function extractApiErrorMessage(
 
   if (isJsonContentType(contentType)) {
     try {
-      const data = (await response.json()) as { error?: unknown; message?: unknown };
+      const data = (await response.json()) as {
+        error?: unknown;
+        message?: unknown;
+        debug?: {
+          vercelEnv?: unknown;
+          hasToken?: unknown;
+          tokenLength?: unknown;
+          tokenPrefix?: unknown;
+          matchedEnvKeys?: unknown;
+        };
+      };
       const detail =
         typeof data?.error === 'string' && data.error.trim()
           ? data.error.trim()
@@ -37,6 +47,28 @@ export async function extractApiErrorMessage(
             ? data.message.trim()
             : '';
       if (detail) {
+        const dbg = data?.debug;
+        if (dbg && typeof dbg === 'object') {
+          const parts: string[] = [];
+          if (typeof dbg.vercelEnv === 'string' && dbg.vercelEnv) {
+            parts.push(`env=${dbg.vercelEnv}`);
+          }
+          if (typeof dbg.hasToken === 'boolean') {
+            const lenPart = typeof dbg.tokenLength === 'number' ? `, len=${dbg.tokenLength}` : '';
+            const prefixPart =
+              typeof dbg.tokenPrefix === 'string' && dbg.tokenPrefix
+                ? `, prefix=${dbg.tokenPrefix}`
+                : '';
+            parts.push(`token=${dbg.hasToken ? 'sim' : 'não'}${lenPart}${prefixPart}`);
+          }
+          if (Array.isArray(dbg.matchedEnvKeys)) {
+            const keys = dbg.matchedEnvKeys.filter((k): k is string => typeof k === 'string');
+            parts.push(`vars=${keys.length > 0 ? keys.join(', ') : 'nenhuma'}`);
+          }
+          if (parts.length > 0) {
+            return `${statusLabel}: ${detail} [Diagnóstico: ${parts.join(' · ')}]`;
+          }
+        }
         return `${statusLabel}: ${detail}`;
       }
     } catch {

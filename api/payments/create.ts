@@ -2,10 +2,10 @@ import crypto from 'node:crypto';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { parseRequestBody } from '../_lib/defaults.js';
 import {
-  MISSING_MP_TOKEN_ERROR,
-  buildMercadoPagoAuthHeader,
-  resolveMercadoPagoToken,
-} from '../_lib/mercadoPagoAuth.js';
+  MercadoPagoConfigError,
+  buildMercadoPagoDebug,
+  getMercadoPagoTokenOrThrow,
+} from '../_lib/mercadoPago.js';
 import { getSupabaseAdmin } from '../_lib/supabaseAdmin.js';
 import type { ApiRequest, ApiResponse, BackendPetInput } from '../_lib/types.js';
 
@@ -73,15 +73,18 @@ export async function processCreatePayment(
 ): Promise<{ statusCode: number; body: Record<string, unknown> }> {
   const body = parseRequestBody(req.body);
   const fetchFn = deps.fetchFn || fetch;
-  const mpToken = resolveMercadoPagoToken(deps.mpAccessToken);
-
-  if (!mpToken) {
-    return {
-      statusCode: 500,
-      body: { error: MISSING_MP_TOKEN_ERROR },
-    };
+  let mpToken: string;
+  try {
+    mpToken = getMercadoPagoTokenOrThrow(deps.mpAccessToken);
+  } catch (err) {
+    if (err instanceof MercadoPagoConfigError) {
+      return {
+        statusCode: err.statusCode,
+        body: err.payload as unknown as Record<string, unknown>,
+      };
+    }
+    throw err;
   }
-  const authorizationHeader = buildMercadoPagoAuthHeader(mpToken);
 
   const paymentMethodRaw = String(body.paymentMethod ?? body.payment_method ?? '')
     .trim()
@@ -255,15 +258,14 @@ export async function processCreatePayment(
   const notificationUrl = `${baseUrl}/api/payments/webhook`;
   const itemDescription = `PixelPet Studio - ${petName}`;
 
-  // 3A. Pix transparente via Mercado Pago /v1/payments
+  // 3A. Pix transparente via Mercado Pago HTTPS /v1/payments (fetch nativo, sem SDK e sem redirect)
   if (paymentMethod === 'pix') {
-    const idempotencyKey = `pix-${orderId}-${crypto.randomUUID()}`;
     const mpResponse = await fetchFn('https://api.mercadopago.com/v1/payments', {
       method: 'POST',
       headers: {
-        Authorization: authorizationHeader,
+        Authorization: `Bearer ${mpToken}`,
         'Content-Type': 'application/json',
-        'X-Idempotency-Key': idempotencyKey,
+        'X-Idempotency-Key': crypto.randomUUID(),
       },
       body: JSON.stringify({
         transaction_amount: Number(totalPrice),
@@ -297,10 +299,14 @@ export async function processCreatePayment(
         mpData?.cause?.[0]?.description ||
         mpData?.message ||
         `HTTP ${mpResponse.status} ao criar cobrança Pix no Mercado Pago.`;
-      console.error('Mercado Pago Pix create error:', mpResponse.status, detail);
+      const debug = buildMercadoPagoDebug(mpToken);
+      console.error('Mercado Pago Pix create error:', mpResponse.status, detail, debug);
       return {
         statusCode: 502,
-        body: { error: `Erro ao gerar cobrança Pix no Mercado Pago: ${detail}` },
+        body: {
+          error: `Erro ao gerar cobrança Pix no Mercado Pago: ${detail}`,
+          debug,
+        },
       };
     }
 
@@ -325,11 +331,11 @@ export async function processCreatePayment(
     };
   }
 
-  // 3B. Cartão via Mercado Pago Checkout Pro (/checkout/preferences)
+  // 3B. Cartão via Mercado Pago Checkout Pro HTTPS (/checkout/preferences)
   const mpPrefResponse = await fetchFn('https://api.mercadopago.com/checkout/preferences', {
     method: 'POST',
     headers: {
-      Authorization: authorizationHeader,
+      Authorization: `Bearer ${mpToken}`,
       'Content-Type': 'application/json',
     },
     body: JSON.stringify({
@@ -368,10 +374,14 @@ export async function processCreatePayment(
       mpPref?.cause?.[0]?.description ||
       mpPref?.message ||
       `HTTP ${mpPrefResponse.status} ao criar Checkout Pro no Mercado Pago.`;
-    console.error('Mercado Pago Checkout Pro error:', mpPrefResponse.status, detail);
+    const debug = buildMercadoPagoDebug(mpToken);
+    console.error('Mercado Pago Checkout Pro error:', mpPrefResponse.status, detail, debug);
     return {
       statusCode: 502,
-      body: { error: `Erro ao criar checkout de cartão no Mercado Pago: ${detail}` },
+      body: {
+        error: `Erro ao criar checkout de cartão no Mercado Pago: ${detail}`,
+        debug,
+      },
     };
   }
 

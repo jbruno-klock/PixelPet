@@ -1,10 +1,10 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { parseRequestBody } from '../_lib/defaults.js';
 import {
-  MISSING_MP_TOKEN_ERROR,
-  buildMercadoPagoAuthHeader,
-  resolveMercadoPagoToken,
-} from '../_lib/mercadoPagoAuth.js';
+  MercadoPagoConfigError,
+  buildMercadoPagoDebug,
+  getMercadoPagoTokenOrThrow,
+} from '../_lib/mercadoPago.js';
 import { getSupabaseAdmin } from '../_lib/supabaseAdmin.js';
 import type { ApiRequest, ApiResponse } from '../_lib/types.js';
 
@@ -42,8 +42,6 @@ export async function processPaymentWebhook(
 ): Promise<{ statusCode: number; body: Record<string, unknown> }> {
   const body = parseRequestBody(req.body);
   const fetchFn = deps.fetchFn || fetch;
-  const mpToken = resolveMercadoPagoToken(deps.mpAccessToken);
-
   const bodyData =
     body.data && typeof body.data === 'object' ? (body.data as Record<string, unknown>) : {};
   const rawPaymentId = String(
@@ -67,28 +65,38 @@ export async function processPaymentWebhook(
     return { statusCode: 200, body: { received: true } };
   }
 
-  if (!mpToken) {
-    console.error('payments/webhook: MERCADOPAGO_ACCESS_TOKEN not configured');
-    return { statusCode: 500, body: { error: MISSING_MP_TOKEN_ERROR } };
+  let mpToken: string;
+  try {
+    mpToken = getMercadoPagoTokenOrThrow(deps.mpAccessToken);
+  } catch (err) {
+    if (err instanceof MercadoPagoConfigError) {
+      console.error('payments/webhook missing token:', err.payload);
+      return {
+        statusCode: err.statusCode,
+        body: err.payload as unknown as Record<string, unknown>,
+      };
+    }
+    throw err;
   }
-  const authorizationHeader = buildMercadoPagoAuthHeader(mpToken);
 
   try {
-    // NEVER trust webhook payload alone — verify directly with Mercado Pago API
+    // NEVER trust webhook payload alone — verify directly with Mercado Pago HTTPS API
     const mpRes = await fetchFn(
       `https://api.mercadopago.com/v1/payments/${encodeURIComponent(rawPaymentId)}`,
       {
         method: 'GET',
         headers: {
-          Authorization: authorizationHeader,
+          Authorization: `Bearer ${mpToken}`,
           'Content-Type': 'application/json',
         },
       }
     );
 
     if (!mpRes.ok) {
-      console.error('payments/webhook MP lookup failed:', mpRes.status);
-      return { statusCode: 200, body: { ok: true } };
+      const mpErr = (await mpRes.json().catch(() => ({}))) as { message?: string };
+      const debug = buildMercadoPagoDebug(mpToken);
+      console.error('payments/webhook MP lookup failed:', mpRes.status, mpErr?.message, debug);
+      return { statusCode: 200, body: { ok: true, debug } };
     }
 
     const mpPayment = (await mpRes.json()) as {
