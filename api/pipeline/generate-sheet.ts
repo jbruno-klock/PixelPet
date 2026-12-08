@@ -5,6 +5,10 @@ import {
   sanitizePalette,
 } from '../_lib/defaults.js';
 import {
+  callGeminiWithRetryAndFallback,
+  formatPipelineErrorResponse,
+} from '../_lib/geminiRetry.js';
+import {
   TARGET_BOTTOM_Y,
   TARGET_FRAME_HEIGHT,
   TARGET_FRAME_WIDTH,
@@ -26,7 +30,8 @@ import type {
 } from '../_lib/types.js';
 
 const ALLOWED_IMAGE_MIMES = new Set(['image/jpeg', 'image/png', 'image/webp']);
-const IMAGE_MODEL = 'gemini-nano-banana-2.1';
+const IMAGE_PRIMARY_MODEL = 'gemini-nano-banana-2.1';
+const IMAGE_FALLBACK_MODEL = 'gemini-3.1-flash-lite-image';
 
 function getGeminiClient(): GoogleGenAI | null {
   const apiKey = (process.env.GEMINI_API_KEY || '').trim();
@@ -57,6 +62,8 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
     return;
   }
 
+  let stageLabel = 'Fábrica de Sprites — Geração da folha em Pixel Art';
+
   try {
     const parsedBody = parseRequestBody(req.body);
     const {
@@ -84,6 +91,11 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
       return;
     }
 
+    stageLabel =
+      sheet === 'primary'
+        ? 'Fábrica de Sprites — Folha Principal (âncora visual)'
+        : 'Fábrica de Sprites — Folha Extra (poses dinâmicas)';
+
     if (!pet || typeof pet.name !== 'string' || !pet.animalType) {
       res.status(400).json({ error: 'Dados do pet inválidos para geração da folha de sprites.' });
       return;
@@ -102,6 +114,9 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
       res.status(503).json({
         error:
           'Chave GEMINI_API_KEY não configurada no servidor. Configure GEMINI_API_KEY nas variáveis de ambiente da Vercel.',
+        stage: stageLabel,
+        model: IMAGE_PRIMARY_MODEL,
+        retryable: false,
       });
       return;
     }
@@ -173,16 +188,43 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
 
     parts.push({ text: promptText });
 
-    const response = await ai.models.generateContent({
-      model: IMAGE_MODEL,
-      contents: { parts },
-      config: {
-        imageConfig: {
-          aspectRatio: grid.aspectRatio,
-          imageSize: '2K',
-        },
-      },
-    });
+    const { result: response, modelUsed, usedFallback } =
+      await callGeminiWithRetryAndFallback(
+        [
+          {
+            model: IMAGE_PRIMARY_MODEL,
+            execute: (model) =>
+              ai.models.generateContent({
+                model,
+                contents: { parts },
+                config: {
+                  imageConfig: {
+                    aspectRatio: grid.aspectRatio,
+                    imageSize: '2K',
+                  },
+                },
+              }),
+          },
+          {
+            model: IMAGE_FALLBACK_MODEL,
+            execute: (model) =>
+              ai.models.generateContent({
+                model,
+                contents: { parts },
+                config: {
+                  imageConfig: {
+                    aspectRatio: grid.aspectRatio,
+                  },
+                },
+              }),
+          },
+        ],
+        {
+          stage: stageLabel,
+          maxAttemptsPerModel: 3,
+          backoffMs: [2000, 4000],
+        }
+      );
 
     let generatedImageBase64: string | null = null;
     for (const part of response.candidates?.[0]?.content?.parts ?? []) {
@@ -193,9 +235,12 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
     }
 
     if (!generatedImageBase64) {
-      res.status(502).json({
-        error:
-          'O modelo de imagem não retornou um sprite sheet válido. Tente novamente em instantes.',
+      res.status(500).json({
+        error: `Erro na etapa "${stageLabel}" (modelo: ${modelUsed}): o modelo não retornou nenhuma imagem de sprite sheet na resposta.`,
+        code: 'PIPELINE_EMPTY_IMAGE',
+        stage: stageLabel,
+        model: modelUsed,
+        retryable: true,
       });
       return;
     }
@@ -218,7 +263,8 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
 
     res.status(200).json({
       sheet,
-      model: IMAGE_MODEL,
+      model: modelUsed,
+      usedFallback,
       anchorSheetBase64: anchor?.base64,
       anchorSheetMimeType: anchor?.mimeType,
       sprites: processed.sprites,
@@ -226,11 +272,11 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
     });
   } catch (error) {
     console.error('Sprite sheet generation error:', error);
-    res.status(502).json({
-      error:
-        error instanceof Error
-          ? `Falha ao gerar folha de sprites em Pixel Art: ${error.message}`
-          : 'Falha inesperada ao gerar folha de sprites em Pixel Art.',
-    });
+    const formatted = formatPipelineErrorResponse(
+      error,
+      stageLabel,
+      IMAGE_PRIMARY_MODEL
+    );
+    res.status(formatted.statusCode).json(formatted.payload);
   }
 }

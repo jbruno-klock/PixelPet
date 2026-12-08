@@ -5,9 +5,16 @@ import {
   parseRequestBody,
   sanitizePalette,
 } from '../_lib/defaults.js';
+import {
+  callGeminiWithRetryAndFallback,
+  formatPipelineErrorResponse,
+} from '../_lib/geminiRetry.js';
 import type { AnimalTypeId, ApiRequest, ApiResponse, PetPalette } from '../_lib/types.js';
 
 const ALLOWED_IMAGE_MIMES = new Set(['image/jpeg', 'image/png', 'image/webp']);
+const ANALYZE_STAGE = 'Análise multimodal das fotos';
+const ANALYZE_PRIMARY_MODEL = 'gemini-4-hydrogen';
+const ANALYZE_FALLBACK_MODEL = 'gemini-3.1-flash-lite';
 
 function getGeminiClient(): GoogleGenAI | null {
   const apiKey = (process.env.GEMINI_API_KEY || '').trim();
@@ -63,6 +70,9 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
       res.status(503).json({
         error:
           'Chave GEMINI_API_KEY não configurada no servidor. Configure GEMINI_API_KEY nas variáveis de ambiente da Vercel ou do servidor.',
+        stage: ANALYZE_STAGE,
+        model: ANALYZE_PRIMARY_MODEL,
+        retryable: false,
       });
       return;
     }
@@ -146,27 +156,56 @@ Retorne estritamente JSON no schema especificado, com cores hexadecimais reais (
       ],
     };
 
-    const response = await ai.models.generateContent({
-      model: 'gemini-4-hydrogen',
-      contents: { parts: safeParts },
-      config: {
-        thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-        responseMimeType: 'application/json',
-        responseSchema: {
-          type: Type.OBJECT,
-          properties: {
-            characterSheet: {
-              type: Type.STRING,
-              description:
-                'Especificação visual completa em português descrevendo pelagem, cores, manchas, orelhas, olhos, acessórios e diretrizes de animação (3 a 5 frases).',
-            },
-            palette: paletteSchema,
-            secondaryPalette: paletteSchema,
-          },
-          required: ['characterSheet', 'palette'],
+    const responseSchema = {
+      type: Type.OBJECT,
+      properties: {
+        characterSheet: {
+          type: Type.STRING,
+          description:
+            'Especificação visual completa em português descrevendo pelagem, cores, manchas, orelhas, olhos, acessórios e diretrizes de animação (3 a 5 frases).',
         },
+        palette: paletteSchema,
+        secondaryPalette: paletteSchema,
       },
-    });
+      required: ['characterSheet', 'palette'],
+    };
+
+    const { result: response, modelUsed, usedFallback } =
+      await callGeminiWithRetryAndFallback(
+        [
+          {
+            model: ANALYZE_PRIMARY_MODEL,
+            execute: (model) =>
+              ai.models.generateContent({
+                model,
+                contents: { parts: safeParts },
+                config: {
+                  thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+                  responseMimeType: 'application/json',
+                  responseSchema,
+                },
+              }),
+          },
+          {
+            model: ANALYZE_FALLBACK_MODEL,
+            execute: (model) =>
+              ai.models.generateContent({
+                model,
+                contents: { parts: safeParts },
+                config: {
+                  thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL },
+                  responseMimeType: 'application/json',
+                  responseSchema,
+                },
+              }),
+          },
+        ],
+        {
+          stage: ANALYZE_STAGE,
+          maxAttemptsPerModel: 3,
+          backoffMs: [2000, 4000],
+        }
+      );
 
     const rawText = (response.text || '{}').trim();
     const parsed = JSON.parse(rawText) as {
@@ -181,6 +220,8 @@ Retorne estritamente JSON no schema especificado, com cores hexadecimais reais (
       : SECONDARY_DUO_PALETTE;
 
     res.status(200).json({
+      model: modelUsed,
+      usedFallback,
       characterSheet:
         typeof parsed.characterSheet === 'string' && parsed.characterSheet.trim().length > 0
           ? parsed.characterSheet.trim().slice(0, 3500)
@@ -193,11 +234,11 @@ Retorne estritamente JSON no schema especificado, com cores hexadecimais reais (
     });
   } catch (error) {
     console.error('Gemini pipeline analyze error:', error);
-    res.status(502).json({
-      error:
-        error instanceof Error
-          ? `Falha na análise multimodal da IA: ${error.message}`
-          : 'Falha inesperada na análise multimodal da IA.',
-    });
+    const formatted = formatPipelineErrorResponse(
+      error,
+      ANALYZE_STAGE,
+      ANALYZE_PRIMARY_MODEL
+    );
+    res.status(formatted.statusCode).json(formatted.payload);
   }
 }
