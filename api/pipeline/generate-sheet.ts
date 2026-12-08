@@ -30,8 +30,19 @@ import type {
 } from '../_lib/types.js';
 
 const ALLOWED_IMAGE_MIMES = new Set(['image/jpeg', 'image/png', 'image/webp']);
-const IMAGE_PRIMARY_MODEL = 'gemini-nano-banana-2.1';
-const IMAGE_FALLBACK_MODEL = 'gemini-3.1-flash-lite-image';
+const DEFAULT_IMAGE_MODEL_CHAIN = [
+  'gemini-2.5-flash-image',
+  'gemini-2.5-flash-image-preview',
+  'gemini-3-pro-image-preview',
+] as const;
+
+export function getImageModelFallbackChain(): string[] {
+  const custom = (process.env.GEMINI_IMAGE_MODEL || '').trim();
+  const ordered = custom
+    ? [custom, ...DEFAULT_IMAGE_MODEL_CHAIN]
+    : [...DEFAULT_IMAGE_MODEL_CHAIN];
+  return Array.from(new Set(ordered));
+}
 
 function getGeminiClient(): GoogleGenAI | null {
   const apiKey = (process.env.GEMINI_API_KEY || '').trim();
@@ -63,6 +74,7 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
   }
 
   let stageLabel = 'Fábrica de Sprites — Geração da folha em Pixel Art';
+  const modelChain = getImageModelFallbackChain();
 
   try {
     const parsedBody = parseRequestBody(req.body);
@@ -111,11 +123,13 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
 
     const ai = getGeminiClient();
     if (!ai) {
-      res.status(503).json({
+      res.status(500).json({
         error:
           'Chave GEMINI_API_KEY não configurada no servidor. Configure GEMINI_API_KEY nas variáveis de ambiente da Vercel.',
+        code: 'MISSING_GEMINI_API_KEY',
         stage: stageLabel,
-        model: IMAGE_PRIMARY_MODEL,
+        model: modelChain[0],
+        httpStatus: 500,
         retryable: false,
       });
       return;
@@ -151,6 +165,7 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
       { inlineData: { mimeType: string; data: string } } | { text: string }
     > = [];
 
+    // Sheet 2 uses Sheet 1 as its visual anchor reference image
     if (sheet === 'secondary' && anchorSheetBase64) {
       const safeAnchorMime =
         typeof anchorSheetMimeType === 'string' && ALLOWED_IMAGE_MIMES.has(anchorSheetMimeType)
@@ -164,7 +179,7 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
       });
     }
 
-    // Attach client pet photos (up to 3 for primary, 1 supplementary for secondary)
+    // Attach client pet reference photos (up to 3 for Sheet 1, 1 supplementary for Sheet 2)
     if (Array.isArray(photos)) {
       const limit = sheet === 'primary' ? 3 : 1;
       for (const photo of photos.slice(0, limit)) {
@@ -188,43 +203,27 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
 
     parts.push({ text: promptText });
 
+    const candidates = modelChain.map((modelName) => ({
+      model: modelName,
+      execute: (model: string) =>
+        ai.models.generateContent({
+          model,
+          contents: { parts },
+          config: {
+            responseModalities: ['TEXT', 'IMAGE'],
+            imageConfig: {
+              aspectRatio: grid.aspectRatio,
+            },
+          },
+        }),
+    }));
+
     const { result: response, modelUsed, usedFallback } =
-      await callGeminiWithRetryAndFallback(
-        [
-          {
-            model: IMAGE_PRIMARY_MODEL,
-            execute: (model) =>
-              ai.models.generateContent({
-                model,
-                contents: { parts },
-                config: {
-                  imageConfig: {
-                    aspectRatio: grid.aspectRatio,
-                    imageSize: '2K',
-                  },
-                },
-              }),
-          },
-          {
-            model: IMAGE_FALLBACK_MODEL,
-            execute: (model) =>
-              ai.models.generateContent({
-                model,
-                contents: { parts },
-                config: {
-                  imageConfig: {
-                    aspectRatio: grid.aspectRatio,
-                  },
-                },
-              }),
-          },
-        ],
-        {
-          stage: stageLabel,
-          maxAttemptsPerModel: 3,
-          backoffMs: [2000, 4000],
-        }
-      );
+      await callGeminiWithRetryAndFallback(candidates, {
+        stage: stageLabel,
+        maxAttemptsPerModel: 3,
+        backoffMs: [2000, 4000],
+      });
 
     let generatedImageBase64: string | null = null;
     for (const part of response.candidates?.[0]?.content?.parts ?? []) {
@@ -236,10 +235,11 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
 
     if (!generatedImageBase64) {
       res.status(500).json({
-        error: `Erro na etapa "${stageLabel}" (modelo: ${modelUsed}): o modelo não retornou nenhuma imagem de sprite sheet na resposta.`,
+        error: `Erro na etapa "${stageLabel}" (modelo: ${modelUsed}): o modelo não retornou nenhuma parte inlineData de imagem na resposta.`,
         code: 'PIPELINE_EMPTY_IMAGE',
         stage: stageLabel,
         model: modelUsed,
+        httpStatus: 500,
         retryable: true,
       });
       return;
@@ -272,11 +272,7 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
     });
   } catch (error) {
     console.error('Sprite sheet generation error:', error);
-    const formatted = formatPipelineErrorResponse(
-      error,
-      stageLabel,
-      IMAGE_PRIMARY_MODEL
-    );
+    const formatted = formatPipelineErrorResponse(error, stageLabel, modelChain[0]);
     res.status(formatted.statusCode).json(formatted.payload);
   }
 }

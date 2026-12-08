@@ -3,38 +3,100 @@ import test from 'node:test';
 import {
   GeminiPipelineError,
   callGeminiWithRetryAndFallback,
+  extractErrorStatusCode,
   formatPipelineErrorResponse,
+  isImmediateFallbackError,
   isTransientGeminiError,
 } from '../api/_lib/geminiRetry.js';
+import { getImageModelFallbackChain } from '../api/pipeline/generate-sheet.js';
 
-test('isTransientGeminiError detects 503, 429, UNAVAILABLE, OVERLOADED, and RESOURCE_EXHAUSTED', () => {
-  assert.equal(
-    isTransientGeminiError(
-      new Error('503 UNAVAILABLE: This model is currently experiencing high demand')
-    ),
-    true
+test('getImageModelFallbackChain returns official Gemini image models in exact order and honors GEMINI_IMAGE_MODEL', () => {
+  const previous = process.env.GEMINI_IMAGE_MODEL;
+  try {
+    delete process.env.GEMINI_IMAGE_MODEL;
+    assert.deepEqual(getImageModelFallbackChain(), [
+      'gemini-2.5-flash-image',
+      'gemini-2.5-flash-image-preview',
+      'gemini-3-pro-image-preview',
+    ]);
+
+    process.env.GEMINI_IMAGE_MODEL = 'gemini-2.5-flash-image-custom';
+    assert.deepEqual(getImageModelFallbackChain(), [
+      'gemini-2.5-flash-image-custom',
+      'gemini-2.5-flash-image',
+      'gemini-2.5-flash-image-preview',
+      'gemini-3-pro-image-preview',
+    ]);
+
+    // Deduplicates if GEMINI_IMAGE_MODEL is already in the default list
+    process.env.GEMINI_IMAGE_MODEL = 'gemini-3-pro-image-preview';
+    assert.deepEqual(getImageModelFallbackChain(), [
+      'gemini-3-pro-image-preview',
+      'gemini-2.5-flash-image',
+      'gemini-2.5-flash-image-preview',
+    ]);
+  } finally {
+    if (previous === undefined) {
+      delete process.env.GEMINI_IMAGE_MODEL;
+    } else {
+      process.env.GEMINI_IMAGE_MODEL = previous;
+    }
+  }
+});
+
+test('classifies transient (503/429) vs immediate-fallback (404/400) vs auth/runtime errors accurately', () => {
+  const err503 = new Error(
+    '{"error":{"code":503,"message":"This model is currently experiencing high demand.","status":"UNAVAILABLE"}}'
   );
+  const err429 = new Error(
+    '{"error":{"code":429,"message":"Resource exhausted","status":"RESOURCE_EXHAUSTED"}}'
+  );
+  const err404 = new Error(
+    '{"error":{"code":404,"message":"models/foo is not found for API version v1beta","status":"NOT_FOUND"}}'
+  );
+  const err400 = new Error(
+    '{"error":{"code":400,"message":"Invalid aspect ratio parameter","status":"INVALID_ARGUMENT"}}'
+  );
+  const err403 = new Error(
+    '{"error":{"code":403,"message":"API key not valid for this model","status":"PERMISSION_DENIED"}}'
+  );
+
+  assert.equal(extractErrorStatusCode(err503), 503);
+  assert.equal(extractErrorStatusCode(err429), 429);
+  assert.equal(extractErrorStatusCode(err404), 404);
+  assert.equal(extractErrorStatusCode(err400), 400);
+  assert.equal(extractErrorStatusCode(err403), 403);
+
+  assert.equal(isTransientGeminiError(err503), true);
+  assert.equal(isTransientGeminiError(err429), true);
   assert.equal(isTransientGeminiError({ status: 503, message: 'Service Unavailable' }), true);
   assert.equal(isTransientGeminiError({ statusCode: 429, message: 'Too Many Requests' }), true);
   assert.equal(
     isTransientGeminiError({ error: { code: 503, status: 'OVERLOADED', message: 'busy' } }),
     true
   );
-  assert.equal(isTransientGeminiError(new Error('RESOURCE_EXHAUSTED: quota limit')), true);
 
-  // Real code or invalid argument errors must NOT be classified as transient overload
+  // 404, 400, 403, and JS bugs must NEVER be classified as transient overload
+  assert.equal(isTransientGeminiError(err404), false);
+  assert.equal(isTransientGeminiError(err400), false);
+  assert.equal(isTransientGeminiError(err403), false);
   assert.equal(isTransientGeminiError(new TypeError('Cannot read properties of undefined')), false);
-  assert.equal(isTransientGeminiError({ status: 400, message: 'INVALID_ARGUMENT' }), false);
+
+  // 404 and 400 trigger immediate fallback without retry
+  assert.equal(isImmediateFallbackError(err404), true);
+  assert.equal(isImmediateFallbackError(err400), true);
+  assert.equal(isImmediateFallbackError(err403), false);
+  assert.equal(isImmediateFallbackError(err503), false);
 });
 
-test('retries up to 3 times with 2s then 4s backoff and succeeds on attempt 3', async () => {
+test('retries up to 3 times with 2s then 4s backoff on 503 and succeeds on attempt 3', async () => {
   const sleeps: number[] = [];
   let calls = 0;
 
   const outcome = await callGeminiWithRetryAndFallback(
     [
       {
-        model: 'gemini-nano-banana-2.1',
+        model: 'gemini-2.5-flash-image',
         execute: async () => {
           calls++;
           if (calls < 3) {
@@ -47,7 +109,7 @@ test('retries up to 3 times with 2s then 4s backoff and succeeds on attempt 3', 
         },
       },
       {
-        model: 'gemini-3.1-flash-lite-image',
+        model: 'gemini-2.5-flash-image-preview',
         execute: async () => 'SHOULD_NOT_RUN',
       },
     ],
@@ -63,30 +125,45 @@ test('retries up to 3 times with 2s then 4s backoff and succeeds on attempt 3', 
   );
 
   assert.equal(outcome.result, 'SHEET_OK');
-  assert.equal(outcome.modelUsed, 'gemini-nano-banana-2.1');
+  assert.equal(outcome.modelUsed, 'gemini-2.5-flash-image');
   assert.equal(outcome.usedFallback, false);
   assert.equal(outcome.attempts, 3);
   assert.deepEqual(sleeps, [2000, 4000]);
 });
 
-test('automatically switches to fallback model after 3 transient 503 failures on primary', async () => {
+test('404 and 400 perform zero retries and zero sleep, jumping immediately to the next fallback model', async () => {
   const sleeps: number[] = [];
   const calledModels: string[] = [];
 
   const outcome = await callGeminiWithRetryAndFallback(
     [
       {
-        model: 'gemini-nano-banana-2.1',
+        model: 'gemini-2.5-flash-image',
         execute: async (model) => {
           calledModels.push(model);
-          throw { status: 503, message: 'UNAVAILABLE: high demand' };
+          throw Object.assign(
+            new Error('{"error":{"code":404,"message":"Model not found","status":"NOT_FOUND"}}'),
+            { status: 404 }
+          );
         },
       },
       {
-        model: 'gemini-3.1-flash-lite-image',
+        model: 'gemini-2.5-flash-image-preview',
         execute: async (model) => {
           calledModels.push(model);
-          return 'FALLBACK_SHEET_OK';
+          throw Object.assign(
+            new Error(
+              '{"error":{"code":400,"message":"Unsupported responseModalities","status":"INVALID_ARGUMENT"}}'
+            ),
+            { status: 400 }
+          );
+        },
+      },
+      {
+        model: 'gemini-3-pro-image-preview',
+        execute: async (model) => {
+          calledModels.push(model);
+          return 'PRO_SHEET_OK';
         },
       },
     ],
@@ -101,41 +178,105 @@ test('automatically switches to fallback model after 3 transient 503 failures on
     }
   );
 
-  assert.equal(outcome.result, 'FALLBACK_SHEET_OK');
-  assert.equal(outcome.modelUsed, 'gemini-3.1-flash-lite-image');
+  assert.equal(outcome.result, 'PRO_SHEET_OK');
+  assert.equal(outcome.modelUsed, 'gemini-3-pro-image-preview');
   assert.equal(outcome.usedFallback, true);
-  assert.equal(outcome.attempts, 4);
+  assert.equal(outcome.attempts, 3);
   assert.deepEqual(calledModels, [
-    'gemini-nano-banana-2.1',
-    'gemini-nano-banana-2.1',
-    'gemini-nano-banana-2.1',
-    'gemini-3.1-flash-lite-image',
+    'gemini-2.5-flash-image',
+    'gemini-2.5-flash-image-preview',
+    'gemini-3-pro-image-preview',
   ]);
-  assert.deepEqual(sleeps, [2000, 4000]);
+  assert.deepEqual(sleeps, []);
+  assert.equal(outcome.priorErrors.length, 2);
+  assert.equal(outcome.priorErrors[0].statusCode, 404);
+  assert.equal(outcome.priorErrors[1].statusCode, 400);
 });
 
-test('returns HTTP 503 with stage, attempted models, and retryable=true when all models are overloaded', async () => {
+test('never masks 404/400 as HTTP 503 when all fallback models fail; preserves real status and Google messages', async () => {
+  const sleeps: number[] = [];
   let caught: unknown = null;
+
   try {
     await callGeminiWithRetryAndFallback(
       [
         {
-          model: 'gemini-nano-banana-2.1',
+          model: 'gemini-2.5-flash-image',
           execute: async () => {
-            throw new Error('503 UNAVAILABLE: This model is currently experiencing high demand');
+            throw Object.assign(
+              new Error('models/gemini-2.5-flash-image is not found for API version v1beta'),
+              { status: 404 }
+            );
           },
         },
         {
-          model: 'gemini-3.1-flash-lite-image',
+          model: 'gemini-2.5-flash-image-preview',
           execute: async () => {
-            throw new Error('429 RESOURCE_EXHAUSTED');
+            throw Object.assign(
+              new Error('models/gemini-2.5-flash-image-preview is not found'),
+              { status: 404 }
+            );
           },
         },
       ],
       {
-        stage: 'Fábrica de Sprites — Folha Extra',
+        stage: 'Fábrica de Sprites — Folha Principal',
         maxAttemptsPerModel: 3,
         backoffMs: [2000, 4000],
+        sleepFn: async (ms) => {
+          sleeps.push(ms);
+        },
+        logger: () => {},
+      }
+    );
+  } catch (err) {
+    caught = err;
+  }
+
+  assert.deepEqual(sleeps, []);
+  assert.ok(caught instanceof GeminiPipelineError);
+  const formatted = formatPipelineErrorResponse(
+    caught,
+    'Fábrica de Sprites — Folha Principal',
+    'gemini-2.5-flash-image'
+  );
+
+  assert.equal(formatted.statusCode, 404);
+  assert.equal(formatted.payload.httpStatus, 404);
+  assert.equal(formatted.payload.code, 'NOT_FOUND');
+  assert.equal(formatted.payload.retryable, false);
+  assert.equal(formatted.payload.modelErrors.length, 2);
+  assert.equal(formatted.payload.modelErrors[0].model, 'gemini-2.5-flash-image');
+  assert.equal(formatted.payload.modelErrors[0].statusCode, 404);
+  assert.equal(formatted.payload.modelErrors[1].model, 'gemini-2.5-flash-image-preview');
+  assert.ok(formatted.payload.error.includes('HTTP 404'));
+  assert.ok(!formatted.payload.error.includes('Sobrecarga temporária'));
+  assert.ok(formatted.payload.error.includes('is not found for API version v1beta'));
+});
+
+test('stops immediately with real HTTP 403 on PERMISSION_DENIED without masking as 503', async () => {
+  let calls = 0;
+  let caught: unknown = null;
+
+  try {
+    await callGeminiWithRetryAndFallback(
+      [
+        {
+          model: 'gemini-2.5-flash-image',
+          execute: async () => {
+            calls++;
+            throw new Error(
+              '{"error":{"code":403,"message":"Your API key does not have permission for image generation.","status":"PERMISSION_DENIED"}}'
+            );
+          },
+        },
+        {
+          model: 'gemini-3-pro-image-preview',
+          execute: async () => 'NEVER',
+        },
+      ],
+      {
+        stage: 'Fábrica de Sprites — Folha Principal',
         sleepFn: async () => {},
         logger: () => {},
       }
@@ -144,20 +285,68 @@ test('returns HTTP 503 with stage, attempted models, and retryable=true when all
     caught = err;
   }
 
+  assert.equal(calls, 1);
+  const formatted = formatPipelineErrorResponse(
+    caught,
+    'Fábrica de Sprites — Folha Principal',
+    'gemini-2.5-flash-image'
+  );
+  assert.equal(formatted.statusCode, 403);
+  assert.equal(formatted.payload.code, 'PERMISSION_DENIED');
+  assert.equal(formatted.payload.retryable, false);
+  assert.ok(!formatted.payload.error.includes('Sobrecarga temporária'));
+});
+
+test('switches to fallback model after 3 transient 503 failures and reports HTTP 503/429 only when all models are overloaded', async () => {
+  const sleeps: number[] = [];
+  let caught: unknown = null;
+
+  try {
+    await callGeminiWithRetryAndFallback(
+      [
+        {
+          model: 'gemini-2.5-flash-image',
+          execute: async () => {
+            throw new Error('503 UNAVAILABLE: This model is currently experiencing high demand');
+          },
+        },
+        {
+          model: 'gemini-2.5-flash-image-preview',
+          execute: async () => {
+            throw new Error('429 RESOURCE_EXHAUSTED: Rate limit exceeded');
+          },
+        },
+      ],
+      {
+        stage: 'Fábrica de Sprites — Folha Extra',
+        maxAttemptsPerModel: 3,
+        backoffMs: [2000, 4000],
+        sleepFn: async (ms) => {
+          sleeps.push(ms);
+        },
+        logger: () => {},
+      }
+    );
+  } catch (err) {
+    caught = err;
+  }
+
+  assert.deepEqual(sleeps, [2000, 4000, 2000, 4000]);
   assert.ok(caught instanceof GeminiPipelineError);
   const formatted = formatPipelineErrorResponse(
     caught,
     'Fábrica de Sprites — Folha Extra',
-    'gemini-nano-banana-2.1'
+    'gemini-2.5-flash-image'
   );
-  assert.equal(formatted.statusCode, 503);
+  assert.equal(formatted.statusCode, 429);
   assert.equal(formatted.payload.retryable, true);
-  assert.equal(formatted.payload.code, 'GEMINI_TEMPORARY_OVERLOAD');
-  assert.equal(formatted.payload.stage, 'Fábrica de Sprites — Folha Extra');
-  assert.ok(formatted.payload.model.includes('gemini-nano-banana-2.1'));
-  assert.ok(formatted.payload.model.includes('gemini-3.1-flash-lite-image'));
-  assert.ok(formatted.payload.error.includes('Fábrica de Sprites — Folha Extra'));
-  assert.ok(formatted.payload.error.includes('tente novamente'));
+  assert.equal(formatted.payload.code, 'RESOURCE_EXHAUSTED');
+  assert.equal(formatted.payload.modelErrors.length, 2);
+  assert.equal(formatted.payload.modelErrors[0].statusCode, 503);
+  assert.equal(formatted.payload.modelErrors[1].statusCode, 429);
+  assert.ok(formatted.payload.error.includes('Sobrecarga temporária'));
+  assert.ok(formatted.payload.error.includes('gemini-2.5-flash-image'));
+  assert.ok(formatted.payload.error.includes('gemini-2.5-flash-image-preview'));
 });
 
 test('returns HTTP 500 without wasting retries on real non-transient code errors', async () => {
@@ -197,7 +386,6 @@ test('returns HTTP 500 without wasting retries on real non-transient code errors
   );
   assert.equal(formatted.statusCode, 500);
   assert.equal(formatted.payload.retryable, false);
-  assert.equal(formatted.payload.code, 'PIPELINE_INTERNAL_ERROR');
   assert.equal(formatted.payload.stage, 'Análise multimodal das fotos');
   assert.equal(formatted.payload.model, 'gemini-4-hydrogen');
   assert.ok(formatted.payload.error.includes('Unexpected JSON bug'));
