@@ -498,8 +498,9 @@ export function buildPrimarySheetPrompt(params: {
   palette: PetPalette;
   visualTraits?: string[];
   speciesProfile?: SpeciesProfile;
+  hasPreviewAnchor?: boolean;
 }): string {
-  const { pet, characterSheet, palette, visualTraits } = params;
+  const { pet, characterSheet, palette, visualTraits, hasPreviewAnchor } = params;
   const profile =
     params.speciesProfile ||
     pet.speciesProfile ||
@@ -511,8 +512,17 @@ export function buildPrimarySheetPrompt(params: {
       : 'none';
   const mandatoryTraitsText = formatVisualTraitsBlock(pet, visualTraits);
 
-  return `Create the ${grid.title} (exact ${grid.cols} columns x ${grid.rows} rows = ${grid.poses.length} widely separated sprites) for a custom Windows Desktop Pet based faithfully on the attached reference photo(s).
+  const previewAnchorBlock = hasPreviewAnchor
+    ? `
+APPROVED PIXEL ART PREVIEW ANCHOR (CRITICAL — 100% VISUAL CONSISTENCY):
+- The FIRST attached reference image is the exact 16-bit pixel art preview ("idle1") that the customer already saw and approved before checkout.
+- You MUST treat that approved pixel art sprite as the STRICT VISUAL MASTER ANCHOR for all ${grid.poses.length} poses in this sheet: preserve its exact face, eye shape, colors, spots/stripes, ear/beak/fin proportions, 1px dark outline style, pixel density, shading style, and accessories 100% identically.
+- Use the accompanying real pet photo(s) strictly as supplementary references for side/back angles and anatomy details that are not visible from the front preview.
+`
+    : '';
 
+  return `Create the ${grid.title} (exact ${grid.cols} columns x ${grid.rows} rows = ${grid.poses.length} widely separated sprites) for a custom Windows Desktop Pet based faithfully on the attached reference image(s).
+${previewAnchorBlock}
 ${CORE_STYLE_REQUIREMENTS}
 
 PET IDENTITY, REAL ANATOMY & CHARACTER SHEET:

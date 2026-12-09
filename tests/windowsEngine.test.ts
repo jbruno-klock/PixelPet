@@ -605,8 +605,8 @@ test('embedded C# has balanced {}, (), [] delimiters and mType is declared in St
     .replace(cs.slice(stepStart, stepEnd), '')
     .replace(
       cs.slice(
-        cs.indexOf('public void TriggerCustomAction('),
-        cs.indexOf('public void TriggerFlyRoam(')
+        cs.indexOf('internal void TriggerCustomAction('),
+        cs.indexOf('internal void TriggerFlyRoam(')
       ),
       ''
     );
@@ -633,7 +633,7 @@ test('flyer standard: ROT_PAD rotation buffer, HighQualityBicubic, full-screen f
     'g.Restore(gState);',
     'g.DrawImageUnscaled(cachedSprite, ROT_PAD, OverlayMarginTop);',
     'NativeMethods.ApplyLayeredBitmap(this.Handle, frameBuffer, rx - ROT_PAD, ry);',
-    'public float FlightCeilingRatio = 0.94f;',
+    'internal float FlightCeilingRatio = 0.94f;',
     'FlightCeilingRatio = 0.38f;',
     'flightScope=',
     'config.txt',
@@ -641,8 +641,8 @@ test('flyer standard: ROT_PAD rotation buffer, HighQualityBicubic, full-screen f
     'private void StepFlyLand(Rectangle wa, float floorY, float dt)',
     'private void StepFlyerFollowMouse(Rectangle wa, float floorY, Point cp, float dt)',
     'private void StepFlyerChaseTarget(',
-    'public void CancelCustomActionSafe()',
-    'public void OnFollowMouseDisabled()',
+    'internal void CancelCustomActionSafe()',
+    'internal void OnFollowMouseDisabled()',
     'spriteRotationDeg = -customActionDir * (16.0f + u * 360.0f);',
     'Vy = Math.Min(140.0f, Vy + 240.0f * dt);',
   ]) {
@@ -650,7 +650,7 @@ test('flyer standard: ROT_PAD rotation buffer, HighQualityBicubic, full-screen f
   }
 
   // 2. Verify aerial followMouse runs BEFORE gravity/fall inside StepSimulation
-  const stepSimStart = cs.indexOf('public void StepSimulation(');
+  const stepSimStart = cs.indexOf('internal void StepSimulation(');
   const stepSimEnd = cs.indexOf('private void StepZoomies(', stepSimStart);
   assert.ok(stepSimStart > 0 && stepSimEnd > stepSimStart);
   const stepSimBody = cs.slice(stepSimStart, stepSimEnd);
@@ -837,21 +837,22 @@ test('v9.4 engine includes ShowWithoutActivation on all 3 forms, tray 63-char li
     'float offset = WinW * 0.24f;',
     'private void StepDuoMeetNap(',
     'private void StepDuoNapTogether(',
-    'public void BeginDuoNapTogether()',
+    'internal void BeginDuoNapTogether()',
     'float napSec = 14.0f + (float)(rng.NextDouble() * 6.0);',
     'pets[i].TriggerStretch(true);',
-    'public void CancelDuoActivity(PetForm draggedPet)',
+    'internal class PixelBichoController : ApplicationContext',
+    'internal void CancelDuoActivity(PetForm draggedPet)',
     'controller.CancelDuoActivity(this);',
     'private int duoTagSwapsLeft = 0;',
     'duoTagSwapsLeft = 2 + rng.Next(2);',
-    'public void OnDuoTumbleComplete(PetForm a, PetForm b)',
+    'internal void OnDuoTumbleComplete(PetForm a, PetForm b)',
     'a.FacingLeft = (a.CenterX < b.CenterX);',
-    'public void FinishDuoTag()',
+    'internal void FinishDuoTag()',
     'if (rng.Next(100) < 45)',
     'Y < GroundY - 8.0f',
     'private bool IsShortReactionState()',
-    'public float ChaseBallTimer = 0f;',
-    'public void OnBallThrown()',
+    'internal float ChaseBallTimer = 0f;',
+    'internal void OnBallThrown()',
     'controller.OnBallThrown();',
     'p.ChaseBallTimer = 8.0f + (float)(rng.NextDouble() * 4.0);',
     'private bool ShouldChaseBall(BallForm ball)',
@@ -868,7 +869,7 @@ test('v9.4 engine includes ShowWithoutActivation on all 3 forms, tray 63-char li
   assert.ok(napBody.includes('controller.WakeBothFromNap();'), 'StepDuoNapTogether must wake both pets when timer expires');
 
   // Verify short reactions complete BEFORE chasing prey, ball, or followMouse in StepSimulation
-  const stepSimStart = cs.indexOf('public void StepSimulation(');
+  const stepSimStart = cs.indexOf('internal void StepSimulation(');
   const stepSimEnd = cs.indexOf('private void StepZoomies(', stepSimStart);
   const stepSimBody = cs.slice(stepSimStart, stepSimEnd);
   const reactIdx = stepSimBody.indexOf('if (IsShortReactionState() && StateTimer > 0f)');
@@ -877,6 +878,82 @@ test('v9.4 engine includes ShowWithoutActivation on all 3 forms, tray 63-char li
   const followIdx = stepSimBody.indexOf('StepFollowMouse(dt);');
   assert.ok(reactIdx > 0 && preyIdx > reactIdx && ballIdx > reactIdx && followIdx > reactIdx,
     'Short reaction states must complete StateTimer BEFORE chasing prey, ball, or followMouse');
+});
+
+test('C# accessibility audit (CS0050-CS0060) & zero Add-Type warnings: public strictly on EntryPoint.Run, no unused fields/locals/catch vars', () => {
+  const ps1 = buildWindowsEnginePs1();
+  const cs = extractEmbeddedCSharp(ps1);
+  const lines = cs.split('\r\n');
+
+  // 1. PowerShell calls strictly [PixelBichoEngine.EntryPoint]::Run(...)
+  assert.ok(ps1.includes('[PixelBichoEngine.EntryPoint]::Run($scriptDir, $configPath)'));
+
+  // 2. Parse all top-level types inside namespace PixelBichoEngine
+  const typeRe = /^    (public|internal|private|protected)?\s*(static\s+)?(sealed\s+|abstract\s+|partial\s+)?(class|struct|enum|interface|delegate)\s+([A-Za-z_][A-Za-z0-9_]*)(.*)$/;
+  const types: Array<{ access: string; name: string; base: string; start: number; end: number }> = [];
+  for (let i = 0; i < lines.length; i++) {
+    const m = lines[i].match(typeRe);
+    if (m) {
+      if (types.length > 0) types[types.length - 1].end = i;
+      types.push({
+        access: m[1] || 'internal',
+        name: m[5],
+        base: m[6].trim(),
+        start: i,
+        end: lines.length,
+      });
+    }
+  }
+
+  const publicTypes = types.filter((t) => t.access === 'public').map((t) => t.name);
+  assert.deepEqual(publicTypes, ['EntryPoint'], 'Only EntryPoint may be public in PixelBichoEngine');
+
+  // 3. Only EntryPoint and EntryPoint.Run may use the `public` keyword anywhere in the C# source
+  const publicCodeLines = lines
+    .map((line, idx) => ({ line: line.replace(/\/\/.*$/, ''), num: idx + 1 }))
+    .filter(({ line }) => /\bpublic\b/.test(line.replace(/"(?:\\.|[^"\\])*"/g, '""')));
+  assert.deepEqual(
+    publicCodeLines.map((x) => x.line.trim()),
+    [
+      'public static class EntryPoint {',
+      'public static void Run(string baseDir, string configPath) {',
+    ],
+    'public must be restricted strictly to EntryPoint and EntryPoint.Run(string, string)'
+  );
+
+  // 4. Verify zero unused/write-only/unassigned private fields per class (CS0169, CS0414, CS0649)
+  for (const t of types) {
+    const blockLines = lines.slice(t.start, t.end);
+    const blockText = blockLines.join('\n');
+    for (let idx = 0; idx < blockLines.length; idx++) {
+      const line = blockLines[idx];
+      const fm = line.match(
+        /^\s{8}private\s+(?:static\s+)?(?:readonly\s+)?(?:const\s+)?[A-Za-z0-9_<>,\[\]\s]+?\s+([A-Za-z_][A-Za-z0-9_]*)\s*(?:=|;)/
+      );
+      if (fm && !line.includes('(')) {
+        const name = fm[1];
+        const mentions = blockText.match(new RegExp(`\\b${name}\\b`, 'g')) || [];
+        assert.ok(mentions.length > 1, `Unused private field (CS0169) ${t.name}.${name}`);
+        let readCount = 0;
+        blockLines.forEach((bl, bi) => {
+          if (bi === idx) return;
+          if (!new RegExp(`\\b${name}\\b`).test(bl)) return;
+          const stripped = bl.replace(new RegExp(`\\b${name}\\s*=[^=]`, 'g'), 'LHS_ASSIGN');
+          if (new RegExp(`\\b${name}\\b`).test(stripped)) readCount++;
+        });
+        assert.ok(readCount > 0, `Write-only private field (CS0414) ${t.name}.${name}`);
+        if (line.trim().endsWith(';') && !line.includes('=')) {
+          const assignRe = new RegExp(`\\b${name}\\s*(\\+|-|\\*|\\/)?=(?!=)|\\b${name}\\s*(\\+\\+|--)|\\b(out|ref)\\s+${name}\\b`);
+          assert.ok(assignRe.test(blockText), `Never-assigned private field (CS0649) ${t.name}.${name}`);
+        }
+      }
+    }
+  }
+
+  // 5. Verify zero unused catch exception variables (CS0168)
+  for (const line of lines) {
+    assert.equal(/catch\s*\(/.test(line), false, `Avoid unused catch variable (CS0168): ${line.trim()}`);
+  }
 });
 
 

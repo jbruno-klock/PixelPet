@@ -221,6 +221,21 @@ export interface CustomActionDef {
   triggerOnPet: boolean;
 }
 
+export interface ApprovedPetPreview {
+  previewId: string;
+  spriteDataUrl: string;
+  anchorBase64: string;
+  anchorMimeType: string;
+  width: number;
+  height: number;
+  generatedAtIso?: string;
+}
+
+export interface OrderApprovedPreviews {
+  pet1?: ApprovedPetPreview;
+  pet2?: ApprovedPetPreview;
+}
+
 export interface Order {
   id: string;
   orderNumber: string;
@@ -249,6 +264,7 @@ export interface Order {
   secondaryCustomActions?: CustomActionDef[];
   palette?: PetPalette;
   secondaryPalette?: PetPalette;
+  approvedPreviews?: OrderApprovedPreviews;
   generatedSprites?: {
     pet1: GeneratedSpriteAsset[];
     pet2?: GeneratedSpriteAsset[];

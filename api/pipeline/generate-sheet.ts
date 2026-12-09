@@ -105,6 +105,8 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
       photos,
       anchorSheetBase64,
       anchorSheetMimeType,
+      previewAnchorBase64,
+      previewAnchorMimeType,
     } = parsedBody as {
       orderId?: string;
       accessToken?: string;
@@ -118,6 +120,8 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
       photos?: Array<{ mimeType: string; base64: string }>;
       anchorSheetBase64?: string;
       anchorSheetMimeType?: string;
+      previewAnchorBase64?: string;
+      previewAnchorMimeType?: string;
     };
 
     if (!sheet || !VALID_SHEETS.has(sheet)) {
@@ -194,6 +198,12 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
       safeSpeciesProfile
     );
 
+    const hasValidPreviewAnchor =
+      sheet === 'primary' &&
+      typeof previewAnchorBase64 === 'string' &&
+      previewAnchorBase64.length > 32 &&
+      previewAnchorBase64.length < 5_000_000;
+
     const promptText =
       sheet === 'primary'
         ? buildPrimarySheetPrompt({
@@ -202,6 +212,7 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
             palette: safePalette,
             visualTraits: safeVisualTraits,
             speciesProfile: safeSpeciesProfile,
+            hasPreviewAnchor: hasValidPreviewAnchor,
           })
         : buildAnchoredSheetPrompt({
             pet,
@@ -215,6 +226,20 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
     const parts: Array<
       { inlineData: { mimeType: string; data: string } } | { text: string }
     > = [];
+
+    // Sheet 1 uses customer-approved live preview as visual anchor when available
+    if (hasValidPreviewAnchor && previewAnchorBase64) {
+      const safePreviewMime =
+        typeof previewAnchorMimeType === 'string' && ALLOWED_IMAGE_MIMES.has(previewAnchorMimeType)
+          ? previewAnchorMimeType
+          : 'image/png';
+      parts.push({
+        inlineData: {
+          mimeType: safePreviewMime,
+          data: previewAnchorBase64,
+        },
+      });
+    }
 
     // Sheet 2 and Sheet 3 always use Sheet 1 as visual anchor reference image
     if (isAnchoredSheet && anchorSheetBase64) {

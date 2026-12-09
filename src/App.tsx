@@ -32,6 +32,7 @@ import {
   type PetPipelineSheetCache,
   type PipelineOrderCheckpoint,
 } from './lib/pipelineClient';
+import { loadOrderPreviewAnchors, saveOrderPreviewAnchors } from './lib/previewQuota';
 import { isSupabaseConfigured, supabaseConfigError } from './lib/supabaseClient';
 import {
   fetchPublicStoreSettingsFromSupabase,
@@ -43,6 +44,7 @@ import type {
   CustomActionDef,
   GeneratedSpriteAsset,
   HiddenAdminQuickSettings,
+  OrderApprovedPreviews,
   Order,
   PaymentStatus,
   PersonalityId,
@@ -156,6 +158,7 @@ function saveTrackedOrdersToStorage(orders: Order[]): void {
       generatedSprites: undefined,
       rawSheets: undefined,
       photoUrls: undefined,
+      approvedPreviews: undefined,
     }));
     window.localStorage.setItem(TRACKED_ORDERS_STORAGE_KEY, JSON.stringify(compact));
   } catch {
@@ -261,6 +264,7 @@ function PixelPetApp() {
   // Discreet 5-click shortcut detector on the footer brand name (navigation only, still requires login)
   const footerShortcutRef = useRef(createRapidClickDetector(5, 2500));
   const orderPhotosRef = useRef<Map<string, Array<{ mimeType: string; base64: string }>>>(new Map());
+  const orderPreviewAnchorsRef = useRef<Map<string, OrderApprovedPreviews>>(new Map());
   const pipelineCheckpointRef = useRef<Map<string, PipelineOrderCheckpoint>>(new Map());
   const ordersRef = useRef<Order[]>(userOrders);
   const startedPipelineOrderIdsRef = useRef<Set<string>>(new Set());
@@ -473,6 +477,8 @@ function PixelPetApp() {
         speciesProfile?: SpeciesProfile;
         anchorBase64?: string;
         anchorMimeType?: string;
+        previewAnchorBase64?: string;
+        previewAnchorMimeType?: string;
         sheetCache: PetPipelineSheetCache;
       }): Promise<GeneratedRawSheetAsset> => {
         const cached = params.sheetCache.rawSheets[params.sheet];
@@ -499,6 +505,12 @@ function PixelPetApp() {
               ? {
                   anchorSheetBase64: params.anchorBase64,
                   anchorSheetMimeType: params.anchorMimeType || 'image/jpeg',
+                }
+              : {}),
+            ...(params.sheet === 'primary' && params.previewAnchorBase64
+              ? {
+                  previewAnchorBase64: params.previewAnchorBase64,
+                  previewAnchorMimeType: params.previewAnchorMimeType || 'image/png',
                 }
               : {}),
           },
@@ -622,6 +634,13 @@ function PixelPetApp() {
           });
         }
 
+        const savedPreviews =
+          orderPreviewAnchorsRef.current.get(order.id) ||
+          order.approvedPreviews ||
+          loadOrderPreviewAnchors(order.id);
+        const approvedPreviewForPet =
+          params.petIndex === 1 ? savedPreviews?.pet1 : savedPreviews?.pet2;
+
         const rawPrimary = await generateSingleSheet({
           sheet: 'primary',
           pet: params.pet,
@@ -630,6 +649,8 @@ function PixelPetApp() {
           palette: params.palette,
           visualTraits: params.visualTraits,
           speciesProfile: params.speciesProfile,
+          previewAnchorBase64: approvedPreviewForPet?.anchorBase64,
+          previewAnchorMimeType: approvedPreviewForPet?.anchorMimeType,
           sheetCache: params.sheetCache,
         });
 
@@ -1228,6 +1249,7 @@ function PixelPetApp() {
         totalAmount: authoritativeTotal,
         palette: DEFAULT_PALETTES[submission.pets[0].animalType],
         secondaryPalette: submission.packageType === 'duo' ? SECONDARY_DUO_PALETTE : undefined,
+        approvedPreviews: submission.approvedPreviews,
         createdAtIso: new Date().toISOString(),
         isLocalDemo: !isCloud,
         photoUrls: submission.photos.map((p) => ({ name: p.name, url: p.dataUrl })),
@@ -1237,8 +1259,12 @@ function PixelPetApp() {
         mimeType: p.mimeType,
         base64: p.base64,
       }));
-      // Cache base64 photos in memory so pipeline starts instantaneously once payment is confirmed
+      // Cache base64 photos & approved preview visual anchors so Sheet 1 reuses the exact approved preview after payment
       orderPhotosRef.current.set(orderId, cachedPhotos);
+      if (submission.approvedPreviews) {
+        orderPreviewAnchorsRef.current.set(orderId, submission.approvedPreviews);
+        saveOrderPreviewAnchors(orderId, submission.approvedPreviews);
+      }
 
       if (isCloud) {
         try {

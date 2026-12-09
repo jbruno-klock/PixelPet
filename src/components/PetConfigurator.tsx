@@ -11,12 +11,22 @@ import {
   Trash2,
   Upload,
 } from 'lucide-react';
-import { RealSpriteCutout } from './RealSpriteCutout';
+import { LiveSpritePreviewCanvas } from './LiveSpritePreviewCanvas';
 import { formatBRL, normalizeCouponCode, roundCurrency } from '../lib/pricing';
+import { parseApiJsonResponse } from '../lib/httpResponse';
+import {
+  buildPreviewInputSignature,
+  formatPreviewCaption,
+  MAX_FREE_PREVIEWS_PER_VISITOR,
+  readPreviewQuotaState,
+  recordFreePreviewGeneration,
+} from '../lib/previewQuota';
 import type { QuickStartDraft } from '../data/demoPets';
 import type {
   AnimalTypeId,
+  ApprovedPetPreview,
   CouponValidateApiResponse,
+  OrderApprovedPreviews,
   PackageType,
   PaymentMethod,
   PersonalityId,
@@ -42,6 +52,7 @@ export interface CheckoutSubmission {
   customerWhatsapp: string;
   couponCode: string | null;
   photos: UploadedPhotoItem[];
+  approvedPreviews?: OrderApprovedPreviews;
 }
 
 interface PetConfiguratorProps {
@@ -156,6 +167,21 @@ export function PetConfigurator({
   const [checkingCoupon, setCheckingCoupon] = useState(false);
 
   const [stepError, setStepError] = useState<string | null>(null);
+
+  // Live 16-bit pixel art preview state (max 2 free previews per visitor in localStorage)
+  const [previewQuota, setPreviewQuota] = useState(() => readPreviewQuotaState());
+  const [previewPet1, setPreviewPet1] = useState<ApprovedPetPreview | null>(null);
+  const [previewPet2, setPreviewPet2] = useState<ApprovedPetPreview | null>(null);
+  const [loadingPreviewPet1, setLoadingPreviewPet1] = useState(false);
+  const [loadingPreviewPet2, setLoadingPreviewPet2] = useState(false);
+  const [previewError, setPreviewError] = useState<string | null>(null);
+
+  const lastSigPet1Ref = useRef<string>('');
+  const lastSigPet2Ref = useRef<string>('');
+  const lastPhotoIdsPet1Ref = useRef<string>('');
+  const lastPhotoIdsPet2Ref = useRef<string>('');
+  const abortPet1Ref = useRef<AbortController | null>(null);
+  const abortPet2Ref = useRef<AbortController | null>(null);
 
   const fileInput1Ref = useRef<HTMLInputElement | null>(null);
   const fileInput2Ref = useRef<HTMLInputElement | null>(null);
@@ -363,6 +389,229 @@ export function PetConfigurator({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [packageType]);
 
+  const previewSigPet1 = useMemo(
+    () =>
+      photosPet1.length > 0
+        ? buildPreviewInputSignature({
+            photos: photosPet1,
+            animalType: pet1.animalType,
+            customAnimalLabel: pet1.customAnimalLabel,
+            accessories: pet1.accessories,
+            customDescription: pet1.customDescription,
+          })
+        : '',
+    [photosPet1, pet1.animalType, pet1.customAnimalLabel, pet1.accessories, pet1.customDescription]
+  );
+
+  const previewSigPet2 = useMemo(
+    () =>
+      photosPet2.length > 0
+        ? buildPreviewInputSignature({
+            photos: photosPet2,
+            animalType: pet2.animalType,
+            customAnimalLabel: pet2.customAnimalLabel,
+            accessories: pet2.accessories,
+            customDescription: pet2.customDescription,
+          })
+        : '',
+    [photosPet2, pet2.animalType, pet2.customAnimalLabel, pet2.accessories, pet2.customDescription]
+  );
+
+  const requestLivePreview = async (targetPet: 1 | 2) => {
+    const photos = targetPet === 1 ? photosPet1 : photosPet2;
+    const petData = targetPet === 1 ? pet1 : pet2;
+    const signature = targetPet === 1 ? previewSigPet1 : previewSigPet2;
+
+    if (photos.length === 0) return;
+
+    const latestQuota = readPreviewQuotaState();
+    setPreviewQuota(latestQuota);
+    if (latestQuota.remainingCount <= 0) {
+      return;
+    }
+
+    const controllerRef = targetPet === 1 ? abortPet1Ref : abortPet2Ref;
+    controllerRef.current?.abort();
+    const controller = new AbortController();
+    controllerRef.current = controller;
+
+    setPreviewError(null);
+    if (targetPet === 1) setLoadingPreviewPet1(true);
+    else setLoadingPreviewPet2(true);
+
+    try {
+      const response = await fetch('/api/preview-pet', {
+        method: 'POST',
+        signal: controller.signal,
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Preview-Session': latestQuota.sessionId,
+        },
+        body: JSON.stringify({
+          sessionId: latestQuota.sessionId,
+          petName: petData.name.trim() || (targetPet === 1 ? 'Seu Pet' : 'Pet 2'),
+          animalType: petData.animalType,
+          customAnimalLabel: petData.customAnimalLabel || '',
+          personality: petData.personality,
+          accessories: petData.accessories,
+          visualDetails: petData.customDescription || '',
+          photos: photos.slice(0, 3).map((p) => ({
+            mimeType: p.mimeType,
+            base64: p.base64,
+          })),
+        }),
+      });
+
+      const body = await parseApiJsonResponse<{
+        previewId?: string;
+        spriteDataUrl?: string;
+        anchorBase64?: string;
+        anchorMimeType?: string;
+        width?: number;
+        height?: number;
+        error?: string;
+        code?: string;
+      }>(response, 'Não foi possível gerar a prévia agora. Você ainda pode finalizar seu pedido normalmente.');
+
+      if (controller.signal.aborted) return;
+
+      if (!response.ok || !body.spriteDataUrl || !body.previewId) {
+        if (response.status === 429) {
+          setPreviewError(
+            body.error ||
+              'Limite temporário de prévias atingido. Finalize seu pedido para gerar o pacote completo!'
+          );
+        } else {
+          setPreviewError(
+            body.error || 'Não foi possível gerar a prévia agora. Tente novamente em instantes.'
+          );
+        }
+        return;
+      }
+
+      const approved: ApprovedPetPreview = {
+        previewId: body.previewId,
+        spriteDataUrl: body.spriteDataUrl,
+        anchorBase64:
+          body.anchorBase64 || body.spriteDataUrl.replace(/^data:image\/png;base64,/, ''),
+        anchorMimeType: body.anchorMimeType || 'image/png',
+        width: Number(body.width) || 220,
+        height: Number(body.height) || 180,
+        generatedAtIso: new Date().toISOString(),
+      };
+
+      if (targetPet === 1) {
+        lastSigPet1Ref.current = signature;
+        setPreviewPet1(approved);
+      } else {
+        lastSigPet2Ref.current = signature;
+        setPreviewPet2(approved);
+      }
+
+      const updatedQuota = recordFreePreviewGeneration();
+      setPreviewQuota(updatedQuota);
+    } catch (err) {
+      if (controller.signal.aborted) return;
+      setPreviewError(
+        err instanceof Error
+          ? err.message
+          : 'Erro de conexão ao gerar a prévia ao vivo. Tente novamente.'
+      );
+    } finally {
+      if (!controller.signal.aborted) {
+        if (targetPet === 1) setLoadingPreviewPet1(false);
+        else setLoadingPreviewPet2(false);
+      }
+    }
+  };
+
+  // Automatic live preview for Pet 1 (immediate on photo upload/change, debounced on visual details)
+  useEffect(() => {
+    if (photosPet1.length === 0) {
+      abortPet1Ref.current?.abort();
+      setLoadingPreviewPet1(false);
+      setPreviewPet1(null);
+      lastSigPet1Ref.current = '';
+      lastPhotoIdsPet1Ref.current = '';
+      return;
+    }
+
+    if (!previewSigPet1 || previewSigPet1 === lastSigPet1Ref.current) {
+      return;
+    }
+
+    const currentPhotoIds = photosPet1.map((p) => p.id).join(',');
+    const photoChanged = currentPhotoIds !== lastPhotoIdsPet1Ref.current;
+
+    // In Duo mode before Pet 2 has its own preview, avoid spending the 2nd free preview on minor Pet 1 trait tweaks
+    const reserveSlotForPet2 =
+      packageType === 'duo' && !photoChanged && Boolean(previewPet1) && !previewPet2;
+    if (reserveSlotForPet2) {
+      return;
+    }
+
+    const delayMs = photoChanged ? 150 : 1500;
+    const timer = window.setTimeout(() => {
+      lastPhotoIdsPet1Ref.current = currentPhotoIds;
+      void requestLivePreview(1);
+    }, delayMs);
+
+    return () => window.clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [previewSigPet1, photosPet1.length, packageType]);
+
+  // Automatic live preview for Pet 2 when Pacote Dupla is selected
+  useEffect(() => {
+    if (packageType !== 'duo') return;
+    if (photosPet2.length === 0) {
+      abortPet2Ref.current?.abort();
+      setLoadingPreviewPet2(false);
+      setPreviewPet2(null);
+      lastSigPet2Ref.current = '';
+      lastPhotoIdsPet2Ref.current = '';
+      return;
+    }
+
+    if (!previewSigPet2 || previewSigPet2 === lastSigPet2Ref.current) {
+      return;
+    }
+
+    const currentPhotoIds = photosPet2.map((p) => p.id).join(',');
+    const photoChanged = currentPhotoIds !== lastPhotoIdsPet2Ref.current;
+    const delayMs = photoChanged ? 150 : 1500;
+
+    const timer = window.setTimeout(() => {
+      lastPhotoIdsPet2Ref.current = currentPhotoIds;
+      void requestLivePreview(2);
+    }, delayMs);
+
+    return () => window.clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [previewSigPet2, photosPet2.length, packageType]);
+
+  // Cleanup active preview requests on unmount
+  useEffect(() => {
+    return () => {
+      abortPet1Ref.current?.abort();
+      abortPet2Ref.current?.abort();
+    };
+  }, []);
+
+  const previewCaption = useMemo(
+    () =>
+      formatPreviewCaption({
+        packageType,
+        pet1,
+        pet2: packageType === 'duo' ? pet2 : undefined,
+      }),
+    [packageType, pet1, pet2]
+  );
+
+  const hasDirtyPreview =
+    (photosPet1.length > 0 && previewSigPet1 !== lastSigPet1Ref.current) ||
+    (packageType === 'duo' && photosPet2.length > 0 && previewSigPet2 !== lastSigPet2Ref.current) ||
+    Boolean(previewError && (photosPet1.length > 0 || photosPet2.length > 0));
+
   const validateStep = (targetStep: number): boolean => {
     setStepError(null);
     if (targetStep === 1) {
@@ -424,6 +673,14 @@ export function PetConfigurator({
           ]
         : [{ ...pet1, name: pet1.name.trim(), photoCount: photosPet1.length }];
 
+    const approvedPreviews: OrderApprovedPreviews | undefined =
+      previewPet1 || (packageType === 'duo' && previewPet2)
+        ? {
+            ...(previewPet1 ? { pet1: previewPet1 } : {}),
+            ...(packageType === 'duo' && previewPet2 ? { pet2: previewPet2 } : {}),
+          }
+        : undefined;
+
     await onSubmitOrder({
       packageType,
       pets: petsPayload,
@@ -434,6 +691,7 @@ export function PetConfigurator({
       customerWhatsapp: customerWhatsapp.trim(),
       couponCode: appliedCoupon?.valid ? appliedCoupon.code : null,
       photos: packageType === 'duo' ? [...photosPet1, ...photosPet2] : photosPet1,
+      approvedPreviews,
     });
   };
 
@@ -1270,29 +1528,32 @@ export function PetConfigurator({
 
         {/* Sticky Live Preview & Pricing Summary */}
         <aside className="lg:col-span-4 lg:sticky lg:top-24 bg-[#FFFDF9] border border-[#ECE2D0] rounded-2xl p-6 space-y-5">
-          <div>
-            <p className="text-xs font-medium text-[#63564D] mb-3">Estilo final dos sprites</p>
-            <div className="rounded-xl bg-[#0B0D12] p-5 flex flex-col items-center justify-center min-h-[168px]">
-              <div className="flex items-end gap-5">
-                <RealSpriteCutout
-                  side="right"
-                  height={98}
-                  alt="Referência de estilo final do Pet 1"
-                />
-                {packageType === 'duo' && (
-                  <RealSpriteCutout
-                    side="left"
-                    height={98}
-                    alt="Referência de estilo final do Pet 2"
-                  />
-                )}
-              </div>
-              <p className="mt-3 text-xs text-white/75 font-mono">
-                {pet1.name || 'Seu Pet'}
-                {packageType === 'duo' ? ` & ${pet2.name || 'Pet 2'}` : ''} · {currentPet.personality}
-              </p>
-            </div>
-          </div>
+          <LiveSpritePreviewCanvas
+            packageType={packageType}
+            pet1Preview={previewPet1}
+            pet2Preview={previewPet2}
+            isLoadingPet1={loadingPreviewPet1}
+            isLoadingPet2={loadingPreviewPet2}
+            hasPhotoPet1={photosPet1.length > 0}
+            hasPhotoPet2={photosPet2.length > 0}
+            pet1Name={pet1.name.trim() || 'Pet 1'}
+            pet2Name={pet2.name.trim() || 'Pet 2'}
+            caption={previewCaption}
+            usedFreePreviews={previewQuota.usedCount}
+            maxFreePreviews={MAX_FREE_PREVIEWS_PER_VISITOR}
+            errorMessage={previewError}
+            canManualRefresh={hasDirtyPreview}
+            onManualRefresh={() => {
+              const target: 1 | 2 =
+                packageType === 'duo' &&
+                photosPet2.length > 0 &&
+                (activePetIdx === 1 || previewSigPet2 !== lastSigPet2Ref.current)
+                  ? 2
+                  : 1;
+              void requestLivePreview(target);
+            }}
+            showWatermark={true}
+          />
 
           <div className="space-y-2.5 text-sm pt-1 border-t border-[#ECE2D0]">
             <div className="flex justify-between text-[#63564D]">

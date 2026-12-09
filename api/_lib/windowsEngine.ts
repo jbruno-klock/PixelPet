@@ -212,7 +212,7 @@ function buildCustomActionInitCSharp(order?: BackendOrderInput): string {
       .join('\n');
   };
 
-  return `        public static List<CustomActionDef> GetForPet(int petIndex) {
+  return `        internal static List<CustomActionDef> GetForPet(int petIndex) {
             List<CustomActionDef> list = new List<CustomActionDef>();
             if (petIndex == 0) {
 ${emitList(pet1Actions)}
@@ -245,7 +245,7 @@ function buildSpeciesProfileInitCSharp(order?: BackendOrderInput): string {
   const emitProfile = (sp: SpeciesProfile): string =>
     `new SpeciesProfileDef("${escapeCSharpString(sp.speciesLabel)}", "${escapeCSharpString(sp.locomotionType)}", ${formatCSharpFloat(sp.speedMultiplier)}, ${sp.canJumpHigh ? 'true' : 'false'}, "${escapeCSharpString(sp.toyStyle)}", "${escapeCSharpString(sp.toyLabelPt)}", "${escapeCSharpString(sp.moveParticle)}", "${escapeCSharpString(sp.sounds.happy)}", "${escapeCSharpString(sp.sounds.angry)}", "${escapeCSharpString(sp.sounds.tap)}", "${escapeCSharpString(sp.sounds.action)}")`;
 
-  return `        public static SpeciesProfileDef GetForPet(int petIndex) {
+  return `        internal static SpeciesProfileDef GetForPet(int petIndex) {
             if (petIndex == 1) {
                 return ${emitProfile(sp2)};
             }
@@ -298,28 +298,28 @@ using System.Windows.Forms;
 namespace PixelBichoEngine {
 
     internal static class NativeMethods {
-        public static readonly IntPtr HWND_TOPMOST = new IntPtr(-1);
-        public const uint SWP_NOSIZE = 0x0001;
-        public const uint SWP_NOMOVE = 0x0002;
-        public const uint SWP_NOACTIVATE = 0x0010;
-        public const int WS_EX_LAYERED = 0x80000;
-        public const int WS_EX_TOOLWINDOW = 0x80;
-        public const int WS_EX_TOPMOST = 0x8;
-        public const int ULW_ALPHA = 2;
+        internal static readonly IntPtr HWND_TOPMOST = new IntPtr(-1);
+        internal const uint SWP_NOSIZE = 0x0001;
+        internal const uint SWP_NOMOVE = 0x0002;
+        internal const uint SWP_NOACTIVATE = 0x0010;
+        internal const int WS_EX_LAYERED = 0x80000;
+        internal const int WS_EX_TOOLWINDOW = 0x80;
+        internal const int WS_EX_TOPMOST = 0x8;
+        internal const int ULW_ALPHA = 2;
 
         [StructLayout(LayoutKind.Sequential, Pack = 1)]
-        public struct BLENDFUNCTION {
-            public byte BlendOp;
-            public byte BlendFlags;
-            public byte SourceConstantAlpha;
-            public byte AlphaFormat;
+        internal struct BLENDFUNCTION {
+            internal byte BlendOp;
+            internal byte BlendFlags;
+            internal byte SourceConstantAlpha;
+            internal byte AlphaFormat;
         }
 
         [DllImport("user32.dll")]
-        public static extern bool SetProcessDPIAware();
+        internal static extern bool SetProcessDPIAware();
 
         [DllImport("user32.dll", ExactSpelling = true, SetLastError = true)]
-        public static extern bool UpdateLayeredWindow(
+        internal static extern bool UpdateLayeredWindow(
             IntPtr hwnd,
             IntPtr hdcDst,
             ref Point pptDst,
@@ -332,7 +332,7 @@ namespace PixelBichoEngine {
         );
 
         [DllImport("user32.dll", SetLastError = true)]
-        public static extern bool SetWindowPos(
+        internal static extern bool SetWindowPos(
             IntPtr hWnd,
             IntPtr hWndInsertAfter,
             int X,
@@ -343,27 +343,27 @@ namespace PixelBichoEngine {
         );
 
         [DllImport("gdi32.dll", ExactSpelling = true, SetLastError = true)]
-        public static extern IntPtr CreateCompatibleDC(IntPtr hDC);
+        internal static extern IntPtr CreateCompatibleDC(IntPtr hDC);
 
         [DllImport("user32.dll", ExactSpelling = true, SetLastError = true)]
-        public static extern IntPtr GetDC(IntPtr hWnd);
+        internal static extern IntPtr GetDC(IntPtr hWnd);
 
         [DllImport("user32.dll", ExactSpelling = true, SetLastError = true)]
-        public static extern int ReleaseDC(IntPtr hWnd, IntPtr hDC);
+        internal static extern int ReleaseDC(IntPtr hWnd, IntPtr hDC);
 
         [DllImport("gdi32.dll", ExactSpelling = true, SetLastError = true)]
-        public static extern bool DeleteDC(IntPtr hdc);
+        internal static extern bool DeleteDC(IntPtr hdc);
 
         [DllImport("gdi32.dll", ExactSpelling = true, SetLastError = true)]
-        public static extern IntPtr SelectObject(IntPtr hDC, IntPtr hObject);
+        internal static extern IntPtr SelectObject(IntPtr hDC, IntPtr hObject);
 
         [DllImport("gdi32.dll", ExactSpelling = true, SetLastError = true)]
-        public static extern bool DeleteObject(IntPtr hObject);
+        internal static extern bool DeleteObject(IntPtr hObject);
 
         [DllImport("user32.dll", CharSet = CharSet.Auto)]
-        public static extern bool DestroyIcon(IntPtr handle);
+        internal static extern bool DestroyIcon(IntPtr handle);
 
-        public static void ApplyLayeredBitmap(IntPtr hwnd, Bitmap bitmap, int left, int top) {
+        internal static void ApplyLayeredBitmap(IntPtr hwnd, Bitmap bitmap, int left, int top) {
             if (hwnd == IntPtr.Zero || bitmap == null) return;
             IntPtr screenDc = GetDC(IntPtr.Zero);
             IntPtr memDc = CreateCompatibleDC(screenDc);
@@ -391,7 +391,7 @@ namespace PixelBichoEngine {
             }
         }
 
-        public static void KeepTopMost(IntPtr hwnd) {
+        internal static void KeepTopMost(IntPtr hwnd) {
             if (hwnd == IntPtr.Zero) return;
             SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
         }
@@ -402,14 +402,14 @@ namespace PixelBichoEngine {
         private static readonly Dictionary<int, SolidBrush> Brushes = new Dictionary<int, SolidBrush>();
         private static readonly Dictionary<int, Pen> ScratchPens = new Dictionary<int, Pen>();
 
-        public static Font GetParticleFont() {
+        internal static Font GetParticleFont() {
             if (particleFont == null) {
                 particleFont = new Font("Segoe UI", 9.5f, FontStyle.Bold);
             }
             return particleFont;
         }
 
-        public static SolidBrush GetBrush(int alpha, int r, int g, int b) {
+        internal static SolidBrush GetBrush(int alpha, int r, int g, int b) {
             int qa = (alpha < 0) ? 0 : (alpha > 255 ? 255 : ((alpha + 4) / 8) * 8);
             if (qa > 255) qa = 255;
             int key = (qa << 24) | ((r & 255) << 16) | ((g & 255) << 8) | (b & 255);
@@ -421,7 +421,7 @@ namespace PixelBichoEngine {
             return cached;
         }
 
-        public static Pen GetScratchPen(int alpha) {
+        internal static Pen GetScratchPen(int alpha) {
             int qa = (alpha < 0) ? 0 : (alpha > 255 ? 255 : ((alpha + 4) / 8) * 8);
             if (qa > 255) qa = 255;
             Pen cached = null;
@@ -432,7 +432,7 @@ namespace PixelBichoEngine {
             return cached;
         }
 
-        public static void DisposeAll() {
+        internal static void DisposeAll() {
             if (particleFont != null) {
                 particleFont.Dispose();
                 particleFont = null;
@@ -449,15 +449,15 @@ namespace PixelBichoEngine {
     }
 
     internal class CustomActionDef {
-        public string Id;
-        public string Label;
-        public string Frame1Key;
-        public string Frame2Key;
-        public string MotionType; // stationary, roll, hop, dart, fly_loop, float_spin, tremble
-        public string ReactionText;
-        public bool TriggerOnPet;
+        internal string Id;
+        internal string Label;
+        internal string Frame1Key;
+        internal string Frame2Key;
+        internal string MotionType; // stationary, roll, hop, dart, fly_loop, float_spin, tremble
+        internal string ReactionText;
+        internal bool TriggerOnPet;
 
-        public CustomActionDef(string id, string label, string frame1Key, string frame2Key, string motionType, string reactionText, bool triggerOnPet) {
+        internal CustomActionDef(string id, string label, string frame1Key, string frame2Key, string motionType, string reactionText, bool triggerOnPet) {
             Id = id;
             Label = label;
             Frame1Key = frame1Key;
@@ -473,19 +473,19 @@ ${customActionsInitCode}
     }
 
     internal class SpeciesProfileDef {
-        public string SpeciesLabel;
-        public string LocomotionType; // quadruped, hopper, flyer, crawler, aquatic
-        public float SpeedMultiplier;
-        public bool CanJumpHigh;
-        public string ToyStyle; // ball_yarn, ball_tennis, seed_treat, bubble_orb, insect_toy
-        public string ToyLabelPt;
-        public string MoveParticle; // dust, bubbles, feathers_notes
-        public string SoundHappy;
-        public string SoundAngry;
-        public string SoundTap;
-        public string SoundAction;
+        internal string SpeciesLabel;
+        internal string LocomotionType; // quadruped, hopper, flyer, crawler, aquatic
+        internal float SpeedMultiplier;
+        internal bool CanJumpHigh;
+        internal string ToyStyle; // ball_yarn, ball_tennis, seed_treat, bubble_orb, insect_toy
+        internal string ToyLabelPt;
+        internal string MoveParticle; // dust, bubbles, feathers_notes
+        internal string SoundHappy;
+        internal string SoundAngry;
+        internal string SoundTap;
+        internal string SoundAction;
 
-        public SpeciesProfileDef(
+        internal SpeciesProfileDef(
             string speciesLabel,
             string locomotionType,
             float speedMultiplier,
@@ -517,15 +517,15 @@ ${speciesProfileInitCode}
     }
 
     internal class PetProfileConfig {
-        public string Name;
-        public string Species;
-        public string Personality; // carinhoso, brabo, eletrico, preguicoso
-        public float WalkSpeedPxSec;
-        public float RunSpeedPxSec;
-        public float SprintSpeedPxSec;
-        public string SpriteFolder;
+        internal string Name;
+        internal string Species;
+        internal string Personality; // carinhoso, brabo, eletrico, preguicoso
+        internal float WalkSpeedPxSec;
+        internal float RunSpeedPxSec;
+        internal float SprintSpeedPxSec;
+        internal string SpriteFolder;
 
-        public PetProfileConfig() {
+        internal PetProfileConfig() {
             Name = "PixelPet";
             Species = "gato";
             Personality = "carinhoso";
@@ -537,23 +537,23 @@ ${speciesProfileInitCode}
     }
 
     internal class ParticleItem {
-        public string Kind; // dust, text
-        public string Text;
-        public float X;
-        public float Y;
-        public float Vx; // px/sec
-        public float Vy; // px/sec
-        public float Size;
-        public float LifeSec;
-        public float MaxLifeSec;
-        public Color Color;
+        internal string Kind; // dust, text
+        internal string Text;
+        internal float X;
+        internal float Y;
+        internal float Vx; // px/sec
+        internal float Vy; // px/sec
+        internal float Size;
+        internal float LifeSec;
+        internal float MaxLifeSec;
+        internal Color Color;
     }
 
     internal class ScratchOverlay {
-        public float LifeSec;
-        public float MaxLifeSec;
-        public int OffsetX;
-        public int OffsetY;
+        internal float LifeSec;
+        internal float MaxLifeSec;
+        internal int OffsetX;
+        internal int OffsetY;
     }
 
     internal static class SpriteBankHelper {
@@ -606,7 +606,7 @@ ${speciesProfileInitCode}
             return map;
         }
 
-        public static Dictionary<string, Bitmap> LoadFolder(string folderPath) {
+        internal static Dictionary<string, Bitmap> LoadFolder(string folderPath) {
             Dictionary<string, Bitmap> dict = new Dictionary<string, Bitmap>(StringComparer.OrdinalIgnoreCase);
             if (!string.IsNullOrEmpty(folderPath) && Directory.Exists(folderPath)) {
                 string[] files = Directory.GetFiles(folderPath, "*.png");
@@ -634,7 +634,7 @@ ${speciesProfileInitCode}
             return dict;
         }
 
-        public static Bitmap CreatePrescaledBitmap(Bitmap src, int targetW, int targetH, bool flipHorizontal) {
+        internal static Bitmap CreatePrescaledBitmap(Bitmap src, int targetW, int targetH, bool flipHorizontal) {
             Bitmap dst = new Bitmap(targetW, targetH, PixelFormat.Format32bppPArgb);
             using (Graphics g = Graphics.FromImage(dst)) {
                 g.Clear(Color.Transparent);
@@ -656,7 +656,7 @@ ${speciesProfileInitCode}
             return dst;
         }
 
-        public static string ResolveKey(Dictionary<string, Bitmap> bank, string desiredKey) {
+        internal static string ResolveKey(Dictionary<string, Bitmap> bank, string desiredKey) {
             if (bank == null || bank.Count == 0) return "idle1";
             if (!string.IsNullOrEmpty(desiredKey) && bank.ContainsKey(desiredKey)) {
                 return desiredKey;
@@ -676,7 +676,7 @@ ${speciesProfileInitCode}
             return "idle1";
         }
 
-        public static Bitmap Resolve(Dictionary<string, Bitmap> bank, string desiredKey) {
+        internal static Bitmap Resolve(Dictionary<string, Bitmap> bank, string desiredKey) {
             if (bank == null || bank.Count == 0) {
                 return CreateFallbackPetBitmap();
             }
@@ -689,7 +689,7 @@ ${speciesProfileInitCode}
             return CreateFallbackPetBitmap();
         }
 
-        public static Bitmap CreateFallbackPetBitmap() {
+        internal static Bitmap CreateFallbackPetBitmap() {
             Bitmap bmp = new Bitmap(128, 128, PixelFormat.Format32bppPArgb);
             using (Graphics g = Graphics.FromImage(bmp)) {
                 g.Clear(Color.Transparent);
@@ -713,7 +713,7 @@ ${speciesProfileInitCode}
     }
 
     internal static class ToyArtFactory {
-        public static Bitmap CreateBallBitmap(string toyStyle, float angleDeg, int size) {
+        internal static Bitmap CreateBallBitmap(string toyStyle, float angleDeg, int size) {
             Bitmap bmp = new Bitmap(size, size, PixelFormat.Format32bppPArgb);
             using (Graphics g = Graphics.FromImage(bmp)) {
                 g.Clear(Color.Transparent);
@@ -797,7 +797,7 @@ ${speciesProfileInitCode}
             return bmp;
         }
 
-        public static Bitmap CreateGroundPreyBitmap(bool facingLeft, int frame, int w, int h) {
+        internal static Bitmap CreateGroundPreyBitmap(bool facingLeft, int frame, int w, int h) {
             Bitmap bmp = new Bitmap(w, h, PixelFormat.Format32bppPArgb);
             using (Graphics g = Graphics.FromImage(bmp)) {
                 g.Clear(Color.Transparent);
@@ -832,7 +832,7 @@ ${speciesProfileInitCode}
             return bmp;
         }
 
-        public static Bitmap CreateButterflyBitmap(bool facingLeft, int frame, int w, int h) {
+        internal static Bitmap CreateButterflyBitmap(bool facingLeft, int frame, int w, int h) {
             Bitmap bmp = new Bitmap(w, h, PixelFormat.Format32bppPArgb);
             using (Graphics g = Graphics.FromImage(bmp)) {
                 g.Clear(Color.Transparent);
@@ -866,12 +866,12 @@ ${speciesProfileInitCode}
 
     internal class BallForm : Form {
         private PixelBichoController controller;
-        public float X;
-        public float Y;
-        public float Vx; // px/sec
-        public float Vy; // px/sec
-        public float Angle;
-        public bool Dragging;
+        internal float X;
+        internal float Y;
+        internal float Vx; // px/sec
+        internal float Vy; // px/sec
+        internal float Angle;
+        internal bool Dragging;
         private Point dragOffset;
         private Point lastMouse;
         private int ballSize = 44;
@@ -894,7 +894,7 @@ ${speciesProfileInitCode}
             get { return true; }
         }
 
-        public BallForm(PixelBichoController ctrl, string styleKey) {
+        internal BallForm(PixelBichoController ctrl, string styleKey) {
             controller = ctrl;
             toyStyle = string.IsNullOrEmpty(styleKey) ? "ball_yarn" : styleKey.ToLowerInvariant();
             this.FormBorderStyle = FormBorderStyle.None;
@@ -942,11 +942,11 @@ ${speciesProfileInitCode}
             };
         }
 
-        public int BallSize {
+        internal int BallSize {
             get { return ballSize; }
         }
 
-        public void Toss(float startX, float startY, float vxPxSec, float vyPxSec) {
+        internal void Toss(float startX, float startY, float vxPxSec, float vyPxSec) {
             X = startX;
             Y = startY;
             Vx = (toyStyle == "bubble_orb") ? (vxPxSec * 0.45f) : vxPxSec;
@@ -958,7 +958,7 @@ ${speciesProfileInitCode}
             RenderFrame(true);
         }
 
-        public void KickByPet(float petCenterX, bool isGrumpy) {
+        internal void KickByPet(float petCenterX, bool isGrumpy) {
             Rectangle wa = Screen.PrimaryScreen.WorkingArea;
             float ballCenterX = X + (ballSize / 2.0f);
             float screenCenterX = wa.Left + (wa.Width / 2.0f);
@@ -985,7 +985,7 @@ ${speciesProfileInitCode}
             }
         }
 
-        public void StepPhysics(float dt) {
+        internal void StepPhysics(float dt) {
             if (!this.Visible) return;
             Rectangle wa = Screen.PrimaryScreen.WorkingArea;
             float floorY = wa.Bottom - ballSize;
@@ -1056,7 +1056,7 @@ ${speciesProfileInitCode}
             RenderFrame(false);
         }
 
-        public void RenderFrame(bool force) {
+        internal void RenderFrame(bool force) {
             if (!this.Visible || !this.IsHandleCreated) return;
             int rx = (int)Math.Round(X);
             int ry = (int)Math.Round(Y);
@@ -1085,12 +1085,12 @@ ${speciesProfileInitCode}
 
     internal class PreyForm : Form {
         private PixelBichoController controller;
-        public string PreyKind; // "mouse" ou "butterfly"
-        public float X;
-        public float Y;
-        public float Vx; // px/sec
-        public float Vy; // px/sec
-        public bool FacingLeft;
+        internal string PreyKind; // "mouse" ou "butterfly"
+        internal float X;
+        internal float Y;
+        internal float Vx; // px/sec
+        internal float Vy; // px/sec
+        internal bool FacingLeft;
         private float wavePhase;
         private float butterflyBaseY;
         private float animTimer;
@@ -1121,7 +1121,7 @@ ${speciesProfileInitCode}
             get { return true; }
         }
 
-        public PreyForm(PixelBichoController ctrl) {
+        internal PreyForm(PixelBichoController ctrl) {
             controller = ctrl;
             PreyKind = "mouse";
             this.FormBorderStyle = FormBorderStyle.None;
@@ -1156,11 +1156,11 @@ ${speciesProfileInitCode}
             };
         }
 
-        public int PreyWidth {
+        internal int PreyWidth {
             get { return preyW; }
         }
 
-        public void Spawn(string kind) {
+        internal void Spawn(string kind) {
             Rectangle wa = Screen.PrimaryScreen.WorkingArea;
             PreyKind = (string.Equals(kind, "butterfly", StringComparison.OrdinalIgnoreCase)) ? "butterfly" : "mouse";
             X = wa.Left + (wa.Width * 0.25f) + (float)(rng.NextDouble() * wa.Width * 0.5f);
@@ -1196,7 +1196,7 @@ ${speciesProfileInitCode}
             panicCooldownSec = 0.72f;
         }
 
-        public void StepPhysics(List<PetForm> pets, float dt) {
+        internal void StepPhysics(List<PetForm> pets, float dt) {
             if (!this.Visible) return;
             animTimer += dt;
             if (animTimer >= 0.09f) {
@@ -1284,7 +1284,7 @@ ${speciesProfileInitCode}
             RenderFrame(false);
         }
 
-        public void RenderFrame(bool force) {
+        internal void RenderFrame(bool force) {
             if (!this.Visible || !this.IsHandleCreated) return;
             int rx = (int)Math.Round(X);
             int ry = (int)Math.Round(Y);
@@ -1326,26 +1326,26 @@ ${speciesProfileInitCode}
 
     internal class PetForm : Form {
         private PixelBichoController controller;
-        public PetProfileConfig Profile;
-        public SpeciesProfileDef SpeciesProfile;
+        internal PetProfileConfig Profile;
+        internal SpeciesProfileDef SpeciesProfile;
         private Dictionary<string, Bitmap> rawSprites;
         private Dictionary<string, Bitmap> scaledRight = new Dictionary<string, Bitmap>(StringComparer.OrdinalIgnoreCase);
         private Dictionary<string, Bitmap> scaledLeft = new Dictionary<string, Bitmap>(StringComparer.OrdinalIgnoreCase);
         private Bitmap frameBuffer;
         private Random rng;
 
-        public float X;
-        public float Y;
-        public float Vx; // px/sec
-        public float Vy; // px/sec
-        public bool FacingLeft;
-        public bool Dragging;
+        internal float X;
+        internal float Y;
+        internal float Vx; // px/sec
+        internal float Vy; // px/sec
+        internal bool FacingLeft;
+        internal bool Dragging;
         private Point dragOffset;
         private Point dragStartCursor;
         private bool dragMoved;
 
-        public string State;
-        public float StateTimer;
+        internal string State;
+        internal float StateTimer;
         private float animClock;
         private float stepDistAccum;
         private int walkCycleIdx;
@@ -1372,7 +1372,7 @@ ${speciesProfileInitCode}
         private bool wakeToWalk = false;
 
         // Truques exclusivos do pedido (customActions — todos os 7 motionTypes)
-        public List<CustomActionDef> CustomActions = new List<CustomActionDef>();
+        internal List<CustomActionDef> CustomActions = new List<CustomActionDef>();
         private CustomActionDef activeCustomAction = null;
         private float customActionFrameTimer = 0f;
         private int customActionFrameIdx = 0;
@@ -1401,8 +1401,8 @@ ${speciesProfileInitCode}
         private int baseCanvasH;
         private int petDrawW;
         private int petDrawH;
-        public int WinW;
-        public int WinH;
+        internal int WinW;
+        internal int WinH;
         private const int OverlayMarginTop = 44;
         private const int ROT_PAD = 48;
         private float spriteRotationDeg = 0f;
@@ -1416,12 +1416,12 @@ ${speciesProfileInitCode}
         private bool hadActiveOverlays = false;
 
         // Duo state & interesse orgânico na bolinha
-        public bool IsTagChaser;
-        public float TagCooldownSec;
-        public int DuoNapSide = -1;
-        public bool DuoNapReady = false;
-        public float ChaseBallTimer = 0f;
-        public float BallInterestCooldown = 0f;
+        internal bool IsTagChaser;
+        internal float TagCooldownSec;
+        internal int DuoNapSide = -1;
+        internal bool DuoNapReady = false;
+        internal float ChaseBallTimer = 0f;
+        internal float BallInterestCooldown = 0f;
 
         private List<ParticleItem> particles = new List<ParticleItem>();
         private List<ScratchOverlay> scratches = new List<ScratchOverlay>();
@@ -1438,7 +1438,7 @@ ${speciesProfileInitCode}
             get { return true; }
         }
 
-        public PetForm(PixelBichoController ctrl, PetProfileConfig profile, string baseDir, int canvasW, int canvasH, int seedOffset) {
+        internal PetForm(PixelBichoController ctrl, PetProfileConfig profile, string baseDir, int canvasW, int canvasH, int seedOffset) {
             controller = ctrl;
             Profile = profile;
             SpeciesProfile = SpeciesProfileRegistry.GetForPet(seedOffset);
@@ -1549,37 +1549,37 @@ ${speciesProfileInitCode}
             };
         }
 
-        public bool IsAquatic() {
+        internal bool IsAquatic() {
             return SpeciesProfile != null && SpeciesProfile.LocomotionType == "aquatic";
         }
 
-        public bool IsFlyer() {
+        internal bool IsFlyer() {
             return SpeciesProfile != null && SpeciesProfile.LocomotionType == "flyer";
         }
 
-        public bool IsHopper() {
+        internal bool IsHopper() {
             return SpeciesProfile != null && SpeciesProfile.LocomotionType == "hopper";
         }
 
-        public bool IsCrawler() {
+        internal bool IsCrawler() {
             return SpeciesProfile != null && SpeciesProfile.LocomotionType == "crawler";
         }
 
-        public float EffectiveWalkSpeed {
+        internal float EffectiveWalkSpeed {
             get {
                 float mult = (SpeciesProfile != null) ? SpeciesProfile.SpeedMultiplier : 1.0f;
                 return Profile.WalkSpeedPxSec * mult;
             }
         }
 
-        public float EffectiveRunSpeed {
+        internal float EffectiveRunSpeed {
             get {
                 float mult = (SpeciesProfile != null) ? SpeciesProfile.SpeedMultiplier : 1.0f;
                 return Profile.RunSpeedPxSec * mult;
             }
         }
 
-        public float EffectiveSprintSpeed {
+        internal float EffectiveSprintSpeed {
             get {
                 float mult = (SpeciesProfile != null) ? SpeciesProfile.SpeedMultiplier : 1.0f;
                 return Profile.SprintSpeedPxSec * mult;
@@ -1625,19 +1625,19 @@ ${speciesProfileInitCode}
             lastRenderedRot = -99999f;
         }
 
-        public Bitmap GetIconSourceBitmap() {
+        internal Bitmap GetIconSourceBitmap() {
             return SpriteBankHelper.Resolve(rawSprites, "happy1");
         }
 
-        public float CenterX {
+        internal float CenterX {
             get { return X + (petDrawW / 2.0f); }
         }
 
-        public float GroundY {
+        internal float GroundY {
             get { return Screen.PrimaryScreen.WorkingArea.Bottom - (OverlayMarginTop + petDrawH); }
         }
 
-        public void ApplyScale(float nextScale) {
+        internal void ApplyScale(float nextScale) {
             Rectangle wa = Screen.PrimaryScreen.WorkingArea;
             float prevBottom = Y + OverlayMarginTop + petDrawH;
             float prevCenterX = X + (petDrawW / 2.0f);
@@ -1655,7 +1655,7 @@ ${speciesProfileInitCode}
             RenderFrame(true);
         }
 
-        public void ResetBoredom() {
+        internal void ResetBoredom() {
             boredomTimer = 0f;
             if (State == "screen_tap") {
                 State = "happy";
@@ -1663,7 +1663,7 @@ ${speciesProfileInitCode}
             }
         }
 
-        public void SpawnDustPuff() {
+        internal void SpawnDustPuff() {
             ParticleItem p = new ParticleItem();
             p.Kind = "dust";
             p.X = ROT_PAD + (petDrawW / 2.0f) + (FacingLeft ? 28.0f : -28.0f) + (float)rng.Next(-8, 9);
@@ -1677,7 +1677,7 @@ ${speciesProfileInitCode}
             particles.Add(p);
         }
 
-        public void SpawnBubbleParticle() {
+        internal void SpawnBubbleParticle() {
             string[] glyphs = new string[] { "\u00B0", "o", "\u25CB" };
             ParticleItem p = new ParticleItem();
             p.Kind = "text";
@@ -1693,7 +1693,7 @@ ${speciesProfileInitCode}
             particles.Add(p);
         }
 
-        public void SpawnMoveParticle() {
+        internal void SpawnMoveParticle() {
             string mode = (SpeciesProfile != null) ? SpeciesProfile.MoveParticle : "dust";
             if (mode == "bubbles") {
                 SpawnBubbleParticle();
@@ -1709,7 +1709,7 @@ ${speciesProfileInitCode}
             }
         }
 
-        public void SpawnFloatingParticle(string text, Color color, float lifeSec) {
+        internal void SpawnFloatingParticle(string text, Color color, float lifeSec) {
             ParticleItem p = new ParticleItem();
             p.Kind = "text";
             p.Text = text;
@@ -1767,7 +1767,7 @@ ${speciesProfileInitCode}
             }
         }
 
-        public void CancelCustomActionSafe() {
+        internal void CancelCustomActionSafe() {
             if (activeCustomAction != null && activeCustomAction.MotionType == "tremble") {
                 X = customActionAnchorX;
             }
@@ -1775,7 +1775,7 @@ ${speciesProfileInitCode}
             spriteRotationDeg = 0f;
         }
 
-        public void OnFollowMouseDisabled() {
+        internal void OnFollowMouseDisabled() {
             if (IsFlyer() && Y < GroundY - 5.0f && State != "sleep" && State != "custom_action") {
                 State = "fly_land";
                 StateTimer = 2.5f;
@@ -1797,7 +1797,7 @@ ${speciesProfileInitCode}
             return null;
         }
 
-        public void TriggerCustomAction(CustomActionDef action) {
+        internal void TriggerCustomAction(CustomActionDef action) {
             if (action == null) return;
             ResetBoredom();
             CancelCustomActionSafe();
@@ -1908,11 +1908,11 @@ ${speciesProfileInitCode}
             flyTargetY = bestY;
         }
 
-        public void TriggerFlyRoam() {
+        internal void TriggerFlyRoam() {
             TriggerFlyRoam(false);
         }
 
-        public void TriggerFlyRoam(bool manualTrigger) {
+        internal void TriggerFlyRoam(bool manualTrigger) {
             if (!IsFlyer()) return;
             ResetBoredom();
             CancelCustomActionSafe();
@@ -1930,7 +1930,7 @@ ${speciesProfileInitCode}
             SpawnFloatingParticle(GetSpeciesSoundAction(), Color.FromArgb(255, 56, 189, 248), 0.88f);
         }
 
-        public void HandleSinglePetClick() {
+        internal void HandleSinglePetClick() {
             controller.RegisterUserInteraction();
             if (State == "nap_together") {
                 controller.PetBothDuringNap();
@@ -1984,7 +1984,7 @@ ${speciesProfileInitCode}
             }
         }
 
-        public void TriggerGrumpyOutburst() {
+        internal void TriggerGrumpyOutburst() {
             CancelCustomActionSafe();
             int roll = rng.Next(3);
             irritationMeter = 0;
@@ -2007,7 +2007,7 @@ ${speciesProfileInitCode}
             }
         }
 
-        public void HandleDoubleClick() {
+        internal void HandleDoubleClick() {
             if (State == "nap_together") {
                 controller.WakeBothFromNap();
                 return;
@@ -2031,7 +2031,7 @@ ${speciesProfileInitCode}
             }
         }
 
-        public void TriggerJump() {
+        internal void TriggerJump() {
             ResetBoredom();
             CancelCustomActionSafe();
             if (IsAquatic()) {
@@ -2063,7 +2063,7 @@ ${speciesProfileInitCode}
             }
         }
 
-        public void TriggerAcrobaticFlip() {
+        internal void TriggerAcrobaticFlip() {
             if (IsAquatic() || (SpeciesProfile != null && !SpeciesProfile.CanJumpHigh)) {
                 TriggerJump();
                 return;
@@ -2077,7 +2077,7 @@ ${speciesProfileInitCode}
             SpawnFloatingParticle("\u26A1", Color.FromArgb(255, 56, 189, 248), 0.75f);
         }
 
-        public void TriggerZoomies() {
+        internal void TriggerZoomies() {
             CancelCustomActionSafe();
             State = "zoomies";
             StateTimer = 3.0f;
@@ -2086,14 +2086,14 @@ ${speciesProfileInitCode}
             SpawnFloatingParticle(GetSpeciesSoundAction() + " \u26A1", Color.FromArgb(255, 250, 204, 21), 0.90f);
         }
 
-        public void TriggerScreenTap() {
+        internal void TriggerScreenTap() {
             Vx = 0;
             State = "screen_tap";
             StateTimer = 2.6f;
             tapBubbleTimer = 0f;
         }
 
-        public void TriggerPersonalitySpecial() {
+        internal void TriggerPersonalitySpecial() {
             ResetBoredom();
             if (Profile.Personality == "brabo") {
                 TriggerGrumpyOutburst();
@@ -2114,11 +2114,11 @@ ${speciesProfileInitCode}
             }
         }
 
-        public void TriggerStretch() {
+        internal void TriggerStretch() {
             TriggerStretch(false);
         }
 
-        public void TriggerStretch(bool resumeWalk) {
+        internal void TriggerStretch(bool resumeWalk) {
             ResetBoredom();
             CancelCustomActionSafe();
             Vx = 0f;
@@ -2129,7 +2129,7 @@ ${speciesProfileInitCode}
             StateTimer = 1.7f;
         }
 
-        public void EnterNapTogether(float durationSec) {
+        internal void EnterNapTogether(float durationSec) {
             ResetBoredom();
             CancelCustomActionSafe();
             Vx = 0f;
@@ -2164,7 +2164,7 @@ ${speciesProfileInitCode}
             return false;
         }
 
-        public void TriggerNap(float durationSec) {
+        internal void TriggerNap(float durationSec) {
             ResetBoredom();
             CancelCustomActionSafe();
             Vx = 0f;
@@ -2184,7 +2184,7 @@ ${speciesProfileInitCode}
             SpawnFloatingParticle("Zzz", Color.FromArgb(255, 148, 163, 184), 1.15f);
         }
 
-        public void TriggerWalk() {
+        internal void TriggerWalk() {
             ResetBoredom();
             CancelCustomActionSafe();
             spriteRotationDeg = 0f;
@@ -2834,7 +2834,7 @@ ${speciesProfileInitCode}
             if (Y > floorY) Y = floorY;
         }
 
-        public void StepSimulation(BallForm ball, PreyForm prey, PetForm partner, bool followMouse, bool autoEvents, float dt) {
+        internal void StepSimulation(BallForm ball, PreyForm prey, PetForm partner, bool followMouse, bool autoEvents, float dt) {
             if (!this.Visible) return;
             animClock += dt;
             if (TagCooldownSec > 0) TagCooldownSec -= dt;
@@ -3523,7 +3523,7 @@ ${speciesProfileInitCode}
             return string.Format("idle{0}", f3);
         }
 
-        public void RenderFrame(bool force) {
+        internal void RenderFrame(bool force) {
             if (!this.Visible || !this.IsHandleCreated || frameBuffer == null) return;
 
             int rx = (int)Math.Round(X);
@@ -3620,7 +3620,7 @@ ${speciesProfileInitCode}
         }
     }
 
-    public class PixelBichoController : ApplicationContext {
+    internal class PixelBichoController : ApplicationContext {
         private string baseDir;
         private List<PetForm> pets = new List<PetForm>();
         private BallForm ballForm;
@@ -3629,13 +3629,13 @@ ${speciesProfileInitCode}
         private Stopwatch frameWatch;
         private NotifyIcon trayIcon;
         private IntPtr trayIconHandle = IntPtr.Zero;
-        public ContextMenuStrip SharedMenu;
+        internal ContextMenuStrip SharedMenu;
 
         private bool followMouse = false;
         private bool autoEvents = true;
-        public bool FlyFreeEnabled = true;
-        public float FlightCeilingRatio = 0.94f;
-        public bool SwimFullScreen = true;
+        internal bool FlyFreeEnabled = true;
+        internal float FlightCeilingRatio = 0.94f;
+        internal bool SwimFullScreen = true;
         private string userConfigPath;
         private bool contextMenuOpen = false;
         private bool allHidden = false;
@@ -3645,7 +3645,7 @@ ${speciesProfileInitCode}
         private int duoTagSwapsLeft = 0;
         private Random rng = new Random();
 
-        public float DuoNapTargetX {
+        internal float DuoNapTargetX {
             get { return duoNapTargetX; }
         }
 
@@ -3658,7 +3658,7 @@ ${speciesProfileInitCode}
         private ToolStripMenuItem toggleBallItem;
         private ToolStripMenuItem toggleAllItem;
 
-        public PixelBichoController(string dir, string configPath) {
+        internal PixelBichoController(string dir, string configPath) {
             baseDir = dir;
             userConfigPath = Path.Combine(baseDir, "config.txt");
             LoadUserConfig();
@@ -4075,13 +4075,13 @@ ${speciesProfileInitCode}
             trayIcon.Visible = true;
         }
 
-        public void RegisterUserInteraction() {
+        internal void RegisterUserInteraction() {
             for (int i = 0; i < pets.Count; i++) {
                 pets[i].ResetBoredom();
             }
         }
 
-        public void OnBallThrown() {
+        internal void OnBallThrown() {
             for (int i = 0; i < pets.Count; i++) {
                 PetForm p = pets[i];
                 if (p == null || !p.Visible) continue;
@@ -4091,7 +4091,7 @@ ${speciesProfileInitCode}
             }
         }
 
-        public void CancelDuoActivity(PetForm draggedPet) {
+        internal void CancelDuoActivity(PetForm draggedPet) {
             duoTagSwapsLeft = 0;
             for (int i = 0; i < pets.Count; i++) {
                 PetForm p = pets[i];
@@ -4128,7 +4128,7 @@ ${speciesProfileInitCode}
             }
         }
 
-        public void StartDuoTag() {
+        internal void StartDuoTag() {
             if (pets.Count < 2) return;
             RegisterUserInteraction();
             pets[0].Show();
@@ -4151,7 +4151,7 @@ ${speciesProfileInitCode}
             chaser.SpawnFloatingParticle("PEGA!", Color.FromArgb(255, 249, 115, 22), 0.78f);
         }
 
-        public void OnDuoTumbleComplete(PetForm a, PetForm b) {
+        internal void OnDuoTumbleComplete(PetForm a, PetForm b) {
             if (a == null) return;
             if (b == null || !b.Visible) {
                 a.State = "happy";
@@ -4187,7 +4187,7 @@ ${speciesProfileInitCode}
             nextChaser.SpawnFloatingParticle("PEGA!", Color.FromArgb(255, 249, 115, 22), 0.78f);
         }
 
-        public void FinishDuoTag() {
+        internal void FinishDuoTag() {
             duoTagSwapsLeft = 0;
             if (pets.Count < 2) return;
             if (rng.Next(100) < 45) {
@@ -4204,7 +4204,7 @@ ${speciesProfileInitCode}
             }
         }
 
-        public void StartDuoNap() {
+        internal void StartDuoNap() {
             if (pets.Count < 2) return;
             RegisterUserInteraction();
             followMouse = false;
@@ -4240,7 +4240,7 @@ ${speciesProfileInitCode}
             }
         }
 
-        public void BeginDuoNapTogether() {
+        internal void BeginDuoNapTogether() {
             if (pets.Count < 2) return;
             float napSec = 14.0f + (float)(rng.NextDouble() * 6.0);
             pets[0].FacingLeft = (pets[1].CenterX < pets[0].CenterX);
@@ -4249,13 +4249,13 @@ ${speciesProfileInitCode}
             pets[1].EnterNapTogether(napSec);
         }
 
-        public void PetBothDuringNap() {
+        internal void PetBothDuringNap() {
             for (int i = 0; i < pets.Count; i++) {
                 pets[i].SpawnFloatingParticle("\u2665", Color.FromArgb(255, 244, 63, 94), 0.90f);
             }
         }
 
-        public void WakeBothFromNap() {
+        internal void WakeBothFromNap() {
             for (int i = 0; i < pets.Count; i++) {
                 pets[i].TriggerStretch(true);
             }
@@ -4312,7 +4312,7 @@ ${speciesProfileInitCode}
             }
         }
 
-        public void Shutdown() {
+        internal void Shutdown() {
             if (loopTimer != null) {
                 loopTimer.Stop();
                 loopTimer.Dispose();
