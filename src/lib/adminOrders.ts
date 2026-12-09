@@ -1,13 +1,17 @@
 import type {
+  CouponAppliesTo,
+  CouponDynamicStatus,
   HiddenAdminMetrics,
   HiddenAdminOrder,
   HiddenAdminOrderStatus,
   PackageType,
   PetConfigInput,
+  SupabaseCouponDiscountType,
+  SupabaseDiscountCoupon,
   SupabaseOrderInsertPayload,
   SupabasePlanType,
 } from '../types';
-import { roundCurrency } from './pricing';
+import { formatBRL, normalizeCouponCode, roundCurrency } from './pricing';
 
 export const SECRET_ADMIN_PATH = '/mostardafofinho';
 export const SECRET_ADMIN_HASH = '#/mostardafofinho';
@@ -213,6 +217,15 @@ export function normalizeSupabaseOrderRow(row: Record<string, unknown>): HiddenA
       : '1_pet';
 
   const totalNum = Number(row.total_price ?? row.total_amount ?? 0);
+  const subtotalRaw =
+    row.subtotal_price !== undefined && row.subtotal_price !== null
+      ? Number(row.subtotal_price)
+      : null;
+  const discountNum = Number(row.discount_amount ?? 0);
+  const rawCouponCode =
+    typeof row.coupon_code === 'string' && row.coupon_code.trim().length > 0
+      ? row.coupon_code.trim().toUpperCase()
+      : null;
   const createdRaw = String(row.created_at || '');
   const createdDate = createdRaw ? new Date(createdRaw) : new Date();
   const createdAtIso = Number.isNaN(createdDate.getTime())
@@ -225,6 +238,13 @@ export function normalizeSupabaseOrderRow(row: Record<string, unknown>): HiddenA
     customerEmail: String(row.customer_email || '').trim(),
     customerWhatsapp: String(row.customer_whatsapp || '').trim(),
     planType,
+    subtotalPrice:
+      subtotalRaw !== null && Number.isFinite(subtotalRaw) && subtotalRaw >= 0
+        ? roundCurrency(subtotalRaw)
+        : null,
+    couponCode: rawCouponCode,
+    discountAmount:
+      Number.isFinite(discountNum) && discountNum > 0 ? roundCurrency(discountNum) : 0,
     totalPrice: Number.isFinite(totalNum) && totalNum >= 0 ? roundCurrency(totalNum) : 0,
     petName: String(row.pet_name || 'Pet').trim(),
     petSpecies: String(row.pet_species || 'Não informado').trim(),
@@ -260,6 +280,84 @@ export function normalizeSupabaseOrderRow(row: Record<string, unknown>): HiddenA
         ? Number(row.max_generation_attempts)
         : undefined,
   };
+}
+
+export function normalizeSupabaseCouponRow(row: Record<string, unknown>): SupabaseDiscountCoupon {
+  const rawType = String(row.discount_type || '')
+    .trim()
+    .toLowerCase();
+  const discountType: SupabaseCouponDiscountType = rawType === 'fixed' ? 'fixed' : 'percent';
+
+  const rawApplies = String(row.applies_to || '')
+    .trim()
+    .toLowerCase();
+  const appliesTo: CouponAppliesTo =
+    rawApplies === '1_pet' ? '1_pet' : rawApplies === '2_pets' ? '2_pets' : 'all';
+
+  const maxUsesRaw =
+    row.max_uses === null || row.max_uses === undefined || row.max_uses === ''
+      ? null
+      : Number(row.max_uses);
+
+  return {
+    id: String(row.id ?? ''),
+    code: normalizeCouponCode(String(row.code || '')),
+    description: String(row.description || '').trim(),
+    discountType,
+    discountValue: roundCurrency(Math.max(0, Number(row.discount_value) || 0)),
+    appliesTo,
+    minOrderValue: roundCurrency(Math.max(0, Number(row.min_order_value) || 0)),
+    maxUses:
+      maxUsesRaw !== null && Number.isFinite(maxUsesRaw) && maxUsesRaw > 0
+        ? Math.floor(maxUsesRaw)
+        : null,
+    usedCount: Math.max(0, Math.floor(Number(row.used_count) || 0)),
+    expiresAt:
+      typeof row.expires_at === 'string' && row.expires_at.trim().length > 0
+        ? row.expires_at.trim()
+        : null,
+    active: row.active === true,
+    createdAt: typeof row.created_at === 'string' ? row.created_at : null,
+  };
+}
+
+export function getCouponDynamicStatus(
+  coupon: Pick<SupabaseDiscountCoupon, 'active' | 'maxUses' | 'usedCount' | 'expiresAt'>,
+  nowDate: Date = new Date()
+): CouponDynamicStatus {
+  if (coupon.expiresAt && coupon.expiresAt.trim().length > 0) {
+    const trimmed = coupon.expiresAt.trim();
+    const iso = /^\d{4}-\d{2}-\d{2}$/.test(trimmed) ? `${trimmed}T23:59:59.999Z` : trimmed;
+    const expiry = new Date(iso);
+    if (!Number.isNaN(expiry.getTime()) && nowDate.getTime() > expiry.getTime()) {
+      return 'expired';
+    }
+  }
+  if (coupon.maxUses !== null && coupon.maxUses > 0 && coupon.usedCount >= coupon.maxUses) {
+    return 'exhausted';
+  }
+  if (!coupon.active) {
+    return 'paused';
+  }
+  return 'active';
+}
+
+export function formatCouponDiscountSummary(
+  coupon: Pick<SupabaseDiscountCoupon, 'discountType' | 'discountValue'>
+): string {
+  if (coupon.discountType === 'fixed') {
+    return `${formatBRL(coupon.discountValue)} OFF`;
+  }
+  const formattedPct = Number.isInteger(coupon.discountValue)
+    ? String(coupon.discountValue)
+    : coupon.discountValue.toFixed(2).replace('.', ',');
+  return `${formattedPct}% OFF`;
+}
+
+export function formatCouponAppliesToLabel(appliesTo: CouponAppliesTo): string {
+  if (appliesTo === '1_pet') return 'Apenas 1 Pet';
+  if (appliesTo === '2_pets') return 'Apenas 2 Pets';
+  return 'Todos os planos';
 }
 
 export function computeHiddenAdminMetrics(

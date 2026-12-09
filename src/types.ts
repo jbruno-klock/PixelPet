@@ -55,6 +55,7 @@ export type PersonalityId =
   | 'personalizado';
 
 export type PaymentMethod = 'pix' | 'card';
+export type OrderPaymentMethod = PaymentMethod | 'coupon_free';
 export type PaymentStatus =
   | 'pending'
   | 'approved'
@@ -229,7 +230,7 @@ export interface Order {
   packageType: PackageType;
   pets: PetConfigInput[];
   toys: string[];
-  paymentMethod: PaymentMethod;
+  paymentMethod: OrderPaymentMethod;
   paymentStatus: PaymentStatus;
   status: OrderStatus;
   pipelineStep: number; // 0..5
@@ -290,6 +291,9 @@ export interface HiddenAdminOrder {
   customerEmail: string;
   customerWhatsapp: string;
   planType: SupabasePlanType;
+  subtotalPrice?: number | null;
+  couponCode?: string | null;
+  discountAmount?: number;
   totalPrice: number;
   petName: string;
   petSpecies: string;
@@ -334,7 +338,51 @@ export interface SupabaseOrderInsertPayload {
 export interface HiddenAdminQuickSettings {
   priceOnePet: number;
   priceTwoPets: number;
+  pixDiscountPercent?: number;
   acceptingOrders: boolean;
+}
+
+export type SupabaseCouponDiscountType = 'percent' | 'fixed';
+export type CouponAppliesTo = 'all' | '1_pet' | '2_pets';
+export type CouponDynamicStatus = 'active' | 'paused' | 'exhausted' | 'expired';
+
+export interface SupabaseDiscountCoupon {
+  id: string;
+  code: string;
+  description: string;
+  discountType: SupabaseCouponDiscountType;
+  discountValue: number;
+  appliesTo: CouponAppliesTo;
+  minOrderValue: number;
+  maxUses: number | null;
+  usedCount: number;
+  expiresAt: string | null;
+  active: boolean;
+  createdAt?: string | null;
+}
+
+export interface SupabaseCouponFormInput {
+  code: string;
+  description: string;
+  discountType: SupabaseCouponDiscountType;
+  discountValue: number;
+  appliesTo: CouponAppliesTo;
+  minOrderValue: number;
+  maxUses: number | null;
+  expiresAt: string | null;
+  active: boolean;
+}
+
+export interface CouponValidateApiResponse {
+  valid: boolean;
+  code: string;
+  discountType: SupabaseCouponDiscountType | null;
+  discountValue: number;
+  basePrice: number;
+  discountAmount: number;
+  finalPrice: number;
+  message: string;
+  error?: string;
 }
 
 export interface HiddenAdminMetrics {

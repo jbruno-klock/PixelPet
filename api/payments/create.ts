@@ -1,5 +1,13 @@
 import crypto from 'node:crypto';
 import type { SupabaseClient } from '@supabase/supabase-js';
+import {
+  calculateFinalOrderTotals,
+  consumeCouponUse,
+  normalizeCouponCode,
+  resolvePixDiscountPercent,
+  roundCurrency,
+  validateAndCalculateCoupon,
+} from '../_lib/coupons.js';
 import { parseRequestBody } from '../_lib/defaults.js';
 import {
   MercadoPagoConfigError,
@@ -18,10 +26,7 @@ export interface CreatePaymentDeps {
   fetchFn?: typeof fetch;
   mpAccessToken?: string;
   appUrl?: string;
-}
-
-function roundCurrency(value: number): number {
-  return Math.round(value * 100) / 100;
+  nowDate?: Date;
 }
 
 function resolveBaseUrl(override?: string): string {
@@ -73,18 +78,6 @@ export async function processCreatePayment(
 ): Promise<{ statusCode: number; body: Record<string, unknown> }> {
   const body = parseRequestBody(req.body);
   const fetchFn = deps.fetchFn || fetch;
-  let mpToken: string;
-  try {
-    mpToken = getMercadoPagoTokenOrThrow(deps.mpAccessToken);
-  } catch (err) {
-    if (err instanceof MercadoPagoConfigError) {
-      return {
-        statusCode: err.statusCode,
-        body: err.payload as unknown as Record<string, unknown>,
-      };
-    }
-    throw err;
-  }
 
   const paymentMethodRaw = String(body.paymentMethod ?? body.payment_method ?? '')
     .trim()
@@ -121,6 +114,7 @@ export async function processCreatePayment(
     .toLowerCase();
   const isTwoPets = rawPlan === '2_pets' || rawPlan === 'duo';
   const planType: '1_pet' | '2_pets' = isTwoPets ? '2_pets' : '1_pet';
+  const requestedCouponCode = normalizeCouponCode(body.couponCode ?? body.coupon_code ?? '');
 
   const pet1 = petsArr[0];
   const pet2 = isTwoPets ? petsArr[1] : undefined;
@@ -180,11 +174,19 @@ export async function processCreatePayment(
   }
 
   // 1. NEVER trust client price: fetch authoritative pricing & availability from store_settings (id = 1)
-  const { data: settings, error: settingsError } = await supabaseAdmin
+  const { data: settingsData, error: settingsError } = await supabaseAdmin
     .from('store_settings')
-    .select('id, price_one_pet, price_two_pets, accepting_orders')
+    .select('*')
     .eq('id', STORE_SETTINGS_ROW_ID)
     .maybeSingle();
+
+  const settings = settingsData as {
+    id?: number;
+    price_one_pet?: number | string;
+    price_two_pets?: number | string;
+    pix_discount_percent?: number | string | null;
+    accepting_orders?: boolean;
+  } | null;
 
   if (settingsError || !settings) {
     console.error('payments/create store_settings error:', settingsError);
@@ -201,26 +203,60 @@ export async function processCreatePayment(
     };
   }
 
-  const rawPrice = isTwoPets
-    ? Number(settings.price_two_pets)
-    : Number(settings.price_one_pet);
-  const totalPrice = roundCurrency(rawPrice);
+  const basePrice = roundCurrency(
+    isTwoPets ? Number(settings.price_two_pets) : Number(settings.price_one_pet)
+  );
 
-  if (!Number.isFinite(totalPrice) || totalPrice <= 0) {
+  if (!Number.isFinite(basePrice) || basePrice <= 0) {
     return {
       statusCode: 500,
       body: { error: 'Preço configurado na loja inválido. Verifique store_settings.' },
     };
   }
 
-  // 2. Insert order via supabaseAdmin with payment pending & unique access_token
+  // 2. Revalidate optional coupon strictly on the server
+  let appliedCouponCode: string | null = null;
+  let couponDiscount = 0;
+
+  if (requestedCouponCode) {
+    const couponCheck = await validateAndCalculateCoupon({
+      supabase: supabaseAdmin,
+      code: requestedCouponCode,
+      planType,
+      basePrice,
+      nowDate: deps.nowDate,
+    });
+
+    if (!couponCheck.valid) {
+      return {
+        statusCode: 400,
+        body: { error: couponCheck.message || 'Cupom inválido ou expirado.' },
+      };
+    }
+
+    appliedCouponCode = couponCheck.code;
+    couponDiscount = couponCheck.discountAmount;
+  }
+
+  // 3. Calculate Pix discount on top of post-coupon value (using store_settings.pix_discount_percent)
+  const pixDiscountPercent = resolvePixDiscountPercent(settings.pix_discount_percent, 5);
+  const totals = calculateFinalOrderTotals({
+    basePrice,
+    couponDiscount,
+    paymentMethod,
+    pixDiscountPercent,
+  });
+
   const generatedToken = crypto.randomUUID();
-  const insertRow = {
+  const baseOrderFields = {
     customer_name: customerName,
     customer_email: customerEmail,
     customer_whatsapp: customerWhatsapp,
     plan_type: planType,
-    total_price: totalPrice,
+    subtotal_price: totals.subtotalPrice,
+    coupon_code: appliedCouponCode,
+    discount_amount: totals.totalDiscountAmount,
+    total_price: totals.totalPrice,
     pet_name: petName,
     pet_species: petSpecies,
     pet_size: petSize,
@@ -231,16 +267,88 @@ export async function processCreatePayment(
     second_pet_personality: secondPetPersonality,
     second_pet_notes: secondPetNotes,
     photo_paths: photoPaths,
-    status: 'aguardando_pagamento',
-    payment_status: 'pending',
-    payment_provider: 'mercadopago',
-    payment_method: paymentMethod,
     access_token: generatedToken,
   };
 
+  // 4A. Special 100% courtesy coupon flow (totalPrice <= 0): consume coupon atomically & approve immediately without Mercado Pago
+  if (totals.totalPrice <= 0 && appliedCouponCode) {
+    const consumed = await consumeCouponUse(supabaseAdmin, appliedCouponCode);
+    if (!consumed) {
+      return {
+        statusCode: 400,
+        body: {
+          error:
+            'Não foi possível aplicar este cupom de cortesia (limite de usos atingido ou cupom expirado).',
+        },
+      };
+    }
+
+    const paidAtIso = (deps.nowDate || new Date()).toISOString();
+    const { data: freeOrder, error: freeInsertError } = await supabaseAdmin
+      .from('orders')
+      .insert({
+        ...baseOrderFields,
+        total_price: 0,
+        status: 'pago',
+        payment_status: 'approved',
+        payment_provider: 'coupon',
+        payment_method: 'coupon_free',
+        paid_at: paidAtIso,
+      })
+      .select('id, access_token')
+      .single();
+
+    if (freeInsertError || !freeOrder?.id) {
+      console.error('payments/create insert free order error:', freeInsertError);
+      return {
+        statusCode: 500,
+        body: { error: 'Não foi possível registrar o pedido gratuito no banco de dados.' },
+      };
+    }
+
+    return {
+      statusCode: 200,
+      body: {
+        orderId: String(freeOrder.id),
+        accessToken: String(freeOrder.access_token || generatedToken),
+        subtotalPrice: totals.subtotalPrice,
+        couponCode: appliedCouponCode,
+        couponDiscount: totals.couponDiscount,
+        pixDiscount: 0,
+        discountAmount: totals.totalDiscountAmount,
+        totalPrice: 0,
+        status: 'pago',
+        paymentStatus: 'approved',
+        paymentMethod: 'coupon_free',
+        paidAt: paidAtIso,
+        freeOrder: true,
+      },
+    };
+  }
+
+  // 4B. Paid order flow: verify Mercado Pago token BEFORE inserting pending order
+  let mpToken: string;
+  try {
+    mpToken = getMercadoPagoTokenOrThrow(deps.mpAccessToken);
+  } catch (err) {
+    if (err instanceof MercadoPagoConfigError) {
+      return {
+        statusCode: err.statusCode,
+        body: err.payload as unknown as Record<string, unknown>,
+      };
+    }
+    throw err;
+  }
+
   const { data: insertedOrder, error: insertError } = await supabaseAdmin
     .from('orders')
-    .insert(insertRow)
+    .insert({
+      ...baseOrderFields,
+      status: 'aguardando_pagamento',
+      payment_status: 'pending',
+      payment_provider: 'mercadopago',
+      payment_method: paymentMethod,
+    })
     .select('id, access_token')
     .single();
 
@@ -258,7 +366,7 @@ export async function processCreatePayment(
   const notificationUrl = `${baseUrl}/api/payments/webhook`;
   const itemDescription = `PixelPet Studio - ${petName}`;
 
-  // 3A. Pix transparente via Mercado Pago HTTPS /v1/payments (fetch nativo, sem SDK e sem redirect)
+  // 5A. Pix transparente via Mercado Pago HTTPS /v1/payments (fetch nativo, sem SDK e sem redirect)
   if (paymentMethod === 'pix') {
     const mpResponse = await fetchFn('https://api.mercadopago.com/v1/payments', {
       method: 'POST',
@@ -268,7 +376,7 @@ export async function processCreatePayment(
         'X-Idempotency-Key': crypto.randomUUID(),
       },
       body: JSON.stringify({
-        transaction_amount: Number(totalPrice),
+        transaction_amount: Number(totals.totalPrice),
         description: itemDescription,
         payment_method_id: 'pix',
         external_reference: orderId,
@@ -319,7 +427,12 @@ export async function processCreatePayment(
       body: {
         orderId,
         accessToken,
-        totalPrice,
+        subtotalPrice: totals.subtotalPrice,
+        couponCode: appliedCouponCode,
+        couponDiscount: totals.couponDiscount,
+        pixDiscount: totals.pixDiscount,
+        discountAmount: totals.totalDiscountAmount,
+        totalPrice: totals.totalPrice,
         pix: {
           paymentId,
           qrCode: String(txData.qr_code || ''),
@@ -331,7 +444,7 @@ export async function processCreatePayment(
     };
   }
 
-  // 3B. Cartão via Mercado Pago Checkout Pro HTTPS (/checkout/preferences)
+  // 5B. Cartão via Mercado Pago Checkout Pro HTTPS (/checkout/preferences)
   const mpPrefResponse = await fetchFn('https://api.mercadopago.com/checkout/preferences', {
     method: 'POST',
     headers: {
@@ -344,7 +457,7 @@ export async function processCreatePayment(
           title: itemDescription,
           quantity: 1,
           currency_id: 'BRL',
-          unit_price: Number(totalPrice),
+          unit_price: Number(totals.totalPrice),
         },
       ],
       payer: {
@@ -390,7 +503,12 @@ export async function processCreatePayment(
     body: {
       orderId,
       accessToken,
-      totalPrice,
+      subtotalPrice: totals.subtotalPrice,
+      couponCode: appliedCouponCode,
+      couponDiscount: totals.couponDiscount,
+      pixDiscount: 0,
+      discountAmount: totals.totalDiscountAmount,
+      totalPrice: totals.totalPrice,
       checkoutUrl: String(mpPref.init_point),
     },
   };

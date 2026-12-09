@@ -1,4 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
+import { consumeCouponUse } from '../_lib/coupons.js';
 import {
   MercadoPagoConfigError,
   buildMercadoPagoDebug,
@@ -76,7 +77,7 @@ export async function processPaymentStatus(
   const { data: order, error: fetchError } = await supabaseAdmin
     .from('orders')
     .select(
-      'id, access_token, status, payment_status, payment_method, payment_id, total_price, paid_at, generation_attempts, max_generation_attempts, customer_name, customer_email, plan_type, pet_name, pet_species, pet_size, pet_personality, pet_notes, second_pet_name, second_pet_species, second_pet_personality, second_pet_notes, created_at'
+      'id, access_token, status, payment_status, payment_method, payment_id, total_price, coupon_code, paid_at, generation_attempts, max_generation_attempts, customer_name, customer_email, plan_type, pet_name, pet_species, pet_size, pet_personality, pet_notes, second_pet_name, second_pet_species, second_pet_personality, second_pet_notes, created_at'
     )
     .eq('id', orderId)
     .maybeSingle();
@@ -135,14 +136,33 @@ export async function processPaymentStatus(
   else if (APPROVED_ORDER_STATUSES.has(currentStatus)) {
     if (currentPaymentStatus !== 'approved') {
       const paidAtIso = currentPaidAt || new Date().toISOString();
+      const orderCouponCode =
+        typeof (order as { coupon_code?: unknown }).coupon_code === 'string'
+          ? String((order as { coupon_code?: unknown }).coupon_code).trim()
+          : '';
       try {
-        await supabaseAdmin
-          .from('orders')
-          .update({
-            payment_status: 'approved',
-            ...(currentPaidAt ? {} : { paid_at: paidAtIso }),
-          })
-          .eq('id', order.id);
+        if (currentPaymentStatus === 'pending') {
+          const { data: transitioned } = await supabaseAdmin
+            .from('orders')
+            .update({
+              payment_status: 'approved',
+              ...(currentPaidAt ? {} : { paid_at: paidAtIso }),
+            })
+            .eq('id', order.id)
+            .eq('payment_status', 'pending')
+            .select('id');
+          if (Array.isArray(transitioned) && transitioned.length > 0 && orderCouponCode) {
+            await consumeCouponUse(supabaseAdmin, orderCouponCode);
+          }
+        } else {
+          await supabaseAdmin
+            .from('orders')
+            .update({
+              payment_status: 'approved',
+              ...(currentPaidAt ? {} : { paid_at: paidAtIso }),
+            })
+            .eq('id', order.id);
+        }
       } catch (err) {
         console.warn('payments/status approved sync warning:', err);
       }
@@ -250,7 +270,23 @@ export async function processPaymentStatus(
             updates.status = 'pago';
             currentStatus = 'pago';
           }
-          await supabaseAdmin.from('orders').update(updates).eq('id', order.id);
+          const { data: transitioned } = await supabaseAdmin
+            .from('orders')
+            .update(updates)
+            .eq('id', order.id)
+            .eq('payment_status', 'pending')
+            .select('id');
+          const orderCouponCode =
+            typeof (order as { coupon_code?: unknown }).coupon_code === 'string'
+              ? String((order as { coupon_code?: unknown }).coupon_code).trim()
+              : '';
+          if (Array.isArray(transitioned) && transitioned.length > 0 && orderCouponCode) {
+            try {
+              await consumeCouponUse(supabaseAdmin, orderCouponCode);
+            } catch (couponErr) {
+              console.warn('payments/status consume_coupon_use warning:', couponErr);
+            }
+          }
           currentPaymentStatus = 'approved';
           currentPaymentId = paymentIdStr || currentPaymentId;
           currentPaidAt = paidAtIso;

@@ -212,7 +212,12 @@ function buildOrderFromStatusResponse(
     packageType: isDuo ? 'duo' : 'individual',
     pets,
     toys: [],
-    paymentMethod: data.paymentMethod === 'card' ? 'card' : 'pix',
+    paymentMethod:
+      data.paymentMethod === 'coupon_free'
+        ? 'coupon_free'
+        : data.paymentMethod === 'card'
+          ? 'card'
+          : 'pix',
     paymentStatus,
     paidAt: data.paidAt || null,
     generationAttempts: data.generationAttempts ?? 0,
@@ -302,6 +307,8 @@ function PixelPetApp() {
               ...cfg.pricing,
               individualPrice: supaRes.data.priceOnePet,
               duoPrice: supaRes.data.priceTwoPets,
+              pixDiscountPercent:
+                supaRes.data.pixDiscountPercent ?? cfg.pricing.pixDiscountPercent,
             },
           });
         } else {
@@ -342,6 +349,8 @@ function PixelPetApp() {
         ...prev.pricing,
         individualPrice: settings.priceOnePet,
         duoPrice: settings.priceTwoPets,
+        pixDiscountPercent:
+          settings.pixDiscountPercent ?? prev.pricing.pixDiscountPercent,
       },
     }));
   }, []);
@@ -940,13 +949,15 @@ function PixelPetApp() {
             paymentStatus: nextPaymentStatus,
             status: isNegativeStatus ? 'cancelled' : existing.status,
             paymentMethod:
-              data.paymentMethod === 'card'
-                ? 'card'
-                : data.paymentMethod === 'pix'
-                  ? 'pix'
-                  : existing.paymentMethod,
+              data.paymentMethod === 'coupon_free'
+                ? 'coupon_free'
+                : data.paymentMethod === 'card'
+                  ? 'card'
+                  : data.paymentMethod === 'pix'
+                    ? 'pix'
+                    : existing.paymentMethod,
             totalAmount:
-              typeof data.totalPrice === 'number' && data.totalPrice > 0
+              typeof data.totalPrice === 'number' && data.totalPrice >= 0
                 ? data.totalPrice
                 : existing.totalAmount,
             paidAt: data.paidAt ?? existing.paidAt,
@@ -1127,7 +1138,7 @@ function PixelPetApp() {
         return;
       }
 
-      // 2. Create real order & Mercado Pago Pix / Checkout Pro on server (authoritative price from store_settings)
+      // 2. Create real order & Mercado Pago Pix / Checkout Pro (or 100% free courtesy order) on server
       const createRes = await fetch('/api/payments/create', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -1139,13 +1150,23 @@ function PixelPetApp() {
           pets: submission.pets,
           photoPaths: uploadRes.photoPaths,
           paymentMethod: submission.paymentMethod,
+          ...(submission.couponCode ? { couponCode: submission.couponCode } : {}),
         }),
       });
 
       const createBody = await parseApiJsonResponse<{
         orderId?: string;
         accessToken?: string;
+        subtotalPrice?: number;
+        couponCode?: string | null;
+        couponDiscount?: number;
+        pixDiscount?: number;
+        discountAmount?: number;
         totalPrice?: number;
+        paymentStatus?: string;
+        paymentMethod?: string;
+        paidAt?: string | null;
+        freeOrder?: boolean;
         pix?: PixPaymentInfo;
         checkoutUrl?: string;
         error?: string;
@@ -1159,6 +1180,11 @@ function PixelPetApp() {
       }
 
       const orderId = createBody.orderId;
+      const isFreeApprovedOrder = Boolean(
+        createBody.freeOrder ||
+          createBody.paymentStatus === 'approved' ||
+          createBody.paymentMethod === 'coupon_free'
+      );
       const authoritativeTotal = Number(
         createBody.totalPrice ??
           calculateOrderPricing({
@@ -1169,7 +1195,11 @@ function PixelPetApp() {
             config: storeConfig,
           }).basePrice
       );
+      const authoritativeSubtotal = Number(createBody.subtotalPrice ?? authoritativeTotal);
       const isCloud = Boolean(user && user.emailVerified);
+      const paidAtIso = isFreeApprovedOrder
+        ? createBody.paidAt || new Date().toISOString()
+        : null;
 
       const newOrder: Order = {
         id: orderId,
@@ -1181,19 +1211,20 @@ function PixelPetApp() {
         packageType: submission.packageType,
         pets: submission.pets,
         toys: submission.toys,
-        paymentMethod: submission.paymentMethod,
-        paymentStatus: 'pending',
+        paymentMethod: isFreeApprovedOrder ? 'coupon_free' : submission.paymentMethod,
+        paymentStatus: isFreeApprovedOrder ? 'approved' : 'pending',
         paymentId: createBody.pix?.paymentId,
-        paidAt: null,
+        paidAt: paidAtIso,
         pix: createBody.pix,
         checkoutUrl: createBody.checkoutUrl,
         generationAttempts: 0,
         maxGenerationAttempts: 3,
         status: 'queued',
         pipelineStep: 0,
-        subtotal: authoritativeTotal,
-        discountAmount: 0,
-        pixDiscountAmount: 0,
+        subtotal: authoritativeSubtotal,
+        couponCode: createBody.couponCode || submission.couponCode || undefined,
+        discountAmount: Number(createBody.couponDiscount ?? 0),
+        pixDiscountAmount: Number(createBody.pixDiscount ?? 0),
         totalAmount: authoritativeTotal,
         palette: DEFAULT_PALETTES[submission.pets[0].animalType],
         secondaryPalette: submission.packageType === 'duo' ? SECONDARY_DUO_PALETTE : undefined,
@@ -1202,11 +1233,12 @@ function PixelPetApp() {
         photoUrls: submission.photos.map((p) => ({ name: p.name, url: p.dataUrl })),
       };
 
-      // Cache base64 photos in memory so pipeline starts instantaneously once Pix is confirmed
-      orderPhotosRef.current.set(
-        orderId,
-        submission.photos.map((p) => ({ mimeType: p.mimeType, base64: p.base64 }))
-      );
+      const cachedPhotos = submission.photos.map((p) => ({
+        mimeType: p.mimeType,
+        base64: p.base64,
+      }));
+      // Cache base64 photos in memory so pipeline starts instantaneously once payment is confirmed
+      orderPhotosRef.current.set(orderId, cachedPhotos);
 
       if (isCloud) {
         try {
@@ -1216,11 +1248,17 @@ function PixelPetApp() {
         }
       }
 
-      // IMPORTANT: NEVER run AI generation pipeline before Mercado Pago confirms payment!
       setUserOrders((prev) => [newOrder, ...prev.filter((o) => o.id !== orderId)]);
       setActiveOrderId(orderId);
       setView('orders');
       window.scrollTo({ top: 0, behavior: 'smooth' });
+
+      // For 100% free courtesy coupons approved directly on server, start sprite pipeline immediately.
+      // For paid orders, NEVER run AI generation pipeline before Mercado Pago confirms payment!
+      if (isFreeApprovedOrder && !startedPipelineOrderIdsRef.current.has(orderId)) {
+        startedPipelineOrderIdsRef.current.add(orderId);
+        void runAiGenerationPipeline(newOrder, cachedPhotos, isCloud);
+      }
     } catch (err) {
       setCheckoutError(
         err instanceof Error

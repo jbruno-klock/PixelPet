@@ -1,4 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
+import { consumeCouponUse } from '../_lib/coupons.js';
 import { parseRequestBody } from '../_lib/defaults.js';
 import {
   MercadoPagoConfigError,
@@ -115,7 +116,7 @@ export async function processPaymentWebhook(
     const supabaseAdmin = deps.supabaseClient || getSupabaseAdmin();
     const { data: order, error: orderError } = await supabaseAdmin
       .from('orders')
-      .select('id, status, payment_status, total_price')
+      .select('id, status, payment_status, total_price, coupon_code')
       .eq('id', externalReference)
       .maybeSingle();
 
@@ -143,7 +144,33 @@ export async function processPaymentWebhook(
       if (String(order.status || '').toLowerCase() === 'aguardando_pagamento') {
         updates.status = 'pago';
       }
-      await supabaseAdmin.from('orders').update(updates).eq('id', order.id);
+
+      const prevPaymentStatus = String(order.payment_status || '')
+        .trim()
+        .toLowerCase();
+      if (prevPaymentStatus === 'pending') {
+        // Atomic transition guard guarantees consume_coupon_use is invoked strictly once even under concurrent webhook/status calls
+        const { data: transitioned } = await supabaseAdmin
+          .from('orders')
+          .update(updates)
+          .eq('id', order.id)
+          .eq('payment_status', 'pending')
+          .select('id');
+
+        const couponCode =
+          typeof (order as { coupon_code?: unknown }).coupon_code === 'string'
+            ? String((order as { coupon_code?: unknown }).coupon_code).trim()
+            : '';
+        if (Array.isArray(transitioned) && transitioned.length > 0 && couponCode) {
+          try {
+            await consumeCouponUse(supabaseAdmin, couponCode);
+          } catch (couponErr) {
+            console.warn('payments/webhook consume_coupon_use warning:', couponErr);
+          }
+        }
+      } else {
+        await supabaseAdmin.from('orders').update(updates).eq('id', order.id);
+      }
     } else if (NEGATIVE_STATUSES.has(mpStatus)) {
       await supabaseAdmin
         .from('orders')

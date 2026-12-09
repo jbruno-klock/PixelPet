@@ -51,6 +51,7 @@ interface MockStoreSettingsRow {
   id: number;
   price_one_pet: number;
   price_two_pets: number;
+  pix_discount_percent?: number;
   accepting_orders: boolean;
 }
 
@@ -369,7 +370,13 @@ test('payments/create blocks paused store, enforces server-side price, and creat
 
   // Active store -> Pix creation ignores tampered client total_price
   const activeMock = createMockSupabase({
-    settings: { id: 1, price_one_pet: 34.9, price_two_pets: 59.9, accepting_orders: true },
+    settings: {
+      id: 1,
+      price_one_pet: 34.9,
+      price_two_pets: 59.9,
+      pix_discount_percent: 0,
+      accepting_orders: true,
+    },
   });
   let capturedPixBody: Record<string, unknown> = {};
   let capturedIdempotency = '';

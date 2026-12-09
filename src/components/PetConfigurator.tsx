@@ -12,18 +12,11 @@ import {
   Upload,
 } from 'lucide-react';
 import { RealSpriteCutout } from './RealSpriteCutout';
-import { DEFAULT_DEMO_COUPONS } from '../lib/defaults';
-import { fetchCouponByCode } from '../lib/firestoreService';
-import {
-  calculateOrderPricing,
-  formatBRL,
-  normalizeCouponCode,
-  validateCouponForSubtotal,
-} from '../lib/pricing';
+import { formatBRL, normalizeCouponCode, roundCurrency } from '../lib/pricing';
 import type { QuickStartDraft } from '../data/demoPets';
 import type {
   AnimalTypeId,
-  Coupon,
+  CouponValidateApiResponse,
   PackageType,
   PaymentMethod,
   PersonalityId,
@@ -47,7 +40,7 @@ export interface CheckoutSubmission {
   customerName: string;
   customerEmail: string;
   customerWhatsapp: string;
-  appliedCoupon: Coupon | null;
+  couponCode: string | null;
   photos: UploadedPhotoItem[];
 }
 
@@ -156,9 +149,9 @@ export function PetConfigurator({
   const [customerEmail, setCustomerEmail] = useState(user?.email || '');
   const [customerWhatsapp, setCustomerWhatsapp] = useState('');
 
-  // Coupon state
+  // Server-validated coupon state (validated via POST /api/coupons/validate)
   const [couponInput, setCouponInput] = useState('');
-  const [appliedCoupon, setAppliedCoupon] = useState<Coupon | null>(null);
+  const [appliedCoupon, setAppliedCoupon] = useState<CouponValidateApiResponse | null>(null);
   const [couponFeedback, setCouponFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [checkingCoupon, setCheckingCoupon] = useState(false);
 
@@ -193,17 +186,33 @@ export function PetConfigurator({
   const enabledPersonalities = useMemo(() => config.personalities.filter((p) => p.enabled), [config.personalities]);
   const enabledToys = useMemo(() => config.toys.filter((t) => t.enabled), [config.toys]);
 
-  const pricing = useMemo(
-    () =>
-      calculateOrderPricing({
-        packageType,
-        selectedToyIds: selectedToys,
-        paymentMethod,
-        coupon: appliedCoupon,
-        config,
-      }),
-    [packageType, selectedToys, paymentMethod, appliedCoupon, config]
-  );
+  const pricing = useMemo(() => {
+    const basePrice = roundCurrency(
+      packageType === 'duo' ? config.pricing.duoPrice : config.pricing.individualPrice
+    );
+    const couponDiscount =
+      appliedCoupon && appliedCoupon.valid
+        ? roundCurrency(Math.min(basePrice, Math.max(0, Number(appliedCoupon.discountAmount) || 0)))
+        : 0;
+    const afterCoupon = Math.max(0, roundCurrency(basePrice - couponDiscount));
+    const pixPct =
+      paymentMethod === 'pix' && afterCoupon > 0
+        ? Math.min(90, Math.max(0, Number(config.pricing.pixDiscountPercent ?? 5) || 0))
+        : 0;
+    const pixDiscount = roundCurrency((afterCoupon * pixPct) / 100);
+    const total = Math.max(0, roundCurrency(afterCoupon - pixDiscount));
+
+    return {
+      basePrice,
+      subtotal: basePrice,
+      couponDiscount,
+      afterCoupon,
+      pixDiscountPercent: pixPct,
+      pixDiscount,
+      total,
+      isFreeOrder: total <= 0 && Boolean(appliedCoupon?.valid),
+    };
+  }, [packageType, paymentMethod, appliedCoupon, config.pricing]);
 
   const currentPet = activePetIdx === 0 ? pet1 : pet2;
   const setCurrentPet = (updater: (prev: PetConfigInput) => PetConfigInput) => {
@@ -264,8 +273,11 @@ export function PetConfigurator({
     });
   };
 
-  const handleApplyCoupon = async () => {
-    const code = normalizeCouponCode(couponInput);
+  const validateCouponCodeOnServer = async (
+    rawCode: string,
+    targetPackage: PackageType
+  ) => {
+    const code = normalizeCouponCode(rawCode);
     if (code.length < 2) {
       setCouponFeedback({ type: 'err', text: 'Digite um código de cupom válido.' });
       return;
@@ -273,31 +285,83 @@ export function PetConfigurator({
     setCheckingCoupon(true);
     setCouponFeedback(null);
     try {
-      let found: Coupon | null = null;
-      try {
-        found = await fetchCouponByCode(code);
-      } catch {
-        found = null;
-      }
-      if (!found) {
-        found = DEFAULT_DEMO_COUPONS.find((c) => c.code === code) || null;
+      const res = await fetch('/api/coupons/validate', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        cache: 'no-store',
+        body: JSON.stringify({
+          code,
+          planType: targetPackage === 'duo' ? '2_pets' : '1_pet',
+        }),
+      });
+      const data = (await res.json().catch(() => ({}))) as Partial<CouponValidateApiResponse>;
+      if (!res.ok) {
+        setAppliedCoupon(null);
+        setCouponFeedback({
+          type: 'err',
+          text: data.message || data.error || 'Não foi possível validar o cupom no momento.',
+        });
+        return;
       }
 
-      const check = validateCouponForSubtotal(found, pricing.subtotal);
-      if (!check.valid || !found) {
+      if (!data.valid) {
         setAppliedCoupon(null);
-        setCouponFeedback({ type: 'err', text: check.reason || 'Cupom inválido.' });
-      } else {
-        setAppliedCoupon(found);
         setCouponFeedback({
-          type: 'ok',
-          text: `Cupom ${found.code} aplicado: -${formatBRL(check.discountAmount)}`,
+          type: 'err',
+          text: data.message || 'Cupom inválido ou expirado.',
         });
+        return;
       }
+
+      const validated: CouponValidateApiResponse = {
+        valid: true,
+        code: data.code || code,
+        discountType: data.discountType || 'percent',
+        discountValue: Number(data.discountValue ?? 0),
+        basePrice: Number(data.basePrice ?? pricing.basePrice),
+        discountAmount: Number(data.discountAmount ?? 0),
+        finalPrice: Number(data.finalPrice ?? 0),
+        message:
+          data.message ||
+          `Cupom ${data.code || code} aplicado: -${formatBRL(Number(data.discountAmount ?? 0))}`,
+      };
+      setAppliedCoupon(validated);
+      setCouponInput(validated.code);
+      setCouponFeedback({
+        type: 'ok',
+        text: validated.message,
+      });
+    } catch {
+      setAppliedCoupon(null);
+      setCouponFeedback({
+        type: 'err',
+        text: 'Erro de conexão ao validar o cupom. Tente novamente.',
+      });
     } finally {
       setCheckingCoupon(false);
     }
   };
+
+  const handleApplyCoupon = async () => {
+    await validateCouponCodeOnServer(couponInput, packageType);
+  };
+
+  const handleRemoveCoupon = () => {
+    setAppliedCoupon(null);
+    setCouponInput('');
+    setCouponFeedback(null);
+  };
+
+  // Re-validate applied coupon whenever the customer switches between 1 Pet and 2 Pets
+  const prevPackageRef = useRef<PackageType>(packageType);
+  useEffect(() => {
+    if (prevPackageRef.current === packageType) return;
+    prevPackageRef.current = packageType;
+    if (appliedCoupon?.code) {
+      void validateCouponCodeOnServer(appliedCoupon.code, packageType);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [packageType]);
 
   const validateStep = (targetStep: number): boolean => {
     setStepError(null);
@@ -368,7 +432,7 @@ export function PetConfigurator({
       customerName: customerName.trim(),
       customerEmail: customerEmail.trim(),
       customerWhatsapp: customerWhatsapp.trim(),
-      appliedCoupon,
+      couponCode: appliedCoupon?.valid ? appliedCoupon.code : null,
       photos: packageType === 'duo' ? [...photosPet1, ...photosPet2] : photosPet1,
     });
   };
@@ -1006,7 +1070,7 @@ export function PetConfigurator({
               {/* Discount Coupon Box */}
               <div className="pt-2">
                 <label htmlFor="coupon-code-input" className="block text-sm font-medium text-[#2A211C] mb-1.5">
-                  Cupom de desconto
+                  Código de desconto
                 </label>
                 <div className="flex gap-2">
                   <div className="relative flex-1">
@@ -1015,8 +1079,14 @@ export function PetConfigurator({
                       id="coupon-code-input"
                       type="text"
                       value={couponInput}
-                      onChange={(e) => setCouponInput(e.target.value.toUpperCase())}
-                      placeholder="Ex.: PIXEL15"
+                      onChange={(e) => setCouponInput(normalizeCouponCode(e.target.value))}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          void handleApplyCoupon();
+                        }
+                      }}
+                      placeholder="Ex.: BEMVINDO10"
                       className="w-full pl-9 pr-3.5 py-2.5 text-sm font-mono uppercase border border-[#D0D5DD] rounded-lg focus:outline-none focus:border-[#E06D4D]"
                     />
                   </div>
@@ -1024,19 +1094,15 @@ export function PetConfigurator({
                     type="button"
                     disabled={checkingCoupon}
                     onClick={() => void handleApplyCoupon()}
-                    className="px-4 py-2.5 text-sm font-medium text-[#2A211C] bg-[#F1F3F5] hover:bg-[#ECE2D0] rounded-lg transition-colors whitespace-nowrap"
+                    className="px-4 py-2.5 text-sm font-medium text-[#2A211C] bg-[#F1F3F5] hover:bg-[#ECE2D0] rounded-lg transition-colors whitespace-nowrap disabled:opacity-60"
                   >
                     {checkingCoupon ? 'Validando...' : 'Aplicar'}
                   </button>
                   {appliedCoupon && (
                     <button
                       type="button"
-                      onClick={() => {
-                        setAppliedCoupon(null);
-                        setCouponInput('');
-                        setCouponFeedback(null);
-                      }}
-                      className="px-3 py-2.5 text-xs font-medium text-red-700 hover:bg-red-50 rounded-lg"
+                      onClick={handleRemoveCoupon}
+                      className="px-3 py-2.5 text-xs font-medium text-red-700 hover:bg-red-50 rounded-lg whitespace-nowrap"
                     >
                       Remover
                     </button>
@@ -1053,83 +1119,103 @@ export function PetConfigurator({
                 )}
               </div>
 
-              {/* Payment Method */}
-              <div>
-                <p className="text-sm font-medium text-[#2A211C] mb-2">Forma de Pagamento (Mercado Pago)</p>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <button
-                    type="button"
-                    onClick={() => setPaymentMethod('pix')}
-                    className={`p-4 rounded-xl border text-left flex items-center gap-3 transition-colors ${
-                      paymentMethod === 'pix'
-                        ? 'border-[#E06D4D] bg-[#E06D4D]/[0.04]'
-                        : 'border-[#ECE2D0] hover:border-[#98A2B3]'
-                    }`}
-                  >
-                    <QrCode className="w-5 h-5 text-[#16A34A] shrink-0" />
-                    <div>
-                      <span className="block text-sm font-semibold text-[#2A211C]">
-                        Pix (aprovação imediata)
-                      </span>
-                      <span className="block text-xs text-[#16A34A] font-medium">
-                        QR Code e Copia e Cola direto na tela
-                      </span>
-                    </div>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => setPaymentMethod('card')}
-                    className={`p-4 rounded-xl border text-left flex items-center gap-3 transition-colors ${
-                      paymentMethod === 'card'
-                        ? 'border-[#E06D4D] bg-[#E06D4D]/[0.04]'
-                        : 'border-[#ECE2D0] hover:border-[#98A2B3]'
-                    }`}
-                  >
-                    <CreditCard className="w-5 h-5 text-[#E06D4D] shrink-0" />
-                    <div>
-                      <span className="block text-sm font-semibold text-[#2A211C]">
-                        Cartão de Crédito/Débito (Mercado Pago)
-                      </span>
-                      <span className="block text-xs text-[#63564D]">
-                        Ambiente seguro Checkout Pro
-                      </span>
-                    </div>
-                  </button>
+              {/* Payment Method or 100% Free Courtesy Notice */}
+              {pricing.isFreeOrder && appliedCoupon ? (
+                <div className="p-4 rounded-xl bg-[#ECFDF5] border border-[#A7F3D0] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div>
+                    <p className="text-sm font-semibold text-[#065F46]">
+                      Cupom de cortesia {appliedCoupon.code} aplicado (100% OFF)
+                    </p>
+                    <p className="text-xs text-[#047857] mt-0.5">
+                      Seu pedido será confirmado gratuitamente sem precisar pagar no Mercado Pago e a produção dos sprites começará imediatamente.
+                    </p>
+                  </div>
+                  <span className="font-mono text-sm font-bold text-[#065F46] tabular-nums whitespace-nowrap shrink-0">
+                    Total: {formatBRL(0)}
+                  </span>
                 </div>
+              ) : (
+                <div>
+                  <p className="text-sm font-medium text-[#2A211C] mb-2">
+                    Forma de Pagamento (Mercado Pago)
+                  </p>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <button
+                      type="button"
+                      onClick={() => setPaymentMethod('pix')}
+                      className={`p-4 rounded-xl border text-left flex items-center gap-3 transition-colors ${
+                        paymentMethod === 'pix'
+                          ? 'border-[#E06D4D] bg-[#E06D4D]/[0.04]'
+                          : 'border-[#ECE2D0] hover:border-[#98A2B3]'
+                      }`}
+                    >
+                      <QrCode className="w-5 h-5 text-[#16A34A] shrink-0" />
+                      <div>
+                        <span className="block text-sm font-semibold text-[#2A211C]">
+                          Pix (aprovação imediata)
+                        </span>
+                        <span className="block text-xs text-[#16A34A] font-medium">
+                          {Number(config.pricing.pixDiscountPercent ?? 5) > 0
+                            ? `${config.pricing.pixDiscountPercent}% de desconto no Pix · QR Code na tela`
+                            : 'QR Code e Copia e Cola direto na tela'}
+                        </span>
+                      </div>
+                    </button>
 
-                {paymentMethod === 'pix' && (
-                  <div className="mt-4 p-4 rounded-xl bg-[#FAF5EB] border border-[#ECE2D0] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                    <div>
-                      <p className="text-xs font-semibold text-[#2A211C]">
-                        Pix transparente na tela via Mercado Pago
-                      </p>
-                      <p className="text-xs text-[#63564D] mt-0.5">
-                        Ao finalizar, exibiremos o QR Code e o código Copia e Cola. Assim que o pagamento cair, a produção dos sprites começa automaticamente.
-                      </p>
-                    </div>
-                    <span className="font-mono text-xs font-semibold text-[#16A34A] tabular-nums whitespace-nowrap shrink-0">
-                      Valor oficial: {formatBRL(pricing.basePrice)}
-                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setPaymentMethod('card')}
+                      className={`p-4 rounded-xl border text-left flex items-center gap-3 transition-colors ${
+                        paymentMethod === 'card'
+                          ? 'border-[#E06D4D] bg-[#E06D4D]/[0.04]'
+                          : 'border-[#ECE2D0] hover:border-[#98A2B3]'
+                      }`}
+                    >
+                      <CreditCard className="w-5 h-5 text-[#E06D4D] shrink-0" />
+                      <div>
+                        <span className="block text-sm font-semibold text-[#2A211C]">
+                          Cartão de Crédito/Débito (Mercado Pago)
+                        </span>
+                        <span className="block text-xs text-[#63564D]">
+                          Ambiente seguro Checkout Pro
+                        </span>
+                      </div>
+                    </button>
                   </div>
-                )}
 
-                {paymentMethod === 'card' && (
-                  <div className="mt-4 p-4 rounded-xl bg-[#FAF5EB] border border-[#ECE2D0] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                    <div>
-                      <p className="text-xs font-semibold text-[#2A211C]">
-                        Checkout Pro oficial do Mercado Pago
-                      </p>
-                      <p className="text-xs text-[#63564D] mt-0.5">
-                        Seus dados de cartão são inseridos somente no ambiente criptografado do Mercado Pago. Após aprovar, você retorna automaticamente para acompanhar a geração.
-                      </p>
+                  {paymentMethod === 'pix' && (
+                    <div className="mt-4 p-4 rounded-xl bg-[#FAF5EB] border border-[#ECE2D0] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                      <div>
+                        <p className="text-xs font-semibold text-[#2A211C]">
+                          Pix transparente na tela via Mercado Pago
+                        </p>
+                        <p className="text-xs text-[#63564D] mt-0.5">
+                          Ao finalizar, exibiremos o QR Code e o código Copia e Cola. Assim que o pagamento cair, a produção dos sprites começa automaticamente.
+                        </p>
+                      </div>
+                      <span className="font-mono text-xs font-semibold text-[#16A34A] tabular-nums whitespace-nowrap shrink-0">
+                        Total no Pix: {formatBRL(pricing.total)}
+                      </span>
                     </div>
-                    <span className="font-mono text-xs font-semibold text-[#2A211C] tabular-nums whitespace-nowrap shrink-0">
-                      Valor oficial: {formatBRL(pricing.basePrice)}
-                    </span>
-                  </div>
-                )}
-              </div>
+                  )}
+
+                  {paymentMethod === 'card' && (
+                    <div className="mt-4 p-4 rounded-xl bg-[#FAF5EB] border border-[#ECE2D0] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                      <div>
+                        <p className="text-xs font-semibold text-[#2A211C]">
+                          Checkout Pro oficial do Mercado Pago
+                        </p>
+                        <p className="text-xs text-[#63564D] mt-0.5">
+                          Seus dados de cartão são inseridos somente no ambiente criptografado do Mercado Pago. Após aprovar, você retorna automaticamente para acompanhar a geração.
+                        </p>
+                      </div>
+                      <span className="font-mono text-xs font-semibold text-[#2A211C] tabular-nums whitespace-nowrap shrink-0">
+                        Total no Cartão: {formatBRL(pricing.total)}
+                      </span>
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
           )}
 
@@ -1169,10 +1255,14 @@ export function PetConfigurator({
                 {config.acceptingOrders === false
                   ? 'Novos pedidos pausados temporariamente'
                   : isSubmitting
-                    ? 'Enviando fotos e gerando pagamento...'
-                    : paymentMethod === 'pix'
-                      ? `Gerar Pix · ${formatBRL(pricing.basePrice)}`
-                      : `Pagar no Mercado Pago · ${formatBRL(pricing.basePrice)}`}
+                    ? pricing.isFreeOrder
+                      ? 'Enviando fotos e liberando pedido...'
+                      : 'Enviando fotos e gerando pagamento...'
+                    : pricing.isFreeOrder
+                      ? `Confirmar Pedido Gratuito · ${formatBRL(0)}`
+                      : paymentMethod === 'pix'
+                        ? `Gerar Pix · ${formatBRL(pricing.total)}`
+                        : `Pagar no Mercado Pago · ${formatBRL(pricing.total)}`}
               </button>
             )}
           </div>
@@ -1206,29 +1296,42 @@ export function PetConfigurator({
 
           <div className="space-y-2.5 text-sm pt-1 border-t border-[#ECE2D0]">
             <div className="flex justify-between text-[#63564D]">
-              <span>{packageType === 'duo' ? 'Pacote Dupla (2 pets)' : 'Pacote Individual'}</span>
-              <span className="font-mono tabular-nums text-[#2A211C]">{formatBRL(pricing.basePrice)}</span>
-            </div>
-            <div className="flex justify-between text-[#63564D]">
-              <span>Brinquedos extras</span>
-              <span className="font-mono tabular-nums text-[#2A211C]">
-                {pricing.toysTotal > 0 ? formatBRL(pricing.toysTotal) : 'Incluso'}
+              <span>
+                Subtotal ({packageType === 'duo' ? 'Pacote Dupla — 2 pets' : 'Pacote Individual'})
               </span>
+              <span className="font-mono tabular-nums text-[#2A211C]">{formatBRL(pricing.subtotal)}</span>
             </div>
+
             {pricing.couponDiscount > 0 && appliedCoupon && (
-              <div className="flex justify-between text-[#16A34A]">
-                <span>Cupom ({appliedCoupon.code})</span>
-                <span className="font-mono tabular-nums">- {formatBRL(pricing.couponDiscount)}</span>
+              <div className="flex items-center justify-between gap-2 text-[#16A34A]">
+                <span className="inline-flex items-center gap-1.5 flex-wrap">
+                  <span>Desconto do Cupom</span>
+                  <span className="px-1.5 py-0.5 text-[10px] font-mono font-semibold bg-[#ECFDF5] border border-[#A7F3D0] text-[#047857] rounded">
+                    {appliedCoupon.code}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={handleRemoveCoupon}
+                    className="text-[11px] underline text-[#63564D] hover:text-red-700"
+                  >
+                    Remover
+                  </button>
+                </span>
+                <span className="font-mono tabular-nums shrink-0">
+                  - {formatBRL(pricing.couponDiscount)}
+                </span>
               </div>
             )}
+
             {pricing.pixDiscount > 0 && (
               <div className="flex justify-between text-[#16A34A]">
-                <span>Desconto Pix ({config.pricing.pixDiscountPercent}%)</span>
+                <span>Desconto no Pix ({pricing.pixDiscountPercent}%)</span>
                 <span className="font-mono tabular-nums">- {formatBRL(pricing.pixDiscount)}</span>
               </div>
             )}
+
             <div className="pt-3 border-t border-[#ECE2D0] flex justify-between items-baseline">
-              <span className="font-semibold text-[#2A211C]">Total</span>
+              <span className="font-semibold text-[#2A211C]">Total Final</span>
               <span className="font-mono text-xl font-semibold text-[#2A211C] tabular-nums">
                 {formatBRL(pricing.total)}
               </span>

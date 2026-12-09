@@ -9,8 +9,10 @@ import {
   Search,
   Settings,
   ShoppingBag,
+  Tag,
   X,
 } from 'lucide-react';
+import { AdminSettingsCouponsSection } from './AdminSettingsCouponsSection';
 import {
   HIDDEN_ADMIN_STATUSES,
   computeHiddenAdminMetrics,
@@ -112,6 +114,9 @@ export default function HiddenAdminDashboard({
     String(storeConfig.pricing.individualPrice)
   );
   const [priceTwoPets, setPriceTwoPets] = useState<string>(String(storeConfig.pricing.duoPrice));
+  const [pixDiscountPercent, setPixDiscountPercent] = useState<string>(
+    String(storeConfig.pricing.pixDiscountPercent ?? 5)
+  );
   const [acceptingOrders, setAcceptingOrders] = useState<boolean>(
     storeConfig.acceptingOrders !== false
   );
@@ -163,6 +168,7 @@ export default function HiddenAdminDashboard({
       } else if (settingsRes.data) {
         setPriceOnePet(String(settingsRes.data.priceOnePet));
         setPriceTwoPets(String(settingsRes.data.priceTwoPets));
+        setPixDiscountPercent(String(settingsRes.data.pixDiscountPercent ?? 5));
         setAcceptingOrders(settingsRes.data.acceptingOrders);
         onSyncStoreSettings(settingsRes.data);
       }
@@ -194,6 +200,7 @@ export default function HiddenAdminDashboard({
         (ord.secondPetName || '').toLowerCase().includes(q) ||
         ord.petSpecies.toLowerCase().includes(q) ||
         ord.petPersonality.toLowerCase().includes(q) ||
+        (ord.couponCode || '').toLowerCase().includes(q) ||
         ord.adminNotes.toLowerCase().includes(q)
       );
     });
@@ -381,10 +388,14 @@ export default function HiddenAdminDashboard({
     const parsedTwo = roundCurrency(
       Math.max(0, Number(priceTwoPets.replace(',', '.')) || 0)
     );
+    const parsedPixPct = roundCurrency(
+      Math.min(90, Math.max(0, Number(pixDiscountPercent.replace(',', '.')) || 0))
+    );
 
     const payload: HiddenAdminQuickSettings = {
       priceOnePet: parsedOne,
       priceTwoPets: parsedTwo,
+      pixDiscountPercent: parsedPixPct,
       acceptingOrders,
     };
 
@@ -400,6 +411,7 @@ export default function HiddenAdminDashboard({
       onSyncStoreSettings(payload);
       setPriceOnePet(String(parsedOne));
       setPriceTwoPets(String(parsedTwo));
+      setPixDiscountPercent(String(parsedPixPct));
       setSettingsFeedback({
         type: 'ok',
         message: 'Configurações salvas em store_settings (id = 1) e aplicadas na loja.',
@@ -640,14 +652,31 @@ export default function HiddenAdminDashboard({
                                 {order.customerWhatsapp}
                               </p>
                             )}
-                            <p className="text-[11px] font-mono text-[#667085] tabular-nums mt-1">
-                              {formatBRL(order.totalPrice)} ·{' '}
-                              {order.planType === '2_pets' ? '2 Pets' : '1 Pet'} ·{' '}
-                              {new Date(order.createdAtIso).toLocaleDateString('pt-BR')}
-                            </p>
+                            <div className="flex flex-wrap items-center gap-1.5 mt-1">
+                              <p className="text-[11px] font-mono text-[#667085] tabular-nums">
+                                {formatBRL(order.totalPrice)} ·{' '}
+                                {order.planType === '2_pets' ? '2 Pets' : '1 Pet'} ·{' '}
+                                {new Date(order.createdAtIso).toLocaleDateString('pt-BR')}
+                              </p>
+                              {order.couponCode && (
+                                <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-[#ECFDF5] border border-[#A7F3D0] text-[10px] font-mono font-semibold text-[#047857]">
+                                  <Tag className="w-2.5 h-2.5" />
+                                  {order.couponCode}
+                                  {typeof order.discountAmount === 'number' &&
+                                  order.discountAmount > 0
+                                    ? ` (-${formatBRL(order.discountAmount)})`
+                                    : ''}
+                                </span>
+                              )}
+                            </div>
                             {(order.paymentMethod || order.paymentStatus) && (
                               <p className="text-[11px] text-[#525866] mt-0.5">
-                                {order.paymentMethod === 'card' ? 'Cartão' : 'Pix'} ·{' '}
+                                {order.paymentMethod === 'coupon_free'
+                                  ? 'Cortesia (Cupom)'
+                                  : order.paymentMethod === 'card'
+                                    ? 'Cartão'
+                                    : 'Pix'}{' '}
+                                ·{' '}
                                 <span
                                   className={
                                     order.paymentStatus === 'approved'
@@ -811,116 +840,142 @@ export default function HiddenAdminDashboard({
           </section>
         )}
 
-        {/* TAB 2: CONFIGURAÇÕES (store_settings where id = 1) */}
+        {/* TAB 2: CONFIGURAÇÕES (2 Seções: Loja + Cupons de Desconto) */}
         {activeTab === 'settings' && (
-          <section
-            aria-label="Configurações da loja"
-            className="bg-white border border-[#E4E6EB] rounded-xl p-6 max-w-2xl"
-          >
-            <div className="mb-6">
-              <h2 className="font-display text-base font-semibold text-[#111318]">
-                Configurações da Loja
-              </h2>
-              <p className="text-xs text-[#525866] mt-1">
-                Altere os valores dos planos (1 Pet / 2 Pets) e controle se a loja aceita novos pedidos.
-              </p>
-            </div>
-
-            <form onSubmit={handleSaveSettings} className="space-y-5">
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div>
-                  <label
-                    htmlFor="settings-price-one-pet"
-                    className="block text-xs font-medium text-[#111318] mb-1.5"
-                  >
-                    Preço Plano 1 Pet (R$)
-                  </label>
-                  <input
-                    id="settings-price-one-pet"
-                    type="number"
-                    step="0.01"
-                    min="0"
-                    max="100000"
-                    required
-                    value={priceOnePet}
-                    onChange={(e) => setPriceOnePet(e.target.value)}
-                    className="w-full px-3.5 py-2.5 text-sm font-mono tabular-nums border border-[#D0D5DD] rounded-lg focus:outline-none focus:border-[#2563EB]"
-                  />
-                </div>
-
-                <div>
-                  <label
-                    htmlFor="settings-price-two-pets"
-                    className="block text-xs font-medium text-[#111318] mb-1.5"
-                  >
-                    Preço Plano 2 Pets (R$)
-                  </label>
-                  <input
-                    id="settings-price-two-pets"
-                    type="number"
-                    step="0.01"
-                    min="0"
-                    max="100000"
-                    required
-                    value={priceTwoPets}
-                    onChange={(e) => setPriceTwoPets(e.target.value)}
-                    className="w-full px-3.5 py-2.5 text-sm font-mono tabular-nums border border-[#D0D5DD] rounded-lg focus:outline-none focus:border-[#2563EB]"
-                  />
-                </div>
-              </div>
-
-              <div className="p-4 rounded-xl border border-[#E4E6EB] bg-[#F8F9FA] flex items-center justify-between gap-4">
-                <div>
-                  <p className="text-sm font-medium text-[#111318]">
-                    Aceitar novos pedidos
-                  </p>
-                  <p className="text-xs text-[#525866] mt-0.5">
-                    {acceptingOrders
-                      ? 'Loja aberta para novos pedidos e checkout habilitado.'
-                      : 'Loja pausada: visitantes veem aviso amigável e o checkout fica desabilitado.'}
-                  </p>
-                </div>
-
-                <button
-                  type="button"
-                  role="switch"
-                  aria-checked={acceptingOrders}
-                  aria-label="Aceitar novos pedidos"
-                  onClick={() => setAcceptingOrders((prev) => !prev)}
-                  className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors ${
-                    acceptingOrders ? 'bg-[#16A34A]' : 'bg-[#D0D5DD]'
-                  }`}
-                >
-                  <span
-                    className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow transition ${
-                      acceptingOrders ? 'translate-x-5' : 'translate-x-0'
-                    }`}
-                  />
-                </button>
-              </div>
-
-              {settingsFeedback && (
-                <p
-                  className={`text-xs font-medium ${
-                    settingsFeedback.type === 'ok' ? 'text-[#16A34A]' : 'text-[#DC2626]'
-                  }`}
-                >
-                  {settingsFeedback.message}
+          <div className="space-y-6">
+            {/* A) Configurações Gerais da Loja (store_settings id = 1) */}
+            <section
+              aria-label="Configurações Gerais da Loja"
+              className="bg-white border border-[#E4E6EB] rounded-xl p-6"
+            >
+              <div className="mb-6">
+                <h2 className="font-display text-base font-semibold text-[#111318]">
+                  A) Configurações Gerais da Loja
+                </h2>
+                <p className="text-xs text-[#525866] mt-1">
+                  Defina os valores oficiais dos pacotes, o desconto no Pix e controle se a loja aceita novos pedidos.
                 </p>
-              )}
-
-              <div className="pt-2">
-                <button
-                  type="submit"
-                  disabled={savingSettings || loading}
-                  className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-semibold text-white bg-[#2563EB] hover:bg-[#1D4ED8] disabled:opacity-60 rounded-lg transition-colors"
-                >
-                  <Check className="w-4 h-4" />
-                  {savingSettings ? 'Salvando...' : 'Salvar configurações'}
-                </button>
               </div>
-            </form>
-          </section>
+
+              <form onSubmit={handleSaveSettings} className="space-y-5">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                  <div>
+                    <label
+                      htmlFor="settings-price-one-pet"
+                      className="block text-xs font-medium text-[#111318] mb-1.5"
+                    >
+                      Preço Pacote Individual (R$)
+                    </label>
+                    <input
+                      id="settings-price-one-pet"
+                      type="number"
+                      step="0.01"
+                      min="0"
+                      max="100000"
+                      required
+                      value={priceOnePet}
+                      onChange={(e) => setPriceOnePet(e.target.value)}
+                      className="w-full px-3.5 py-2.5 text-sm font-mono tabular-nums border border-[#D0D5DD] rounded-lg focus:outline-none focus:border-[#2563EB]"
+                    />
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="settings-price-two-pets"
+                      className="block text-xs font-medium text-[#111318] mb-1.5"
+                    >
+                      Preço Pacote Dupla — 2 pets (R$)
+                    </label>
+                    <input
+                      id="settings-price-two-pets"
+                      type="number"
+                      step="0.01"
+                      min="0"
+                      max="100000"
+                      required
+                      value={priceTwoPets}
+                      onChange={(e) => setPriceTwoPets(e.target.value)}
+                      className="w-full px-3.5 py-2.5 text-sm font-mono tabular-nums border border-[#D0D5DD] rounded-lg focus:outline-none focus:border-[#2563EB]"
+                    />
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="settings-pix-discount"
+                      className="block text-xs font-medium text-[#111318] mb-1.5"
+                    >
+                      Desconto no Pix (%)
+                    </label>
+                    <input
+                      id="settings-pix-discount"
+                      type="number"
+                      step="0.5"
+                      min="0"
+                      max="90"
+                      required
+                      value={pixDiscountPercent}
+                      onChange={(e) => setPixDiscountPercent(e.target.value)}
+                      className="w-full px-3.5 py-2.5 text-sm font-mono tabular-nums border border-[#D0D5DD] rounded-lg focus:outline-none focus:border-[#2563EB]"
+                    />
+                  </div>
+                </div>
+
+                <div className="p-4 rounded-xl border border-[#E4E6EB] bg-[#F8F9FA] flex items-center justify-between gap-4">
+                  <div>
+                    <p className="text-sm font-medium text-[#111318]">
+                      Aceitar novos pedidos
+                    </p>
+                    <p className="text-xs text-[#525866] mt-0.5">
+                      {acceptingOrders
+                        ? 'Loja aberta para novos pedidos e checkout habilitado.'
+                        : 'Loja pausada: visitantes veem aviso amigável e o checkout fica desabilitado.'}
+                    </p>
+                  </div>
+
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={acceptingOrders}
+                    aria-label="Aceitar novos pedidos"
+                    onClick={() => setAcceptingOrders((prev) => !prev)}
+                    className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors ${
+                      acceptingOrders ? 'bg-[#16A34A]' : 'bg-[#D0D5DD]'
+                    }`}
+                  >
+                    <span
+                      className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow transition ${
+                        acceptingOrders ? 'translate-x-5' : 'translate-x-0'
+                      }`}
+                    />
+                  </button>
+                </div>
+
+                {settingsFeedback && (
+                  <p
+                    className={`text-xs font-medium ${
+                      settingsFeedback.type === 'ok' ? 'text-[#16A34A]' : 'text-[#DC2626]'
+                    }`}
+                  >
+                    {settingsFeedback.message}
+                  </p>
+                )}
+
+                <div className="pt-1">
+                  <button
+                    type="submit"
+                    disabled={savingSettings || loading}
+                    className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-semibold text-white bg-[#2563EB] hover:bg-[#1D4ED8] disabled:opacity-60 rounded-lg transition-colors"
+                  >
+                    <Check className="w-4 h-4" />
+                    {savingSettings ? 'Salvando...' : 'Salvar configurações'}
+                  </button>
+                </div>
+              </form>
+            </section>
+
+            {/* B) Gerenciador de Códigos de Desconto (discount_coupons) */}
+            <AdminSettingsCouponsSection />
+          </div>
         )}
       </main>
 

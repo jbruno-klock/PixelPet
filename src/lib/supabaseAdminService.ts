@@ -3,16 +3,19 @@ import {
   buildSupabaseOrderInsertPayload,
   derivePaymentSyncForAdminStatus,
   isSafeImageUrl,
+  normalizeSupabaseCouponRow,
   normalizeSupabaseOrderRow,
 } from './adminOrders';
 import { extractApiErrorMessage } from './httpResponse';
-import { roundCurrency } from './pricing';
+import { normalizeCouponCode, roundCurrency } from './pricing';
 import type {
   HiddenAdminOrder,
   HiddenAdminOrderStatus,
   HiddenAdminQuickSettings,
   PackageType,
   PetConfigInput,
+  SupabaseCouponFormInput,
+  SupabaseDiscountCoupon,
 } from '../types';
 
 export const PET_PHOTOS_BUCKET = 'pet-photos';
@@ -82,7 +85,7 @@ export async function fetchPublicStoreSettingsFromSupabase(): Promise<
   try {
     const { data, error } = await supabase
       .from('store_settings')
-      .select('id, price_one_pet, price_two_pets, accepting_orders')
+      .select('*')
       .eq('id', STORE_SETTINGS_ROW_ID)
       .maybeSingle();
 
@@ -93,11 +96,19 @@ export async function fetchPublicStoreSettingsFromSupabase(): Promise<
       return { data: null };
     }
 
+    const row = data as Record<string, unknown>;
+    const rawPixPct = row.pix_discount_percent;
+    const pixDiscountPercent =
+      rawPixPct === undefined || rawPixPct === null || rawPixPct === ''
+        ? 5
+        : roundCurrency(Math.min(90, Math.max(0, Number(rawPixPct) || 0)));
+
     return {
       data: {
-        priceOnePet: roundCurrency(Number(data.price_one_pet) || 0),
-        priceTwoPets: roundCurrency(Number(data.price_two_pets) || 0),
-        acceptingOrders: data.accepting_orders !== false,
+        priceOnePet: roundCurrency(Number(row.price_one_pet) || 0),
+        priceTwoPets: roundCurrency(Number(row.price_two_pets) || 0),
+        pixDiscountPercent,
+        acceptingOrders: row.accepting_orders !== false,
       },
     };
   } catch (err) {
@@ -395,7 +406,7 @@ export async function fetchAdminSettingsFromSupabase(): Promise<
 
   const { data, error } = await supabase
     .from('store_settings')
-    .select('id, price_one_pet, price_two_pets, accepting_orders')
+    .select('*')
     .eq('id', STORE_SETTINGS_ROW_ID)
     .maybeSingle();
 
@@ -406,11 +417,19 @@ export async function fetchAdminSettingsFromSupabase(): Promise<
     return { data: null };
   }
 
+  const row = data as Record<string, unknown>;
+  const rawPixPct = row.pix_discount_percent;
+  const pixDiscountPercent =
+    rawPixPct === undefined || rawPixPct === null || rawPixPct === ''
+      ? 5
+      : roundCurrency(Math.min(90, Math.max(0, Number(rawPixPct) || 0)));
+
   return {
     data: {
-      priceOnePet: roundCurrency(Number(data.price_one_pet) || 0),
-      priceTwoPets: roundCurrency(Number(data.price_two_pets) || 0),
-      acceptingOrders: data.accepting_orders !== false,
+      priceOnePet: roundCurrency(Number(row.price_one_pet) || 0),
+      priceTwoPets: roundCurrency(Number(row.price_two_pets) || 0),
+      pixDiscountPercent,
+      acceptingOrders: row.accepting_orders !== false,
     },
   };
 }
@@ -421,9 +440,14 @@ export async function saveAdminSettingsToSupabase(
   await requireActiveSupabaseSession();
   if (!supabase) return { ok: false, error: getMissingEnvMessage() };
 
+  const pixPct = roundCurrency(
+    Math.min(90, Math.max(0, Number(settings.pixDiscountPercent ?? 5) || 0))
+  );
+
   const payload = {
     price_one_pet: roundCurrency(Math.max(0, Math.min(100000, Number(settings.priceOnePet) || 0))),
     price_two_pets: roundCurrency(Math.max(0, Math.min(100000, Number(settings.priceTwoPets) || 0))),
+    pix_discount_percent: pixPct,
     accepting_orders: Boolean(settings.acceptingOrders),
   };
 
@@ -431,6 +455,145 @@ export async function saveAdminSettingsToSupabase(
     .from('store_settings')
     .update(payload)
     .eq('id', STORE_SETTINGS_ROW_ID);
+
+  if (error) {
+    return { ok: false, error: error.message };
+  }
+  return { ok: true };
+}
+
+/**
+ * 3E. Hidden Admin: Discount Coupons CRUD (table "discount_coupons", requires authenticated admin session)
+ */
+export async function fetchAdminCouponsFromSupabase(): Promise<
+  SupabaseResult<SupabaseDiscountCoupon[]>
+> {
+  await requireActiveSupabaseSession();
+  if (!supabase) return { data: [], notConfigured: true, error: getMissingEnvMessage() };
+
+  const { data, error } = await supabase
+    .from('discount_coupons')
+    .select(
+      'id, code, description, discount_type, discount_value, applies_to, min_order_value, max_uses, used_count, expires_at, active, created_at'
+    )
+    .order('created_at', { ascending: false });
+
+  if (error) {
+    return { data: [], error: error.message };
+  }
+
+  return {
+    data: (data || []).map((row) => normalizeSupabaseCouponRow(row as Record<string, unknown>)),
+  };
+}
+
+export async function saveAdminCouponInSupabase(
+  input: SupabaseCouponFormInput,
+  editingId?: string | null
+): Promise<{ ok: boolean; coupon?: SupabaseDiscountCoupon; error?: string }> {
+  await requireActiveSupabaseSession();
+  if (!supabase) return { ok: false, error: getMissingEnvMessage() };
+
+  const normalizedCode = normalizeCouponCode(input.code);
+  if (normalizedCode.length < 2) {
+    return { ok: false, error: 'Informe um código de cupom com pelo menos 2 caracteres.' };
+  }
+
+  const rawValue = Number(input.discountValue);
+  if (!Number.isFinite(rawValue) || rawValue <= 0) {
+    return { ok: false, error: 'O valor do desconto deve ser maior que zero.' };
+  }
+  if (input.discountType === 'percent' && (rawValue < 1 || rawValue > 100)) {
+    return { ok: false, error: 'Descontos em porcentagem devem estar entre 1% e 100%.' };
+  }
+
+  const minOrderValue = roundCurrency(Math.max(0, Number(input.minOrderValue) || 0));
+  const maxUses =
+    input.maxUses !== null && Number.isFinite(input.maxUses) && input.maxUses > 0
+      ? Math.floor(input.maxUses)
+      : null;
+
+  let expiresAtIso: string | null = null;
+  if (input.expiresAt && input.expiresAt.trim().length > 0) {
+    const trimmed = input.expiresAt.trim();
+    const candidate = /^\d{4}-\d{2}-\d{2}$/.test(trimmed) ? `${trimmed}T23:59:59.000Z` : trimmed;
+    const parsed = new Date(candidate);
+    if (Number.isNaN(parsed.getTime())) {
+      return { ok: false, error: 'Data de validade inválida.' };
+    }
+    expiresAtIso = parsed.toISOString();
+  }
+
+  const payload = {
+    code: normalizedCode,
+    description: (input.description || '').trim().slice(0, 240),
+    discount_type: input.discountType,
+    discount_value: roundCurrency(rawValue),
+    applies_to: input.appliesTo,
+    min_order_value: minOrderValue,
+    max_uses: maxUses,
+    expires_at: expiresAtIso,
+    active: Boolean(input.active),
+  };
+
+  const query = editingId
+    ? supabase
+        .from('discount_coupons')
+        .update(payload)
+        .eq('id', editingId)
+        .select(
+          'id, code, description, discount_type, discount_value, applies_to, min_order_value, max_uses, used_count, expires_at, active, created_at'
+        )
+        .single()
+    : supabase
+        .from('discount_coupons')
+        .insert(payload)
+        .select(
+          'id, code, description, discount_type, discount_value, applies_to, min_order_value, max_uses, used_count, expires_at, active, created_at'
+        )
+        .single();
+
+  const { data, error } = await query;
+
+  if (error || !data) {
+    const msg = error?.message || 'Não foi possível salvar o cupom.';
+    if (msg.toLowerCase().includes('duplicate') || msg.toLowerCase().includes('unique')) {
+      return { ok: false, error: `Já existe um cupom cadastrado com o código "${normalizedCode}".` };
+    }
+    return { ok: false, error: msg };
+  }
+
+  return {
+    ok: true,
+    coupon: normalizeSupabaseCouponRow(data as Record<string, unknown>),
+  };
+}
+
+export async function toggleAdminCouponActiveInSupabase(
+  id: string,
+  active: boolean
+): Promise<{ ok: boolean; error?: string }> {
+  await requireActiveSupabaseSession();
+  if (!supabase) return { ok: false, error: getMissingEnvMessage() };
+
+  const { error } = await supabase
+    .from('discount_coupons')
+    .update({ active: Boolean(active) })
+    .eq('id', id);
+
+  if (error) {
+    return { ok: false, error: error.message };
+  }
+  return { ok: true };
+}
+
+export async function deleteAdminCouponFromSupabase(
+  id: string
+): Promise<{ ok: boolean; error?: string }> {
+  await requireActiveSupabaseSession();
+  if (!supabase) return { ok: false, error: getMissingEnvMessage() };
+
+  const { error } = await supabase.from('discount_coupons').delete().eq('id', id);
 
   if (error) {
     return { ok: false, error: error.message };
