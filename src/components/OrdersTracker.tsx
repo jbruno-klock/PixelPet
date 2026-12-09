@@ -447,7 +447,7 @@ export function OrdersTracker({
                       ? 'Pronto para download'
                       : ord.status === 'error'
                         ? 'Falha na geração'
-                        : `Etapa ${ord.pipelineStep}/5 em andamento`}
+                        : `Etapa ${Math.min(5, Math.max(1, Math.ceil(ord.pipelineStep)))}/5 em andamento`}
                   {ord.couponCode ? ` · Cupom ${ord.couponCode}` : ''}
                 </p>
               </button>
@@ -833,7 +833,8 @@ export function OrdersTracker({
                     {PIPELINE_STAGES.map((stage) => {
                       const done = activeOrder.pipelineStep >= stage.step;
                       const current =
-                        activeOrder.pipelineStep === stage.step - 1 &&
+                        activeOrder.pipelineStep >= stage.step - 1 &&
+                        activeOrder.pipelineStep < stage.step &&
                         activeOrder.status !== 'error';
                       return (
                         <li

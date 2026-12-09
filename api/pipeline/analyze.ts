@@ -3,6 +3,7 @@ import {
   DEFAULT_PALETTES,
   SECONDARY_DUO_PALETTE,
   parseRequestBody,
+  resolveBackendOrderPetsForDuo,
   sanitizeCustomActions,
   sanitizePalette,
   sanitizeSpeciesProfile,
@@ -17,6 +18,7 @@ import {
   commitOrderGenerationAttempt,
   downloadOrderPhotosFromStorage,
 } from '../_lib/orderGuard.js';
+import { createCompactAnchorJpeg } from '../_lib/spriteProcessor.js';
 import type {
   AnimalTypeId,
   ApiRequest,
@@ -167,6 +169,34 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
       { inlineData: { mimeType: string; data: string } } | { text: string }
     > = [];
 
+    const normalizedPets = resolveBackendOrderPetsForDuo(packageType, pets);
+    const effectiveIsDuo = packageType === 'duo' && normalizedPets.length >= 2;
+
+    const pushOptimizedPhotoPart = (mimeType: string, base64: string) => {
+      // Server-side safety net: if an incoming or Supabase-stored photo is still large (>260KB base64),
+      // shrink to <=768px JPEG quality 80 so Gemini multimodal analysis never stalls with HTTP 503.
+      if (base64.length > 260_000) {
+        try {
+          const compact = createCompactAnchorJpeg(Buffer.from(base64, 'base64'), 768, 80);
+          safeParts.push({
+            inlineData: {
+              mimeType: compact.mimeType,
+              data: compact.base64,
+            },
+          });
+          return;
+        } catch {
+          // Fall back to original photo if decode fails (e.g. WebP)
+        }
+      }
+      safeParts.push({
+        inlineData: {
+          mimeType,
+          data: base64,
+        },
+      });
+    };
+
     if (Array.isArray(photos)) {
       for (const photo of photos.slice(0, 6)) {
         if (
@@ -177,12 +207,7 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
           photo.base64.length > 32 &&
           photo.base64.length < 6_000_000
         ) {
-          safeParts.push({
-            inlineData: {
-              mimeType: photo.mimeType,
-              data: photo.base64,
-            },
-          });
+          pushOptimizedPhotoPart(photo.mimeType, photo.base64);
         }
       }
     }
@@ -192,16 +217,11 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
     if (safeParts.length === 0 && auth.order?.photo_paths?.length) {
       const storedPhotos = await downloadOrderPhotosFromStorage(auth.order.photo_paths, 6);
       for (const photo of storedPhotos) {
-        safeParts.push({
-          inlineData: {
-            mimeType: photo.mimeType,
-            data: photo.base64,
-          },
-        });
+        pushOptimizedPhotoPart(photo.mimeType, photo.base64);
       }
     }
 
-    const petSummary = pets
+    const petSummary = normalizedPets
       .map((p, idx) => {
         const behaviors = Array.isArray(p.customBehaviors) ? p.customBehaviors.join(', ') : '';
         const extraNotes = [p.customDescription, p.notes]
@@ -231,13 +251,13 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
     safeParts.push({
       text: `Você é um diretor de arte, biólogo de animação e designer de comportamento especializado em Pixel Art 16-bit/32-bit para Desktop Pets de Windows que suportam QUALQUER espécie de animal (mamíferos, aves/voadores, peixes/aquáticos, répteis/rastejadores, anfíbios/saltadores, exóticos ou até pelúcias/personagens).
 Analise cuidadosamente TODAS as fotos enviadas (se houver) e TODOS os campos do pedido abaixo.
-Pacote: ${packageType === 'duo' ? 'Dupla (2 pets)' : 'Individual (1 pet)'}.
+Pacote: ${effectiveIsDuo ? 'Dupla (2 pets)' : 'Individual (1 pet)'}.
 ${petSummary}
 ${toysLine}
 ${extraOrderNotes}
 
 INSTRUÇÕES OBRIGATÓRIAS:
-1. "characterSheet": descrição técnica visual completa em português do Brasil (3 a 5 frases) capturando a anatomia REAL do ser na foto (penas, crista, bico, escamas, casco, barbatanas, pelagem, brânquias ou tecido de pelúcia), cores, marcas, olhos e acessórios. NUNCA presuma pelos, 4 patas ou orelhas pontudas se o animal da foto não tiver.
+1. "characterSheet" (e "secondaryCharacterSheet" se Dupla): descrição técnica visual completa em português do Brasil (3 a 5 frases) para cada pet separadamente, capturando a anatomia REAL do ser na foto (penas, crista, bico, escamas, casco, barbatanas, pelagem, brânquias ou tecido de pelúcia), cores, marcas, olhos e acessórios. NUNCA presuma pelos, 4 patas ou orelhas pontudas se o animal da foto não tiver.
 2. "palette" (e "secondaryPalette" se Dupla): cores hexadecimais reais (#RRGGBB) fiéis às fotos e contorno escuro (#1E1B18 ou semelhante).
 3. "speciesProfile" (e "secondarySpeciesProfile" se Dupla): perfil biomecânico e anatômico completo da espécie detectada na foto/texto:
    - "speciesLabel": nome amigável curto em português (ex.: "Calopsita", "Peixe Betta", "Axolote", "Tartaruga", "Cobra", "Coelho", "Cachorro", "Gato", "Coruja").
@@ -424,7 +444,12 @@ Retorne estritamente JSON no schema especificado.`,
         characterSheet: {
           type: Type.STRING,
           description:
-            'Especificação visual completa em português descrevendo anatomia real, cores, marcas, olhos, acessórios e diretrizes de animação (3 a 5 frases).',
+            'Especificação visual completa em português do Pet 1 descrevendo anatomia real, cores, marcas, olhos, acessórios e diretrizes de animação (3 a 5 frases).',
+        },
+        secondaryCharacterSheet: {
+          type: Type.STRING,
+          description:
+            'Especificação visual completa em português do Pet 2 descrevendo anatomia real, cores, marcas, olhos e acessórios (somente em pacote Dupla).',
         },
         palette: paletteSchema,
         secondaryPalette: paletteSchema,
@@ -488,6 +513,7 @@ Retorne estritamente JSON no schema especificado.`,
     const rawText = (response.text || '{}').trim();
     const parsed = parseAnalyzeJsonResponse(rawText) as {
       characterSheet?: string;
+      secondaryCharacterSheet?: string;
       palette?: Partial<PetPalette>;
       secondaryPalette?: Partial<PetPalette>;
       speciesProfile?: Partial<SpeciesProfile>;
@@ -502,33 +528,33 @@ Retorne estritamente JSON no schema especificado.`,
     // once the multimodal analysis call succeeds without 404/config errors.
     await commitOrderGenerationAttempt(auth.order, auth.isAdmin);
 
-    const fallback1 = DEFAULT_PALETTES[pets[0].animalType] || DEFAULT_PALETTES.gato;
-    const fallback2 = pets[1]
-      ? DEFAULT_PALETTES[pets[1].animalType] || SECONDARY_DUO_PALETTE
+    const fallback1 = DEFAULT_PALETTES[normalizedPets[0].animalType] || DEFAULT_PALETTES.gato;
+    const fallback2 = normalizedPets[1]
+      ? DEFAULT_PALETTES[normalizedPets[1].animalType] || SECONDARY_DUO_PALETTE
       : SECONDARY_DUO_PALETTE;
 
     const speciesProfile = sanitizeSpeciesProfile(
       parsed.speciesProfile,
-      pets[0].animalType,
-      pets[0].customAnimalLabel
+      normalizedPets[0].animalType,
+      normalizedPets[0].customAnimalLabel
     );
     const secondarySpeciesProfile =
-      packageType === 'duo' && pets[1]
+      effectiveIsDuo && normalizedPets[1]
         ? sanitizeSpeciesProfile(
             parsed.secondarySpeciesProfile,
-            pets[1].animalType,
-            pets[1].customAnimalLabel
+            normalizedPets[1].animalType,
+            normalizedPets[1].customAnimalLabel
           )
         : undefined;
 
-    const visualTraits = sanitizeVisualTraits(parsed.visualTraits, pets[0].accessories);
+    const visualTraits = sanitizeVisualTraits(parsed.visualTraits, normalizedPets[0].accessories);
     const customActions = sanitizeCustomActions(parsed.customActions);
     const secondaryVisualTraits =
-      packageType === 'duo' && pets[1]
-        ? sanitizeVisualTraits(parsed.secondaryVisualTraits, pets[1].accessories)
+      effectiveIsDuo && normalizedPets[1]
+        ? sanitizeVisualTraits(parsed.secondaryVisualTraits, normalizedPets[1].accessories)
         : undefined;
     const secondaryCustomActions =
-      packageType === 'duo' && pets[1]
+      effectiveIsDuo && normalizedPets[1]
         ? sanitizeCustomActions(parsed.secondaryCustomActions)
         : undefined;
 
@@ -538,12 +564,18 @@ Retorne estritamente JSON no schema especificado.`,
       characterSheet:
         typeof parsed.characterSheet === 'string' && parsed.characterSheet.trim().length > 0
           ? parsed.characterSheet.trim().slice(0, 3500)
-          : `Folha de personagem Pixel Art 16-bit gerada para ${pets[0].name} (${speciesProfile.speciesLabel}) com contorno escuro limpo para fundos escuros e animações adaptadas à espécie.`,
-      palette: sanitizePalette(parsed.palette, fallback1),
-      secondaryPalette:
-        packageType === 'duo'
-          ? sanitizePalette(parsed.secondaryPalette, fallback2)
+          : `Folha de personagem Pixel Art 16-bit gerada para ${normalizedPets[0].name} (${speciesProfile.speciesLabel}) com contorno escuro limpo para fundos escuros e animações adaptadas à espécie.`,
+      secondaryCharacterSheet:
+        effectiveIsDuo && normalizedPets[1]
+          ? typeof parsed.secondaryCharacterSheet === 'string' &&
+            parsed.secondaryCharacterSheet.trim().length > 0
+            ? parsed.secondaryCharacterSheet.trim().slice(0, 3500)
+            : `Folha de personagem Pixel Art 16-bit gerada para ${normalizedPets[1].name} (${secondarySpeciesProfile?.speciesLabel || normalizedPets[1].animalType}) com contorno escuro limpo para fundos escuros e animações adaptadas à espécie.`
           : undefined,
+      palette: sanitizePalette(parsed.palette, fallback1),
+      secondaryPalette: effectiveIsDuo
+        ? sanitizePalette(parsed.secondaryPalette, fallback2)
+        : undefined,
       speciesProfile,
       secondarySpeciesProfile,
       visualTraits,

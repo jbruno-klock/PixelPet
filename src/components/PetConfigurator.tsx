@@ -83,7 +83,7 @@ async function compressFileToJpeg(file: File): Promise<UploadedPhotoItem> {
       const img = new Image();
       img.onerror = () => reject(new Error('Arquivo não é uma imagem válida.'));
       img.onload = () => {
-        const maxDim = 640;
+        const maxDim = 768;
         const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
         const w = Math.max(1, Math.round(img.width * scale));
         const h = Math.max(1, Math.round(img.height * scale));
@@ -96,7 +96,7 @@ async function compressFileToJpeg(file: File): Promise<UploadedPhotoItem> {
           return;
         }
         ctx.drawImage(img, 0, 0, w, h);
-        const dataUrl = canvas.toDataURL('image/jpeg', 0.82);
+        const dataUrl = canvas.toDataURL('image/jpeg', 0.8);
         const base64 = dataUrl.split(',')[1] || '';
         resolve({
           id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,

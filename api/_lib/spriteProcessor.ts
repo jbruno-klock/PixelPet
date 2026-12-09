@@ -2106,13 +2106,15 @@ export function createTrayIconFromPngBuffer(pngBuffer: Buffer): Buffer {
  */
 export function createCompactAnchorJpeg(
   imageBuffer: Buffer,
-  maxWidth = 1024
+  maxDimension = 1024,
+  quality = 86
 ): {
   base64: string;
   mimeType: 'image/jpeg';
 } {
   const src = decodeImageRgba(imageBuffer);
-  const scale = src.width > maxWidth ? maxWidth / src.width : 1;
+  const longest = Math.max(src.width, src.height);
+  const scale = longest > maxDimension ? maxDimension / longest : 1;
   const dstW = Math.max(1, Math.round(src.width * scale));
   const dstH = Math.max(1, Math.round(src.height * scale));
   const dst = new Uint8Array(dstW * dstH * 4);
@@ -2130,7 +2132,8 @@ export function createCompactAnchorJpeg(
     }
   }
 
-  const encoded = jpeg.encode({ data: Buffer.from(dst), width: dstW, height: dstH }, 86);
+  const safeQuality = Math.min(95, Math.max(50, Math.round(quality)));
+  const encoded = jpeg.encode({ data: Buffer.from(dst), width: dstW, height: dstH }, safeQuality);
   return {
     base64: Buffer.from(encoded.data).toString('base64'),
     mimeType: 'image/jpeg',

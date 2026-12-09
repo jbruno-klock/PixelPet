@@ -956,6 +956,51 @@ test('C# accessibility audit (CS0050-CS0060) & zero Add-Type warnings: public st
   }
 });
 
+test('Duo order with combined "Ab & Bc" splits cleanly into pet1 ("Ab") & pet2 ("Bc"), packages sprites/pet1 & sprites/pet2, escapes .bat safely, and formats PixelPet-Ab-e-Bc-PP-2026-9995', async () => {
+  const combinedDuoOrder = {
+    orderNumber: 'PP-2026-9995',
+    packageType: 'duo' as const,
+    pets: [
+      {
+        name: 'Ab & Bc',
+        animalType: 'gato' as const,
+        personality: 'carinhoso' as const,
+        accessories: [],
+        customDescription: 'Dois gatinhos irmãos',
+      },
+    ],
+    toys: ['bolinha'],
+  };
+
+  assert.equal(buildPetSlug('Ab & Bc'), 'Ab-e-Bc');
+
+  const zipBuffer = await buildOrderZipBuffer(combinedDuoOrder);
+  const zip = await JSZip.loadAsync(zipBuffer);
+
+  // Must separate sprites into sprites/pet1/ and sprites/pet2/
+  assert.ok(zip.file('sprites/pet1/idle1.png'), 'Duo ZIP must contain sprites/pet1/idle1.png');
+  assert.ok(zip.file('sprites/pet2/idle1.png'), 'Duo ZIP must contain sprites/pet2/idle1.png');
+
+  const petConfigRaw = await zip.file('pet-config.json')?.async('string');
+  assert.ok(petConfigRaw);
+  const petConfig = JSON.parse(petConfigRaw);
+  assert.equal(petConfig.duoMode, true);
+  assert.equal(petConfig.pets.length, 2);
+  assert.equal(petConfig.pets[0].name, 'Ab');
+  assert.equal(petConfig.pets[1].name, 'Bc');
+
+  const openBat = (await zip.file('Abrir-Pet.bat')?.async('string')) || '';
+  const diagBat = (await zip.file('diagnostico.bat')?.async('string')) || '';
+  const readme = (await zip.file('LEIA-ME.txt')?.async('string')) || '';
+
+  // Zero raw unescaped & in Abrir-Pet.bat or diagnostico.bat
+  assert.equal(/(?<!\^)&/.test(openBat), false, 'Abrir-Pet.bat must never contain raw &');
+  assert.equal(/(?<!\^)&/.test(diagBat), false, 'diagnostico.bat must never contain raw &');
+  assert.ok(diagBat.includes('Ab ^& Bc'));
+  assert.ok(readme.includes('PixelPet-Ab-e-Bc-PP-2026-9995'));
+});
+
+
 
 
 

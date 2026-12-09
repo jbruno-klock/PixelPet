@@ -23,6 +23,7 @@ import {
   HEX_COLOR_RE,
   SECONDARY_DUO_PALETTE,
   parseRequestBody,
+  resolveBackendOrderPetsForDuo,
   sanitizePalette,
 } from '../_lib/defaults.js';
 import {
@@ -140,7 +141,12 @@ function writeHdSpritesToFolder(
   return written;
 }
 
-export async function buildOrderZipBuffer(order: BackendOrderInput): Promise<Buffer> {
+export async function buildOrderZipBuffer(rawOrder: BackendOrderInput): Promise<Buffer> {
+  const resolvedPets = resolveBackendOrderPetsForDuo(rawOrder.packageType, rawOrder.pets);
+  const order: BackendOrderInput = {
+    ...rawOrder,
+    pets: resolvedPets,
+  };
   const zip = new JSZip();
   const pet1 = order.pets[0];
   const palette1 = sanitizePalette(
@@ -311,18 +317,21 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
       return;
     }
 
-    const zipBuffer = await buildOrderZipBuffer(order);
+    const normalizedPets = resolveBackendOrderPetsForDuo(order.packageType, order.pets);
+    const normalizedOrder: BackendOrderInput = { ...order, pets: normalizedPets };
+
+    const zipBuffer = await buildOrderZipBuffer(normalizedOrder);
     if (auth.order?.id) {
       await markOrderStatusReady(auth.order.id);
     }
 
-    const pet1 = order.pets[0];
+    const pet1 = normalizedOrder.pets[0];
     const rawSlugSource =
-      order.packageType === 'duo' && order.pets[1]?.name
-        ? `${pet1.name || 'PixelPet'} & ${order.pets[1].name}`
+      normalizedOrder.packageType === 'duo' && normalizedOrder.pets[1]?.name
+        ? `${pet1.name || 'PixelPet'} & ${normalizedOrder.pets[1].name}`
         : pet1.name || 'PixelPet';
     const safeName = buildPetSlug(rawSlugSource, 36);
-    const safeOrder = (order.orderNumber || 'ORDER')
+    const safeOrder = (normalizedOrder.orderNumber || 'ORDER')
       .replace(/[^a-zA-Z0-9_-]/g, '')
       .slice(0, 24);
 

@@ -1,5 +1,9 @@
 import type { BackendOrderInput, CustomActionDef, PersonalityId, SpeciesProfile } from './types.js';
-import { sanitizeCustomActions, sanitizeSpeciesProfile } from './defaults.js';
+import {
+  resolveBackendOrderPetsForDuo,
+  sanitizeCustomActions,
+  sanitizeSpeciesProfile,
+} from './defaults.js';
 
 export type WindowsPersonalityProfile = 'carinhoso' | 'brabo' | 'eletrico' | 'preguicoso';
 
@@ -125,6 +129,7 @@ export function encodeUtf8BomCrlf(text: string): Buffer {
 }
 
 export function buildPetRuntimeConfig(order: BackendOrderInput): WindowsPetRuntimeConfig {
+  const resolvedPets = resolveBackendOrderPetsForDuo(order.packageType, order.pets);
   const toys = Array.isArray(order.toys) ? order.toys : [];
   const expandedToys = toys.includes('pacote_completo')
     ? ['bolinha', 'ratinho', 'borboleta']
@@ -139,10 +144,10 @@ export function buildPetRuntimeConfig(order: BackendOrderInput): WindowsPetRunti
     version: '9.4-HD-Native-60FPS-UniversalSpecies',
     orderNumber: order.orderNumber || 'ORDER',
     packageType: order.packageType === 'duo' ? 'duo' : 'individual',
-    duoMode: order.packageType === 'duo' && order.pets.length > 1,
+    duoMode: order.packageType === 'duo' && resolvedPets.length > 1,
     fps: 60,
     canvasSize: { width: frameW, height: frameH },
-    pets: order.pets.map((pet, idx) => {
+    pets: resolvedPets.map((pet, idx) => {
       const rawPersonality = pet.personality || 'carinhoso';
       const normalizedPersonality = normalizeWindowsPersonality(rawPersonality);
       const petVisualTraits =
@@ -4672,13 +4677,15 @@ if __name__ == "__main__":
 }
 
 export function buildLaunchersAndReadme(order: BackendOrderInput) {
-  const mainPet = order.pets[0]?.name || 'PixelPet';
-  const secondPet = order.packageType === 'duo' && order.pets[1] ? order.pets[1].name : null;
+  const resolvedPets = resolveBackendOrderPetsForDuo(order.packageType, order.pets);
+  const mainPet = resolvedPets[0]?.name || 'PixelPet';
+  const secondPet = order.packageType === 'duo' && resolvedPets[1] ? resolvedPets[1].name : null;
   const displayNames = secondPet ? `${mainPet} & ${secondPet}` : mainPet;
   const safeBatchDisplayNames = escapeBatchText(displayNames);
   const folderSlug = buildPetSlug(displayNames, 36);
   const orderNumber = order.orderNumber || 'ORDER';
-  const personality = normalizeWindowsPersonality(order.pets[0]?.personality || 'carinhoso');
+  const safeOrderSlug = orderNumber.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 24) || 'ORDER';
+  const personality = normalizeWindowsPersonality(resolvedPets[0]?.personality || 'carinhoso');
 
   const openBat = toWindowsCrlf(`@echo off
 start "" wscript.exe //nologo "%~dp0iniciar-silencioso.vbs"
@@ -4715,7 +4722,7 @@ Pedido: ${orderNumber} | Perfil: ${personality}
 ============================================================
 
 COMO INICIAR NO WINDOWS (10 / 11):
-1. Extraia TODOS os arquivos deste ZIP para uma pasta fixa (ex.: Documentos\\PixelPet-${folderSlug}).
+1. Extraia TODOS os arquivos deste ZIP para uma pasta fixa (ex.: Documentos\\PixelPet-${folderSlug}-${safeOrderSlug}).
 2. Clique duas vezes em "Abrir-Pet.bat" (ou diretamente em "iniciar-silencioso.vbs").
    O pet abre sem janela preta, direto sobre a barra de tarefas!
 3. Nenhuma instalação de Node.js, Electron, Python ou internet é necessária.

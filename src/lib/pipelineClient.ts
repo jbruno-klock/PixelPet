@@ -51,6 +51,7 @@ export interface CroppedSheetApiResponse {
 
 export interface AnalyzePipelineCache {
   characterSheet: string;
+  secondaryCharacterSheet?: string;
   palette1: PetPalette;
   palette2: PetPalette;
   secondaryPalette?: PetPalette;
@@ -62,8 +63,17 @@ export interface AnalyzePipelineCache {
   speciesProfile2?: SpeciesProfile;
 }
 
+export interface PipelinePhotoInput {
+  mimeType: string;
+  base64: string;
+}
+
 export const ANCHOR_MAX_WIDTH = 768;
 export const ANCHOR_JPEG_QUALITY = 0.82;
+export const ANALYSIS_PHOTO_MAX_DIMENSION = 768;
+export const ANALYSIS_PHOTO_JPEG_QUALITY = 0.8;
+export const PIPELINE_AUTO_RETRY_MAX = 2;
+export const PIPELINE_AUTO_RETRY_DELAY_MS = 2000;
 export const NEUTRAL_ANCHOR_HEX = '#EFEFEF';
 
 export interface PetPipelineSheetCache {
@@ -229,6 +239,211 @@ export async function compressAnchorSheetToJpeg(
   });
 }
 
+/**
+ * Resizes a customer pet photo in the browser via HTML5 Canvas to at most 768px
+ * on its longest edge and converts it to JPEG quality 0.80 before multimodal analysis
+ * (preventing oversized base64 payloads and HTTP 503 timeouts, especially in Duo orders).
+ * Preserves all natural photo colors (does NOT strip green backgrounds like grass).
+ */
+export async function compressPhotoForAnalysisToJpeg(
+  photo: PipelinePhotoInput,
+  maxDimension = ANALYSIS_PHOTO_MAX_DIMENSION,
+  quality = ANALYSIS_PHOTO_JPEG_QUALITY
+): Promise<PipelinePhotoInput> {
+  const cleanBase64 = String(photo?.base64 || '')
+    .replace(/^data:image\/[a-zA-Z0-9.+-]+;base64,/, '')
+    .trim();
+  const safeMime = photo?.mimeType || 'image/jpeg';
+  if (!cleanBase64) {
+    return { mimeType: safeMime, base64: '' };
+  }
+  const originalDataUrl = `data:${safeMime};base64,${cleanBase64}`;
+
+  if (typeof document === 'undefined' || typeof Image === 'undefined') {
+    return {
+      mimeType: safeMime,
+      base64: cleanBase64,
+    };
+  }
+
+  return new Promise<PipelinePhotoInput>((resolve) => {
+    const img = new Image();
+    img.onload = () => {
+      try {
+        const target = computeConstrainedDimensions(
+          img.naturalWidth || img.width,
+          img.naturalHeight || img.height,
+          maxDimension
+        );
+        const canvas = document.createElement('canvas');
+        canvas.width = target.width;
+        canvas.height = target.height;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          resolve({ mimeType: safeMime, base64: cleanBase64 });
+          return;
+        }
+        ctx.fillStyle = '#FFFFFF';
+        ctx.fillRect(0, 0, target.width, target.height);
+        ctx.drawImage(img, 0, 0, target.width, target.height);
+
+        const clampedQuality = Math.min(0.95, Math.max(0.5, quality));
+        const jpegDataUrl = canvas.toDataURL('image/jpeg', clampedQuality);
+        const match = /^data:image\/jpeg;base64,(.+)$/.exec(jpegDataUrl);
+        if (!match || !match[1]) {
+          resolve({ mimeType: safeMime, base64: cleanBase64 });
+          return;
+        }
+        resolve({
+          mimeType: 'image/jpeg',
+          base64: match[1],
+        });
+      } catch {
+        resolve({ mimeType: safeMime, base64: cleanBase64 });
+      }
+    };
+    img.onerror = () => {
+      resolve({ mimeType: safeMime, base64: cleanBase64 });
+    };
+    img.src = originalDataUrl;
+  });
+}
+
+export async function compressPhotosForAnalysis(
+  photos: PipelinePhotoInput[],
+  maxDimension = ANALYSIS_PHOTO_MAX_DIMENSION,
+  quality = ANALYSIS_PHOTO_JPEG_QUALITY
+): Promise<PipelinePhotoInput[]> {
+  if (!Array.isArray(photos) || photos.length === 0) return [];
+  return Promise.all(
+    photos.map((photo) => compressPhotoForAnalysisToJpeg(photo, maxDimension, quality))
+  );
+}
+
+/**
+ * Splits a combined duo pet name like "Ab & Bc", "Ab + Bc", "Ab e Bc", or "Ab / Bc"
+ * into two clean individual names [pet1Name, pet2Name].
+ */
+export function splitDuoCombinedName(rawName: string): [string, string] | null {
+  const cleaned = String(rawName || '').trim();
+  if (!cleaned) return null;
+  const separators = [/\s*&\s*/, /\s*\+\s*/, /\s*\/\s*/, /\s+e\s+/i, /\s*,\s*/];
+  for (const sep of separators) {
+    const parts = cleaned
+      .split(sep)
+      .map((part) => part.trim())
+      .filter((part) => part.length > 0);
+    if (parts.length >= 2) {
+      return [parts[0].slice(0, 60), parts.slice(1).join(' ').slice(0, 60)];
+    }
+  }
+  return null;
+}
+
+/**
+ * Ensures Pacote Dupla orders ALWAYS have 2 cleanly separated pet profiles (Pet 1 & Pet 2),
+ * splitting combined names like "Ab & Bc" when only 1 pet entry was supplied while preserving
+ * explicit individual Pet 1 & Pet 2 fields untouched.
+ */
+export function resolveOrderPetsForPipeline<
+  T extends {
+    name: string;
+    photoCount?: number;
+  },
+>(packageType: 'individual' | 'duo', pets: T[]): T[] {
+  if (!Array.isArray(pets) || pets.length === 0) return [];
+  if (packageType !== 'duo') {
+    return [{ ...pets[0], name: (pets[0].name || 'PixelPet').trim() || 'PixelPet' }];
+  }
+
+  const first = pets[0];
+  const second = pets[1];
+  const firstName = (first?.name || '').trim();
+  const secondName = (second?.name || '').trim();
+
+  if (second && secondName) {
+    // If Pet 1 accidentally kept a combined "Ab & Bc" label that ends with secondName, strip the duplicate suffix
+    const splitFirst = splitDuoCombinedName(firstName);
+    const normalizedFirstName =
+      splitFirst && splitFirst[1].toLowerCase() === secondName.toLowerCase()
+        ? splitFirst[0]
+        : firstName || 'Pet 1';
+    return [
+      { ...first, name: normalizedFirstName },
+      { ...second, name: secondName },
+    ];
+  }
+
+  const split = splitDuoCombinedName(firstName);
+  const resolvedPet1Name = split ? split[0] : firstName || 'Pet 1';
+  const resolvedPet2Name = split ? split[1] : `${resolvedPet1Name} 2`;
+  const totalPhotos = Math.max(0, Number(first?.photoCount || 0));
+  const halfPhotos = totalPhotos >= 2 ? Math.ceil(totalPhotos / 2) : totalPhotos;
+
+  const pet1Resolved: T = {
+    ...first,
+    name: resolvedPet1Name,
+    ...(typeof first.photoCount === 'number' ? { photoCount: halfPhotos } : {}),
+  };
+  const pet2Resolved: T = second
+    ? {
+        ...second,
+        name: resolvedPet2Name,
+      }
+    : {
+        ...first,
+        name: resolvedPet2Name,
+        ...(typeof first.photoCount === 'number'
+          ? { photoCount: Math.max(1, totalPhotos - halfPhotos) }
+          : {}),
+      };
+
+  return [pet1Resolved, pet2Resolved];
+}
+
+/**
+ * Splits compressed order photos cleanly between Pet 1 and Pet 2 for separate sequential
+ * sprite generation so Pet 2 uses its own reference photos rather than Pet 1's photo.
+ */
+export function splitPhotosForDuoPets(
+  photos: PipelinePhotoInput[],
+  pet1PhotoCount?: number,
+  pet2PhotoCount?: number,
+  isDuo = false
+): { pet1Photos: PipelinePhotoInput[]; pet2Photos: PipelinePhotoInput[] } {
+  if (!Array.isArray(photos) || photos.length === 0) {
+    return { pet1Photos: [], pet2Photos: [] };
+  }
+  if (!isDuo) {
+    return { pet1Photos: photos, pet2Photos: [] };
+  }
+  if (photos.length === 1) {
+    return { pet1Photos: photos, pet2Photos: photos };
+  }
+
+  const c1 =
+    typeof pet1PhotoCount === 'number' && pet1PhotoCount > 0 ? Math.floor(pet1PhotoCount) : 0;
+  const c2 =
+    typeof pet2PhotoCount === 'number' && pet2PhotoCount > 0 ? Math.floor(pet2PhotoCount) : 0;
+
+  if (c1 > 0 && c1 < photos.length) {
+    const pet1Photos = photos.slice(0, c1);
+    const rest = photos.slice(c1, c2 > 0 ? c1 + c2 : undefined);
+    return {
+      pet1Photos,
+      pet2Photos: rest.length > 0 ? rest : photos.slice(c1),
+    };
+  }
+
+  const splitIdx = Math.ceil(photos.length / 2);
+  const pet1Photos = photos.slice(0, splitIdx);
+  const pet2Photos = photos.slice(splitIdx);
+  return {
+    pet1Photos: pet1Photos.length > 0 ? pet1Photos : photos,
+    pet2Photos: pet2Photos.length > 0 ? pet2Photos : photos,
+  };
+}
+
 export function isRetryableSheetStatus(status: number): boolean {
   return status === 503 || status === 504;
 }
@@ -252,17 +467,17 @@ function defaultSleep(ms: number): Promise<void> {
 }
 
 /**
- * Executes a single pipeline HTTP step and automatically performs 1 extra retry
- * ONLY when the server responds with HTTP 503 or HTTP 504, preserving all earlier
- * completed sheets in memory without restarting the pipeline.
+ * Executes a single pipeline HTTP step and automatically performs up to 2 extra retries
+ * (2-second interval by default) when the server responds with HTTP 503 or HTTP 504,
+ * preserving all earlier completed steps/sheets in memory without restarting the pipeline.
  */
 export async function fetchPipelineJsonWithAutoRetry<T>(
   options: FetchPipelineStepOptions
 ): Promise<T> {
   const fetchImpl = options.fetchFn ?? fetch;
   const sleepImpl = options.sleepFn ?? defaultSleep;
-  const maxAutoRetries = Math.max(0, options.maxAutoRetries ?? 1);
-  const retryDelayMs = Math.max(0, options.retryDelayMs ?? 1500);
+  const maxAutoRetries = Math.max(0, options.maxAutoRetries ?? PIPELINE_AUTO_RETRY_MAX);
+  const retryDelayMs = Math.max(0, options.retryDelayMs ?? PIPELINE_AUTO_RETRY_DELAY_MS);
   const serializedBody = JSON.stringify(options.body);
 
   for (let attempt = 0; attempt <= maxAutoRetries; attempt++) {

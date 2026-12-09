@@ -629,3 +629,56 @@ export function parseRequestBody(body: unknown): Record<string, unknown> {
   }
   return {};
 }
+
+export function splitDuoCombinedName(rawName: string): [string, string] | null {
+  const cleaned = String(rawName || '').trim();
+  if (!cleaned) return null;
+  const separators = [/\s*&\s*/, /\s*\+\s*/, /\s*\/\s*/, /\s+e\s+/i, /\s*,\s*/];
+  for (const sep of separators) {
+    const parts = cleaned
+      .split(sep)
+      .map((part) => part.trim())
+      .filter((part) => part.length > 0);
+    if (parts.length >= 2) {
+      return [parts[0].slice(0, 60), parts.slice(1).join(' ').slice(0, 60)];
+    }
+  }
+  return null;
+}
+
+export function resolveBackendOrderPetsForDuo<T extends { name: string }>(
+  packageType: 'individual' | 'duo' | undefined,
+  pets: T[]
+): T[] {
+  if (!Array.isArray(pets) || pets.length === 0) return [];
+  if (packageType !== 'duo') {
+    return [{ ...pets[0], name: (pets[0].name || 'PixelPet').trim() || 'PixelPet' }];
+  }
+
+  const first = pets[0];
+  const second = pets[1];
+  const firstName = (first?.name || '').trim();
+  const secondName = (second?.name || '').trim();
+
+  if (second && secondName) {
+    const splitFirst = splitDuoCombinedName(firstName);
+    const normalizedFirstName =
+      splitFirst && splitFirst[1].toLowerCase() === secondName.toLowerCase()
+        ? splitFirst[0]
+        : firstName || 'Pet 1';
+    return [
+      { ...first, name: normalizedFirstName },
+      { ...second, name: secondName },
+    ];
+  }
+
+  const split = splitDuoCombinedName(firstName);
+  const resolvedPet1Name = split ? split[0] : firstName || 'Pet 1';
+  const resolvedPet2Name = split ? split[1] : `${resolvedPet1Name} 2`;
+
+  return [
+    { ...first, name: resolvedPet1Name },
+    second ? { ...second, name: resolvedPet2Name } : { ...first, name: resolvedPet2Name },
+  ];
+}
+

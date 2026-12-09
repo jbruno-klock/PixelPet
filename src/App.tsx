@@ -24,15 +24,23 @@ import {
 import { calculateOrderPricing } from './lib/pricing';
 import { parseApiJsonResponse } from './lib/httpResponse';
 import {
+  ANALYSIS_PHOTO_JPEG_QUALITY,
+  ANALYSIS_PHOTO_MAX_DIMENSION,
   ANCHOR_JPEG_QUALITY,
   ANCHOR_MAX_WIDTH,
+  PIPELINE_AUTO_RETRY_DELAY_MS,
+  PIPELINE_AUTO_RETRY_MAX,
   compressAnchorSheetToJpeg,
+  compressPhotosForAnalysis,
   createEmptyOrderCheckpoint,
   fetchPipelineJsonWithAutoRetry,
+  resolveOrderPetsForPipeline,
+  splitPhotosForDuoPets,
   type CroppedSheetApiResponse,
   type GeneratedRawSheetAsset,
   type PetPipelineSheetCache,
   type PipelineOrderCheckpoint,
+  type PipelinePhotoInput,
 } from './lib/pipelineClient';
 import { loadOrderPreviewAnchors, saveOrderPreviewAnchors } from './lib/previewQuota';
 import { isSupabaseConfigured, supabaseConfigError } from './lib/supabaseClient';
@@ -203,6 +211,8 @@ function buildOrderFromStatusResponse(
     });
   }
 
+  const normalizedPets = resolveOrderPetsForPipeline(isDuo ? 'duo' : 'individual', pets);
+
   const totalPrice = Number(data.totalPrice ?? 0);
   const paymentStatus = normalizeClientPaymentStatus(data.paymentStatus);
   const shortCode = orderId.slice(-6).toUpperCase();
@@ -215,7 +225,7 @@ function buildOrderFromStatusResponse(
     customerName: summary.customerName || 'Cliente',
     customerEmail: summary.customerEmail || '',
     packageType: isDuo ? 'duo' : 'individual',
-    pets,
+    pets: normalizedPets,
     toys: [],
     paymentMethod:
       data.paymentMethod === 'coupon_free'
@@ -405,11 +415,39 @@ function PixelPetApp() {
         accessToken: order.accessToken || '',
       };
 
-      const effectivePhotos =
+      const rawPhotos =
         photos.length > 0 ? photos : orderPhotosRef.current.get(order.id) || [];
-      if (photos.length > 0) {
-        orderPhotosRef.current.set(order.id, photos);
+      const resolvedPets = resolveOrderPetsForPipeline(order.packageType, order.pets);
+      const isDuoOrder = order.packageType === 'duo' && resolvedPets.length >= 2;
+      if (
+        isDuoOrder &&
+        (order.pets.length !== resolvedPets.length ||
+          order.pets[0]?.name !== resolvedPets[0]?.name ||
+          order.pets[1]?.name !== resolvedPets[1]?.name)
+      ) {
+        patchLocal({ pets: resolvedPets });
       }
+
+      // Comprimir todas as fotos via HTML5 Canvas (máx. 768px no maior lado, JPEG 0.80)
+      // antes da análise multimodal e geração das folhas para evitar HTTP 503 (especialmente na Dupla)
+      const effectivePhotos: PipelinePhotoInput[] =
+        rawPhotos.length > 0
+          ? await compressPhotosForAnalysis(
+              rawPhotos,
+              ANALYSIS_PHOTO_MAX_DIMENSION,
+              ANALYSIS_PHOTO_JPEG_QUALITY
+            )
+          : [];
+      if (effectivePhotos.length > 0) {
+        orderPhotosRef.current.set(order.id, effectivePhotos);
+      }
+
+      const { pet1Photos, pet2Photos } = splitPhotosForDuoPets(
+        effectivePhotos,
+        resolvedPets[0]?.photoCount,
+        resolvedPets[1]?.photoCount,
+        isDuoOrder
+      );
 
       type GenerateSheetApiResponse = {
         sheet: SpriteSheetKind;
@@ -472,6 +510,7 @@ function PixelPetApp() {
         sheet: SpriteSheetKind;
         pet: PetConfigInput;
         petLabel: string;
+        petPhotos: PipelinePhotoInput[];
         characterSheet: string;
         palette: PetPalette;
         visualTraits: string[];
@@ -502,7 +541,7 @@ function PixelPetApp() {
               ? { customActions: params.customActions }
               : {}),
             speciesProfile: params.speciesProfile,
-            photos: params.sheet === 'primary' ? effectivePhotos : effectivePhotos.slice(0, 1),
+            photos: params.sheet === 'primary' ? params.petPhotos : params.petPhotos.slice(0, 1),
             ...(params.anchorBase64
               ? {
                   anchorSheetBase64: params.anchorBase64,
@@ -517,11 +556,11 @@ function PixelPetApp() {
               : {}),
           },
           fallbackError: `Falha ao gerar ${sheetNumberLabel(params.sheet)} de ${params.petLabel}.`,
-          maxAutoRetries: 1,
-          retryDelayMs: 1500,
-          onRetry: (_attempt, statusCode) => {
+          maxAutoRetries: PIPELINE_AUTO_RETRY_MAX,
+          retryDelayMs: PIPELINE_AUTO_RETRY_DELAY_MS,
+          onRetry: (attempt, statusCode) => {
             patchLocal({
-              pipelineStatusMessage: `${sheetNumberLabel(params.sheet)} de ${params.petLabel} demorou mais que o esperado (HTTP ${statusCode}). Tentando novamente apenas esta folha sem refazer as anteriores...`,
+              pipelineStatusMessage: `${sheetNumberLabel(params.sheet)} de ${params.petLabel} demorou mais que o esperado (HTTP ${statusCode}). Tentativa extra ${attempt}/${PIPELINE_AUTO_RETRY_MAX} em 2s sem refazer as folhas anteriores...`,
             });
           },
         });
@@ -577,11 +616,11 @@ function PixelPetApp() {
               params.sheet !== 'primary' ? params.referenceColorStats : undefined,
           },
           fallbackError: `Falha ao recortar ${sheetNumberLabel(params.sheet)} de ${params.petLabel}.`,
-          maxAutoRetries: 1,
-          retryDelayMs: 1000,
-          onRetry: (_attempt, statusCode) => {
+          maxAutoRetries: PIPELINE_AUTO_RETRY_MAX,
+          retryDelayMs: PIPELINE_AUTO_RETRY_DELAY_MS,
+          onRetry: (attempt, statusCode) => {
             patchLocal({
-              pipelineStatusMessage: `Recorte de ${sheetNumberLabel(params.sheet)} de ${params.petLabel} instável (HTTP ${statusCode}). Tentando novamente apenas o recorte...`,
+              pipelineStatusMessage: `Recorte de ${sheetNumberLabel(params.sheet)} de ${params.petLabel} instável (HTTP ${statusCode}). Tentativa extra ${attempt}/${PIPELINE_AUTO_RETRY_MAX} em 2s...`,
             });
           },
         });
@@ -623,6 +662,7 @@ function PixelPetApp() {
       const runPetGenerationAndCrop = async (params: {
         petIndex: 1 | 2;
         pet: PetConfigInput;
+        petPhotos: PipelinePhotoInput[];
         characterSheet: string;
         palette: PetPalette;
         visualTraits: string[];
@@ -631,8 +671,30 @@ function PixelPetApp() {
         sheetCache: PetPipelineSheetCache;
         isLastPetInOrder: boolean;
       }) => {
-        const petLabel =
-          params.petIndex === 1 ? params.pet.name : `${params.pet.name} (Pet 2)`;
+        const petLabel = isDuoOrder
+          ? `${params.pet.name} (Pet ${params.petIndex}/2)`
+          : params.pet.name;
+
+        const stepForPhase = (phase: 'sheet1' | 'crop1' | 'sheet2' | 'sheet3' | 'crop23'): number => {
+          if (!isDuoOrder) {
+            if (phase === 'sheet1' || phase === 'crop1') return 2;
+            if (phase === 'sheet2') return 3;
+            return 4;
+          }
+          // Pacote Dupla: distribui o progresso etapa por etapa entre Pet 1 (steps 1.5..3.0) e Pet 2 (steps 3.3..4.7)
+          if (params.petIndex === 1) {
+            if (phase === 'sheet1') return 1.5;
+            if (phase === 'crop1') return 2;
+            if (phase === 'sheet2') return 2.4;
+            if (phase === 'sheet3') return 2.7;
+            return 3;
+          }
+          if (phase === 'sheet1') return 3.3;
+          if (phase === 'crop1') return 3.6;
+          if (phase === 'sheet2') return 4;
+          if (phase === 'sheet3') return 4.3;
+          return 4.7;
+        };
 
         const syncCroppedProgress = () => {
           const pet1SoFar = collectOrderedSprites(checkpoint.pet1);
@@ -660,7 +722,7 @@ function PixelPetApp() {
         // 2) Gerar SOMENTE a Folha 1 (âncora visual)
         patchLocal({
           status: 'generating',
-          pipelineStep: params.petIndex === 1 ? 2 : 4,
+          pipelineStep: stepForPhase('sheet1'),
           pipelineStatusMessage: `Gerando Folha 1/3 HD de ${petLabel} (12 poses base + âncora visual)...`,
         });
         if (isCloud && params.petIndex === 1) {
@@ -701,6 +763,7 @@ function PixelPetApp() {
           sheet: 'primary',
           pet: params.pet,
           petLabel,
+          petPhotos: params.petPhotos,
           characterSheet: params.characterSheet,
           palette: params.palette,
           visualTraits: params.visualTraits,
@@ -715,7 +778,7 @@ function PixelPetApp() {
         //     - estatísticas RGB de referência (colorStats) para equalização das Folhas 2 e 3
         patchLocal({
           status: 'cleaning',
-          pipelineStep: params.petIndex === 1 ? 2 : 4,
+          pipelineStep: stepForPhase('crop1'),
           pipelineStatusMessage: `Recortando Folha 1/3 de ${petLabel} e preparando âncora neutra sem fundo verde...`,
         });
         await cropSingleSheet({
@@ -745,7 +808,7 @@ function PixelPetApp() {
         // 3) Gerar SOMENTE a Folha 2 usando a Folha 1 limpa sobre fundo neutro #EFEFEF como âncora
         patchLocal({
           status: 'cleaning',
-          pipelineStep: params.petIndex === 1 ? 3 : 4,
+          pipelineStep: stepForPhase('sheet2'),
           pipelineStatusMessage: `Gerando Folha 2/3 de ${petLabel} ancorada na Folha 1 (corrida, sono e física)...`,
         });
         if (isCloud && params.petIndex === 1) {
@@ -756,6 +819,7 @@ function PixelPetApp() {
           sheet: 'secondary',
           pet: params.pet,
           petLabel,
+          petPhotos: params.petPhotos,
           characterSheet: params.characterSheet,
           palette: params.palette,
           visualTraits: params.visualTraits,
@@ -768,7 +832,7 @@ function PixelPetApp() {
         // 4) Gerar SOMENTE a Folha 3 usando a Folha 1 limpa sobre fundo neutro #EFEFEF como âncora
         patchLocal({
           status: 'packaging',
-          pipelineStep: 4,
+          pipelineStep: stepForPhase('sheet3'),
           pipelineStatusMessage:
             params.customActions.length > 0
               ? `Gerando Folha 3/3 de ${petLabel} com ${params.customActions.length} truque(s) exclusivo(s) do pedido...`
@@ -782,6 +846,7 @@ function PixelPetApp() {
           sheet: 'tertiary',
           pet: params.pet,
           petLabel,
+          petPhotos: params.petPhotos,
           characterSheet: params.characterSheet,
           palette: params.palette,
           visualTraits: params.visualTraits,
@@ -803,7 +868,7 @@ function PixelPetApp() {
           const isFinalOrderSheet = params.isLastPetInOrder && idx === sheetsToCrop.length - 1;
           patchLocal({
             status: 'packaging',
-            pipelineStep: 4,
+            pipelineStep: stepForPhase('crop23'),
             pipelineStatusMessage: `Recortando ${sheetNumberLabel(item.sheet)} de ${petLabel} com despill anti-verde e equalização de cor...`,
           });
 
@@ -824,12 +889,14 @@ function PixelPetApp() {
       };
 
       try {
-        // Etapa 1: Análise multimodal das fotos + paleta fiel (1 chamada isolada)
+        // Etapa 1: Análise multimodal das fotos comprimidas (<=768px JPEG 0.80) + paleta fiel
         if (!checkpoint.analysis) {
           patchLocal({
             status: 'analyzing',
             pipelineStep: 1,
-            pipelineStatusMessage: 'Analisando fotos e extraindo paleta de cores fiel do pet...',
+            pipelineStatusMessage: isDuoOrder
+              ? `Analisando fotos otimizadas de ${resolvedPets[0].name} e ${resolvedPets[1].name} (Pacote Dupla)...`
+              : 'Analisando fotos e extraindo paleta de cores fiel do pet...',
             errorMessage: undefined,
           });
           if (isCloud) {
@@ -838,6 +905,7 @@ function PixelPetApp() {
 
           const analyzeBody = await fetchPipelineJsonWithAutoRetry<{
             characterSheet?: string;
+            secondaryCharacterSheet?: string;
             palette?: PetPalette;
             secondaryPalette?: PetPalette;
             visualTraits?: string[];
@@ -853,16 +921,16 @@ function PixelPetApp() {
             body: {
               ...orderAuthPayload,
               packageType: order.packageType,
-              pets: order.pets,
+              pets: resolvedPets,
               toys: order.toys,
               photos: effectivePhotos,
             },
             fallbackError: 'Falha na análise das fotos pela IA.',
-            maxAutoRetries: 1,
-            retryDelayMs: 1500,
-            onRetry: (_attempt, statusCode) => {
+            maxAutoRetries: PIPELINE_AUTO_RETRY_MAX,
+            retryDelayMs: PIPELINE_AUTO_RETRY_DELAY_MS,
+            onRetry: (attempt, statusCode) => {
               patchLocal({
-                pipelineStatusMessage: `Análise multimodal demorou mais que o esperado (HTTP ${statusCode}). Tentando novamente...`,
+                pipelineStatusMessage: `Análise multimodal demorou mais que o esperado (HTTP ${statusCode}). Tentativa extra ${attempt}/${PIPELINE_AUTO_RETRY_MAX} em 2s...`,
               });
             },
           });
@@ -873,6 +941,7 @@ function PixelPetApp() {
 
           checkpoint.analysis = {
             characterSheet: analyzeBody.characterSheet || '',
+            secondaryCharacterSheet: analyzeBody.secondaryCharacterSheet || undefined,
             palette1: analyzeBody.palette,
             palette2: analyzeBody.secondaryPalette || SECONDARY_DUO_PALETTE,
             secondaryPalette: analyzeBody.secondaryPalette,
@@ -903,11 +972,12 @@ function PixelPetApp() {
           secondarySpeciesProfile: analysis.speciesProfile2,
         });
 
-        const hasSecondPet = order.packageType === 'duo' && Boolean(order.pets[1]);
+        const hasSecondPet = isDuoOrder && Boolean(resolvedPets[1]);
 
         await runPetGenerationAndCrop({
           petIndex: 1,
-          pet: order.pets[0],
+          pet: resolvedPets[0],
+          petPhotos: pet1Photos,
           characterSheet: analysis.characterSheet,
           palette: analysis.palette1,
           visualTraits: analysis.visualTraits1,
@@ -917,11 +987,12 @@ function PixelPetApp() {
           isLastPetInOrder: !hasSecondPet,
         });
 
-        if (hasSecondPet && order.pets[1]) {
+        if (hasSecondPet && resolvedPets[1]) {
           await runPetGenerationAndCrop({
             petIndex: 2,
-            pet: order.pets[1],
-            characterSheet: analysis.characterSheet,
+            pet: resolvedPets[1],
+            petPhotos: pet2Photos,
+            characterSheet: analysis.secondaryCharacterSheet || analysis.characterSheet,
             palette: analysis.palette2,
             visualTraits: analysis.visualTraits2,
             customActions: analysis.customActions2,
