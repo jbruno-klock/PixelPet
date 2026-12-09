@@ -101,19 +101,19 @@ function buildPrimaryPoses(speciesProfile?: SpeciesProfile): SheetPoseSpec[] {
     { name: 'sit_front', promptHint: 'resting/sitting calmly facing slightly toward viewer, warm adorable smile' },
     {
       name: 'walk1',
-      promptHint: `continuous side-profile walking cycle facing right (NEVER standing still or sitting) — phase 1: left stride extended forward, right hind paw pushing off${walkHint}`,
+      promptHint: `complete 4-paw diagonal gait side-profile walking cycle facing right (ALL 4 front and hind paws actively moving, STRICTLY FORBIDDEN to keep hind legs static or copied from sitting/standing) — phase 1: left front paw extended forward and right hind paw pushing off backward, while right front paw and left hind paw cross under the torso${walkHint}`,
     },
     {
       name: 'walk2',
-      promptHint: `continuous side-profile walking cycle facing right (NEVER standing still or sitting) — phase 2: mid-stride passing weight with slight torso lift${walkHint}`,
+      promptHint: `complete 4-paw diagonal gait side-profile walking cycle facing right (ALL 4 front and hind paws actively moving, STRICTLY FORBIDDEN to keep hind legs static or copied from sitting/standing) — phase 2: left front paw planted on the ground bearing weight and left hind paw advancing flexed forward, with slight hip lift and natural tail sway${walkHint}`,
     },
     {
       name: 'walk3',
-      promptHint: `continuous side-profile walking cycle facing right (NEVER standing still or sitting) — phase 3: right stride extended forward, left hind paw pushing off${walkHint}`,
+      promptHint: `complete 4-paw diagonal gait side-profile walking cycle facing right (ALL 4 front and hind paws actively moving, STRICTLY FORBIDDEN to keep hind legs static or copied from sitting/standing) — phase 3: right front paw extended forward and left hind paw pushing off backward, with opposite front and hind paws passing under the torso${walkHint}`,
     },
     {
       name: 'walk4',
-      promptHint: `continuous side-profile walking cycle facing right (NEVER standing still or sitting) — phase 4: fluid recovery transition with lifted paw preparing next stride${walkHint}`,
+      promptHint: `complete 4-paw diagonal gait side-profile walking cycle facing right (ALL 4 front and hind paws actively moving, STRICTLY FORBIDDEN to keep hind legs static or copied from sitting/standing) — phase 4: right front paw planted on the ground bearing weight and right hind paw advancing flexed forward, completing the fluid stride${walkHint}`,
     },
     { name: 'happy1', promptHint: `happy joyful pose facing right, cheerful squinted smiling eyes${happyHint}` },
     { name: 'happy2', promptHint: `excited happy bounce pose, beaming expression${happyHint}` },
@@ -548,7 +548,7 @@ APPROVED PIXEL ART PREVIEW ANCHOR (CRITICAL — 100% VISUAL CONSISTENCY):
 
   const walkCycleRule =
     profile.locomotionType === 'quadruped' || profile.locomotionType === 'hopper'
-      ? '\n- STRICT LOCOMOTION CYCLE RULE: ALL four walk poses (walk1, walk2, walk3, walk4) MUST be distinct continuous side-profile walking phases in active motion — NEVER draw the pet standing still or sitting in any walk1..walk4 frame.'
+      ? '\n- STRICT 4-PAW DIAGONAL WALK CYCLE RULE: ALL four walk poses (walk1, walk2, walk3, walk4) MUST form a complete side-profile diagonal gait where ALL FOUR PAWS (both front AND hind legs) clearly change position in every single frame — STRICTLY FORBIDDEN to keep hind legs static or copied from a sitting/standing pose.'
       : '';
 
   return `Create the ${grid.title} (exact ${grid.cols} columns x ${grid.rows} rows = ${grid.poses.length} widely separated sprites) for a custom Windows Desktop Pet based faithfully on the attached reference image(s).

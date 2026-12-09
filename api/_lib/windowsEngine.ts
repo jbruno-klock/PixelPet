@@ -1092,7 +1092,14 @@ ${speciesProfileInitCode}
         internal float Vy; // px/sec
         internal bool FacingLeft;
         private float wavePhase;
+        private float horizWavePhase;
         private float butterflyBaseY;
+        private float highBaseHeight = 120.0f;
+        private float currentHeightAboveBar = 120.0f;
+        private float swoopCycleTimer = 0f;
+        private float swoopActiveTimer = 0f;
+        private float swoopTargetHeight = 42.0f;
+        private float swatEscapeTimer = 0f;
         private float animTimer;
         private int animFrame;
         private float panicCooldownSec;
@@ -1160,14 +1167,42 @@ ${speciesProfileInitCode}
             get { return preyW; }
         }
 
+        internal int PreyHeight {
+            get { return preyH; }
+        }
+
+        internal void OnSwatted(int dir) {
+            float pushDir = (dir < 0) ? -1.0f : 1.0f;
+            if (PreyKind == "butterfly") {
+                Vx = pushDir * 310.0f;
+                FacingLeft = (Vx < 0);
+                swoopActiveTimer = 0f;
+                swoopCycleTimer = 0f;
+                highBaseHeight = 105.0f + (float)(rng.NextDouble() * 50.0f);
+                swatEscapeTimer = 0.65f;
+            } else {
+                Vx = pushDir * 420.0f;
+                Vy = -320.0f;
+                FacingLeft = (Vx < 0);
+                panicCooldownSec = 0.60f;
+            }
+        }
+
         internal void Spawn(string kind) {
             Rectangle wa = Screen.PrimaryScreen.WorkingArea;
             PreyKind = (string.Equals(kind, "butterfly", StringComparison.OrdinalIgnoreCase)) ? "butterfly" : "mouse";
             X = wa.Left + (wa.Width * 0.25f) + (float)(rng.NextDouble() * wa.Width * 0.5f);
             if (PreyKind == "butterfly") {
-                butterflyBaseY = wa.Bottom - 165;
+                highBaseHeight = 85.0f + (float)(rng.NextDouble() * 75.0f);
+                currentHeightAboveBar = highBaseHeight;
+                swoopCycleTimer = 1.6f;
+                swoopActiveTimer = 0f;
+                swoopTargetHeight = 40.0f;
+                swatEscapeTimer = 0f;
+                horizWavePhase = (float)(rng.NextDouble() * Math.PI * 2.0);
+                butterflyBaseY = wa.Bottom - preyH - currentHeightAboveBar;
                 Y = butterflyBaseY;
-                Vx = (rng.Next(2) == 0) ? 130.0f : -130.0f;
+                Vx = (rng.Next(2) == 0) ? 128.0f : -128.0f;
                 Vy = 0;
             } else {
                 Y = wa.Bottom - preyH;
@@ -1209,17 +1244,59 @@ ${speciesProfileInitCode}
 
             if (PreyKind == "butterfly") {
                 wavePhase += dt * 4.2f;
-                X += Vx * dt;
-                Y = butterflyBaseY + (float)Math.Sin(wavePhase) * 34.0f;
-                if (X < wa.Left + 80) {
-                    X = wa.Left + 80;
-                    Vx = Math.Abs(Vx);
-                } else if (X > wa.Right - preyW - 80) {
-                    X = wa.Right - preyW - 80;
-                    Vx = -Math.Abs(Vx);
+                horizWavePhase += dt * 1.65f;
+
+                if (swatEscapeTimer > 0f) {
+                    swatEscapeTimer -= dt;
+                    float targetCruise = (Vx < 0f) ? -128.0f : 128.0f;
+                    Vx += (targetCruise - Vx) * Math.Min(1.0f, dt * 3.8f);
+                } else if (Math.Abs(Vx) > 145.0f) {
+                    Vx *= (float)Math.Pow(0.25, dt);
+                } else if (Math.Abs(Vx) < 95.0f) {
+                    Vx = (FacingLeft ? -125.0f : 125.0f);
                 }
-                if (rng.Next(180) == 0) {
-                    butterflyBaseY = wa.Bottom - 125 - rng.Next(85);
+
+                // Alterna entre voo médio-alto (85-160px) e rasantes periódicos alcançáveis (30-55px a cada ~3.5s por ~1.4s)
+                if (swoopActiveTimer > 0f) {
+                    swoopActiveTimer -= dt;
+                    if (swoopActiveTimer <= 0f) {
+                        swoopActiveTimer = 0f;
+                        swoopCycleTimer = 0f;
+                        highBaseHeight = 85.0f + (float)(rng.NextDouble() * 75.0f);
+                    }
+                } else {
+                    swoopCycleTimer += dt;
+                    if (swoopCycleTimer >= 3.5f) {
+                        swoopCycleTimer = 0f;
+                        swoopActiveTimer = 1.4f;
+                        swoopTargetHeight = 30.0f + (float)(rng.NextDouble() * 25.0f);
+                    }
+                }
+
+                float desiredHeight = (swoopActiveTimer > 0f) ? swoopTargetHeight : highBaseHeight;
+                currentHeightAboveBar += (desiredHeight - currentHeightAboveBar) * Math.Min(1.0f, dt * 3.2f);
+
+                float horizWave = (float)Math.Sin(horizWavePhase) * 28.0f;
+                X += (Vx + horizWave) * dt;
+
+                float vertAmp = (swoopActiveTimer > 0f) ? 8.0f : 18.0f;
+                butterflyBaseY = wa.Bottom - preyH - currentHeightAboveBar;
+                Y = butterflyBaseY + (float)Math.Sin(wavePhase) * vertAmp;
+
+                float minY = wa.Top + 20.0f;
+                float maxY = wa.Bottom - preyH - 18.0f;
+                if (Y < minY) Y = minY;
+                if (Y > maxY) Y = maxY;
+
+                float minX = wa.Left + 80.0f;
+                float maxX = wa.Right - preyW - 80.0f;
+                if (maxX < minX) maxX = minX;
+                if (X < minX) {
+                    X = minX;
+                    Vx = Math.Abs(Vx);
+                } else if (X > maxX) {
+                    X = maxX;
+                    Vx = -Math.Abs(Vx);
                 }
                 FacingLeft = (Vx < 0);
             } else {
@@ -1350,8 +1427,12 @@ ${speciesProfileInitCode}
         private float strideAccum = 0f;
         private float stridePhase = 0f;
         private float strideBobOffsetY = 0f;
+        private string[] WalkFrames;
         private int walkCycleIdx;
         private int runCycleIdx;
+        private float butterflyJumpCooldown = 0f;
+        private float preyFlipCooldown = 0f;
+        private bool butterflySwatRewardPending = false;
 
         // Física universal por arquétipo de locomoção
         private float hopPhase = 0f;
@@ -1451,6 +1532,16 @@ ${speciesProfileInitCode}
 
             string fullFolder = Path.Combine(baseDir, profile.SpriteFolder.Replace('/', Path.DirectorySeparatorChar));
             rawSprites = SpriteBankHelper.LoadFolder(fullFolder);
+
+            // Monta WalkFrames dinamicamente apenas com os quadros walk1..walk4 realmente presentes (nunca preenche lacuna com idle1)
+            List<string> loadedWalkFrames = new List<string>();
+            string[] walkCandidates = new string[] { "walk1", "walk2", "walk3", "walk4" };
+            for (int wi = 0; wi < walkCandidates.Length; wi++) {
+                if (rawSprites.ContainsKey(walkCandidates[wi])) {
+                    loadedWalkFrames.Add(walkCandidates[wi]);
+                }
+            }
+            WalkFrames = loadedWalkFrames.ToArray();
 
             this.FormBorderStyle = FormBorderStyle.None;
             this.ShowInTaskbar = false;
@@ -2207,7 +2298,8 @@ ${speciesProfileInitCode}
                 if (isRunning) {
                     runCycleIdx = (runCycleIdx + 1) % 4;
                 } else {
-                    walkCycleIdx = (walkCycleIdx + 1) % 4;
+                    int walkLen = (WalkFrames != null && WalkFrames.Length > 0) ? WalkFrames.Length : 4;
+                    walkCycleIdx = (walkCycleIdx + 1) % walkLen;
                 }
             }
             stridePhase += (absMove / threshold) * (float)(Math.PI * 0.5);
@@ -2867,6 +2959,14 @@ ${speciesProfileInitCode}
             if (!this.Visible) return;
             animClock += dt;
             if (TagCooldownSec > 0) TagCooldownSec -= dt;
+            if (butterflyJumpCooldown > 0f) {
+                butterflyJumpCooldown -= dt;
+                if (butterflyJumpCooldown < 0f) butterflyJumpCooldown = 0f;
+            }
+            if (preyFlipCooldown > 0f) {
+                preyFlipCooldown -= dt;
+                if (preyFlipCooldown < 0f) preyFlipCooldown = 0f;
+            }
             if (ChaseBallTimer > 0f) {
                 ChaseBallTimer -= dt;
                 if (ChaseBallTimer <= 0f) {
@@ -3054,17 +3154,41 @@ ${speciesProfileInitCode}
                     Y += Vy * dt;
                     X += Vx * dt;
                 }
+                // Acerto real no ar na borboleta durante o salto
+                if ((State == "jump" || State == "spin_jump" || Vy < 0f) &&
+                    prey != null && prey.Visible && prey.PreyKind == "butterfly" && !butterflySwatRewardPending) {
+                    float petMidX = CenterX;
+                    float petMidY = Y + OverlayMarginTop + (petDrawH * 0.5f);
+                    float preyMidX = prey.X + (prey.PreyWidth * 0.5f);
+                    float preyMidY = prey.Y + (prey.PreyHeight * 0.5f);
+                    float sdx = preyMidX - petMidX;
+                    float sdy = preyMidY - petMidY;
+                    float dist = (float)Math.Sqrt(sdx * sdx + sdy * sdy);
+                    if (dist < 62.0f) {
+                        butterflySwatRewardPending = true;
+                        prey.OnSwatted(FacingLeft ? -1 : 1);
+                        SpawnFloatingParticle("\u2726", Color.FromArgb(255, 250, 204, 21), 0.75f);
+                        SpawnFloatingParticle("\u2665", Color.FromArgb(255, 244, 63, 94), 0.85f);
+                    }
+                }
                 if (Y >= floorY) {
                     Y = floorY;
                     Vy = 0;
                     Vx = 0;
                     spriteRotationDeg = 0f;
                     if (State == "fall" || State == "grab") {
+                        butterflySwatRewardPending = false;
                         OnLandedFromDrop();
                     } else if (State == "jump" || State == "flip" || State == "spin_jump") {
                         SpawnMoveParticle();
-                        State = "walk";
-                        StateTimer = 1.4f;
+                        if (butterflySwatRewardPending) {
+                            butterflySwatRewardPending = false;
+                            State = "happy";
+                            StateTimer = 0.85f;
+                        } else {
+                            State = "walk";
+                            StateTimer = 1.4f;
+                        }
                     }
                 }
             } else {
@@ -3242,34 +3366,64 @@ ${speciesProfileInitCode}
             float dx = preyCenterX - CenterX;
 
             if (prey.PreyKind == "butterfly") {
-                if (Math.Abs(dx) > 48.0f) {
-                    FacingLeft = (dx < 0);
-                    float targetVx = (dx < 0 ? -EffectiveRunSpeed * 0.8f : EffectiveRunSpeed * 0.8f);
-                    State = "run";
-                    StepGroundVelocity(targetVx, true, dt);
-                    UpdateHopCurve(dt, true, true);
-                } else {
+                float absDx = Math.Abs(dx);
+                // 1. Zona morta de direção (anti-vibração): só vira com |dx| > 28px e cooldown zerado
+                if (absDx > 28.0f && preyFlipCooldown <= 0f) {
+                    bool wantLeft = (dx < 0f);
+                    if (wantLeft != FacingLeft) {
+                        FacingLeft = wantLeft;
+                        preyFlipCooldown = 0.28f;
+                    }
+                }
+
+                // 2. Agachamento curto (0.22s) e salto limpo com cooldown de 1.65s anti-loop
+                if (State == "crouch") {
                     StepGroundVelocity(0f, false, dt);
                     UpdateHopCurve(dt, false, false);
-                    if (State != "crouch" && State != "jump" && State != "spin_jump") {
-                        State = "crouch";
-                        StateTimer = 0.36f;
-                    } else if (State == "crouch") {
-                        StateTimer -= dt;
-                        if (StateTimer <= 0f) {
-                            if (IsFlyer() && controller.FlyFreeEnabled) {
-                                TriggerFlyRoam();
-                            } else if (SpeciesProfile != null && !SpeciesProfile.CanJumpHigh) {
-                                TriggerJump();
-                            } else {
-                                Vy = -660.0f;
-                                State = (Profile.Personality == "eletrico") ? "spin_jump" : "jump";
-                                StateTimer = 0.68f;
-                                SpawnMoveParticle();
-                                SpawnFloatingParticle("\u2726", Color.FromArgb(255, 250, 204, 21), 0.55f);
-                            }
+                    StateTimer -= dt;
+                    if (StateTimer <= 0f) {
+                        if (IsFlyer() && controller.FlyFreeEnabled) {
+                            butterflyJumpCooldown = 1.65f;
+                            TriggerFlyRoam();
+                        } else if (SpeciesProfile != null && !SpeciesProfile.CanJumpHigh) {
+                            butterflyJumpCooldown = 1.65f;
+                            TriggerJump();
+                        } else {
+                            Vy = -430.0f;
+                            float pounceDir = (absDx > 6.0f) ? (dx < 0f ? -1.0f : 1.0f) : (FacingLeft ? -1.0f : 1.0f);
+                            Vx = pounceDir * Math.Min(110.0f, Math.Max(45.0f, absDx * 1.4f));
+                            butterflyJumpCooldown = 1.65f;
+                            butterflySwatRewardPending = false;
+                            State = (Profile.Personality == "eletrico") ? "spin_jump" : "jump";
+                            StateTimer = 0.65f;
+                            SpawnMoveParticle();
+                            SpawnFloatingParticle("\u2726", Color.FromArgb(255, 250, 204, 21), 0.55f);
                         }
                     }
+                    return;
+                }
+
+                // 3. Só inicia "crouch" se perto (|dx| < 65px), cooldown zerado e apoiado no chão
+                if (absDx < 65.0f && butterflyJumpCooldown <= 0f && Y >= GroundY - 2.0f) {
+                    StepGroundVelocity(0f, false, dt);
+                    UpdateHopCurve(dt, false, false);
+                    State = "crouch";
+                    StateTimer = 0.22f;
+                    return;
+                }
+
+                // 4. Durante o cooldown ou longe da borboleta, acompanha andando/correndo sem travar
+                if (absDx <= 28.0f) {
+                    StepGroundVelocity(0f, false, dt);
+                    UpdateHopCurve(dt, false, false);
+                    State = "idle";
+                } else {
+                    bool run = absDx > 130.0f;
+                    float spd = run ? (EffectiveRunSpeed * 0.85f) : EffectiveWalkSpeed;
+                    float targetVx = (dx < 0f ? -spd : spd);
+                    State = run ? "run" : "walk";
+                    StepGroundVelocity(targetVx, run, dt);
+                    UpdateHopCurve(dt, true, run);
                 }
             } else {
                 if (Profile.Personality == "eletrico" && Math.Abs(dx) > 130.0f && Math.Abs(dx) < 210.0f && State != "stalk" && rng.Next(65) == 0) {
@@ -3526,6 +3680,13 @@ ${speciesProfileInitCode}
             }
         }
 
+        private string GetCurrentWalkFrameKey() {
+            if (WalkFrames != null && WalkFrames.Length > 0) {
+                return WalkFrames[walkCycleIdx % WalkFrames.Length];
+            }
+            return "walk1";
+        }
+
         private string ResolvePoseKey() {
             int f3 = ((int)(animClock / 0.18f)) % 3 + 1;
             int f2 = ((int)(animClock / 0.28f)) % 2 + 1;
@@ -3546,8 +3707,8 @@ ${speciesProfileInitCode}
                 return "jump";
             }
             if (State == "lunge") return (StateTimer > 0.32f) ? "stretch2" : "happy2";
-            if (State == "meet_nap") return DuoNapReady ? "idle1" : string.Format("walk{0}", walkCycleIdx + 1);
-            if (State == "walk") return string.Format("walk{0}", walkCycleIdx + 1);
+            if (State == "meet_nap") return DuoNapReady ? "idle1" : GetCurrentWalkFrameKey();
+            if (State == "walk") return GetCurrentWalkFrameKey();
             if (State == "run" || State == "tag") return string.Format("run{0}", runCycleIdx + 1);
             if (State == "sprint" || State == "zoomies") {
                 return (((int)(animClock / 0.12f)) % 2 == 0) ? string.Format("run{0}", runCycleIdx + 1) : "sprint";

@@ -187,13 +187,31 @@ export function detectCellBackground(img: RgbaImage): DetectedBackground {
   return { color, mode, hex: rgbToHex(color) };
 }
 
+/**
+ * Strict vivid chroma green predicate:
+ * Only bright, saturated chroma green passes — dark, black, charcoal, or brown fur (g <= 115)
+ * is NEVER classified as background even if G is slightly higher than R or B.
+ */
+export function isChromaGreen(r: number, g: number, b: number): boolean {
+  return g > 115 && g - r > 42 && g - b > 42;
+}
+
+/**
+ * Even stricter predicate for closed interior pockets (e.g. gaps between crossed legs):
+ * Verified against the pocket's median RGB so dark/gray/brown/cream body shading is NEVER punched out.
+ */
+export function isInteriorChromaGreenPocket(medR: number, medG: number, medB: number): boolean {
+  return medG > 125 && medG - medR > 45 && medG - medB > 45;
+}
+
 function isBackgroundMatch(
   r: number,
   g: number,
   b: number,
   a: number,
   bg: DetectedBackground,
-  strict: boolean
+  strict: boolean,
+  isNaturallyGreen = false
 ): boolean {
   if (a < 24) return true;
 
@@ -204,12 +222,13 @@ function isBackgroundMatch(
   const euclidSq = dr * dr + dg * dg + db * db;
 
   if (bg.mode === 'green') {
-    // Wing-safe #00FF00 chroma key: only remove pixels where green STRONGLY dominates BOTH red and blue
-    // so translucent cyan / light-blue wings (where B is high) are never punched out.
     if (strict) {
-      return g > 140 && g - r > 54 && g - b > 54;
+      if (isNaturallyGreen) {
+        return g >= 180 && g - r >= 85 && g - b >= 85;
+      }
+      return isInteriorChromaGreenPocket(r, g, b);
     }
-    return g > 120 && g - r > 46 && g - b > 46;
+    return isChromaGreen(r, g, b);
   }
 
   if (bg.mode === 'magenta') {
@@ -234,7 +253,8 @@ function isBackgroundMatch(
  */
 export function removeGlobalSheetChroma(
   img: RgbaImage,
-  bg: DetectedBackground
+  bg: DetectedBackground,
+  isNaturallyGreen = false
 ): { rgba: Uint8Array; fgMask: Uint8Array } {
   const { width, height, data } = img;
   const total = width * height;
@@ -248,7 +268,17 @@ export function removeGlobalSheetChroma(
     const p = y * width + x;
     if (removed[p]) return;
     const idx = p << 2;
-    if (isBackgroundMatch(rgba[idx], rgba[idx + 1], rgba[idx + 2], rgba[idx + 3], bg, false)) {
+    if (
+      isBackgroundMatch(
+        rgba[idx],
+        rgba[idx + 1],
+        rgba[idx + 2],
+        rgba[idx + 3],
+        bg,
+        false,
+        isNaturallyGreen
+      )
+    ) {
       removed[p] = 1;
       queue[tail++] = p;
     }
@@ -285,7 +315,17 @@ export function removeGlobalSheetChroma(
       fgMask[p] = 0;
     } else {
       // Also exclude strict interior chroma pixels from fgMask so they don't bias island area or valley density
-      if (isBackgroundMatch(rgba[idx], rgba[idx + 1], rgba[idx + 2], rgba[idx + 3], bg, true)) {
+      if (
+        isBackgroundMatch(
+          rgba[idx],
+          rgba[idx + 1],
+          rgba[idx + 2],
+          rgba[idx + 3],
+          bg,
+          true,
+          isNaturallyGreen
+        )
+      ) {
         fgMask[p] = 0;
       } else {
         fgMask[p] = 1;
@@ -798,7 +838,8 @@ export function detectSpriteIslands(params: {
  */
 export function removeChromaBackgroundAndPockets(
   img: RgbaImage,
-  bg: DetectedBackground
+  bg: DetectedBackground,
+  isNaturallyGreen = false
 ): Uint8Array {
   const { width, height, data } = img;
   const total = width * height;
@@ -812,7 +853,17 @@ export function removeChromaBackgroundAndPockets(
     const p = y * width + x;
     if (removed[p]) return;
     const idx = p << 2;
-    if (isBackgroundMatch(out[idx], out[idx + 1], out[idx + 2], out[idx + 3], bg, false)) {
+    if (
+      isBackgroundMatch(
+        out[idx],
+        out[idx + 1],
+        out[idx + 2],
+        out[idx + 3],
+        bg,
+        false,
+        isNaturallyGreen
+      )
+    ) {
       removed[p] = 1;
       queue[tail++] = p;
     }
@@ -838,7 +889,9 @@ export function removeChromaBackgroundAndPockets(
     if (y + 1 < height) trySeed(x, y + 1);
   }
 
-  // Interior isolated background pockets (e.g., between crossed legs or curled tail)
+  // Interior isolated background pockets (e.g., between crossed legs or curled tail):
+  // Compute median (medR, medG, medB) of each closed pocket and ONLY make it transparent
+  // if the median color itself is vivid chroma green (or matches non-green bg strictly).
   const pocketVisited = new Uint8Array(total);
   const pocketQueue = new Int32Array(total);
   const componentPixels = new Int32Array(total);
@@ -846,7 +899,18 @@ export function removeChromaBackgroundAndPockets(
   for (let p = 0; p < total; p++) {
     if (removed[p] || pocketVisited[p]) continue;
     const idx = p << 2;
-    if (!isBackgroundMatch(out[idx], out[idx + 1], out[idx + 2], out[idx + 3], bg, true)) {
+    if (out[idx + 3] < 24) continue;
+    if (
+      !isBackgroundMatch(
+        out[idx],
+        out[idx + 1],
+        out[idx + 2],
+        out[idx + 3],
+        bg,
+        true,
+        isNaturallyGreen
+      )
+    ) {
       continue;
     }
 
@@ -856,9 +920,18 @@ export function removeChromaBackgroundAndPockets(
     pocketVisited[p] = 1;
     pocketQueue[pTail++] = p;
 
+    const rVals: number[] = [];
+    const gVals: number[] = [];
+    const bVals: number[] = [];
+
     while (pHead < pTail) {
       const cur = pocketQueue[pHead++];
       componentPixels[compLen++] = cur;
+      const cIdx = cur << 2;
+      rVals.push(out[cIdx]);
+      gVals.push(out[cIdx + 1]);
+      bVals.push(out[cIdx + 2]);
+
       const cx = cur % width;
       const cy = (cur - cx) / width;
 
@@ -871,7 +944,18 @@ export function removeChromaBackgroundAndPockets(
       for (const n of neighbors) {
         if (n < 0 || removed[n] || pocketVisited[n]) continue;
         const nIdx = n << 2;
-        if (isBackgroundMatch(out[nIdx], out[nIdx + 1], out[nIdx + 2], out[nIdx + 3], bg, true)) {
+        if (out[nIdx + 3] < 24) continue;
+        if (
+          isBackgroundMatch(
+            out[nIdx],
+            out[nIdx + 1],
+            out[nIdx + 2],
+            out[nIdx + 3],
+            bg,
+            true,
+            isNaturallyGreen
+          )
+        ) {
           pocketVisited[n] = 1;
           pocketQueue[pTail++] = n;
         }
@@ -880,8 +964,19 @@ export function removeChromaBackgroundAndPockets(
 
     const minPocket = bg.mode === 'generic' ? 8 : 2;
     if (compLen >= minPocket) {
-      for (let i = 0; i < compLen; i++) {
-        removed[componentPixels[i]] = 1;
+      let pocketConfirmed = true;
+      if (bg.mode === 'green') {
+        const medR = median(rVals);
+        const medG = median(gVals);
+        const medB = median(bVals);
+        pocketConfirmed = isNaturallyGreen
+          ? medG >= 180 && medG - medR >= 85 && medG - medB >= 85
+          : isInteriorChromaGreenPocket(medR, medG, medB);
+      }
+      if (pocketConfirmed) {
+        for (let i = 0; i < compLen; i++) {
+          removed[componentPixels[i]] = 1;
+        }
       }
     }
   }
@@ -957,12 +1052,18 @@ export function applyAntiHaloAndCleanAlpha(
       const r = out[idx];
       const g = out[idx + 1];
       const b = out[idx + 2];
+
+      // NEVER erase dark outlines or dark shaded fur on the pet silhouette
+      if (r < 85 && g < 85 && b < 85) {
+        continue;
+      }
+
       const maxC = Math.max(r, g, b);
       const minC = Math.min(r, g, b);
       const sat = maxC - minC;
       const lum = 0.299 * r + 0.587 * g + 0.114 * b;
 
-      if (bg.mode === 'green' && g > r + 16 && g > b + 16) {
+      if (bg.mode === 'green' && g > 95 && g > r + 18 && g > b + 18) {
         toErase[p] = 1;
         continue;
       }
@@ -1091,6 +1192,126 @@ export function removeStraySpeckles(
         out[idx + 1] = 0;
         out[idx + 2] = 0;
         out[idx + 3] = 0;
+      }
+    }
+  }
+
+  return out;
+}
+
+/**
+ * Restores isolated transparent micro-holes (<= maxHolePixels, default 12px) that are
+ * completely surrounded by opaque fur/body pixels (never touching the outer background border)
+ * back to their original opaque pixel color so crouched/shaded silhouettes stay 100% solid.
+ */
+export function fillAccidentalMicroHoles(
+  cleanedRgba: Uint8Array,
+  originalRgba: Uint8Array,
+  width: number,
+  height: number,
+  maxHolePixels = 12
+): Uint8Array {
+  const out = new Uint8Array(cleanedRgba);
+  const total = width * height;
+  const visited = new Uint8Array(total);
+  const queue = new Int32Array(total);
+  const holePixels = new Int32Array(total);
+
+  for (let p = 0; p < total; p++) {
+    if (visited[p] || out[(p << 2) + 3] > 0) continue;
+
+    let head = 0;
+    let tail = 0;
+    let len = 0;
+    let touchesOuterBorder = false;
+    visited[p] = 1;
+    queue[tail++] = p;
+
+    while (head < tail) {
+      const cur = queue[head++];
+      holePixels[len++] = cur;
+      const cx = cur % width;
+      const cy = (cur - cx) / width;
+
+      if (cx === 0 || cx === width - 1 || cy === 0 || cy === height - 1) {
+        touchesOuterBorder = true;
+      }
+
+      if (cx > 0) {
+        const n = cur - 1;
+        if (!visited[n] && out[(n << 2) + 3] === 0) {
+          visited[n] = 1;
+          queue[tail++] = n;
+        }
+      }
+      if (cx + 1 < width) {
+        const n = cur + 1;
+        if (!visited[n] && out[(n << 2) + 3] === 0) {
+          visited[n] = 1;
+          queue[tail++] = n;
+        }
+      }
+      if (cy > 0) {
+        const n = cur - width;
+        if (!visited[n] && out[(n << 2) + 3] === 0) {
+          visited[n] = 1;
+          queue[tail++] = n;
+        }
+      }
+      if (cy + 1 < height) {
+        const n = cur + width;
+        if (!visited[n] && out[(n << 2) + 3] === 0) {
+          visited[n] = 1;
+          queue[tail++] = n;
+        }
+      }
+    }
+
+    if (!touchesOuterBorder && len > 0 && len <= maxHolePixels) {
+      // Compute fallback average of surrounding opaque pixels in case originalRgba had alpha === 0
+      let borderR = 0;
+      let borderG = 0;
+      let borderB = 0;
+      let borderCount = 0;
+      for (let i = 0; i < len; i++) {
+        const cur = holePixels[i];
+        const cx = cur % width;
+        const cy = (cur - cx) / width;
+        const dirs = [
+          cx > 0 ? cur - 1 : -1,
+          cx + 1 < width ? cur + 1 : -1,
+          cy > 0 ? cur - width : -1,
+          cy + 1 < height ? cur + width : -1,
+        ];
+        for (const n of dirs) {
+          if (n < 0) continue;
+          const nIdx = n << 2;
+          if (out[nIdx + 3] > 0) {
+            borderR += out[nIdx];
+            borderG += out[nIdx + 1];
+            borderB += out[nIdx + 2];
+            borderCount++;
+          }
+        }
+      }
+
+      const fallbackR = borderCount > 0 ? Math.round(borderR / borderCount) : 40;
+      const fallbackG = borderCount > 0 ? Math.round(borderG / borderCount) : 40;
+      const fallbackB = borderCount > 0 ? Math.round(borderB / borderCount) : 40;
+
+      for (let i = 0; i < len; i++) {
+        const idx = holePixels[i] << 2;
+        if (originalRgba[idx + 3] > 0) {
+          out[idx] = originalRgba[idx];
+          out[idx + 1] = originalRgba[idx + 1];
+          out[idx + 2] = originalRgba[idx + 2];
+          out[idx + 3] = 255;
+        } else {
+          out[idx] = fallbackR;
+          out[idx + 1] = fallbackG;
+          out[idx + 2] = fallbackB;
+          out[idx + 3] = 255;
+        }
       }
     }
   }
@@ -1371,7 +1592,8 @@ export function isPetNaturallyGreen(params: {
 
 /**
  * Removes subtle green spill / bounce reflection caused by #00FF00 chroma backgrounds
- * on gray, white, brown, cream, or dark fur by clamping G <= Math.max(R, B) + 3 on opaque pixels.
+ * on gray, white, brown, cream, or dark fur by clamping G <= Math.max(R, B) + 2 on opaque pixels.
+ * RGB-only: NEVER zeroes or alters the alpha channel.
  */
 export function applyGreenDespill(
   rgba: Uint8Array,
@@ -1388,7 +1610,7 @@ export function applyGreenDespill(
     const b = out[idx + 2];
     const maxRB = r > b ? r : b;
     if (g > maxRB) {
-      out[idx + 1] = Math.min(g, maxRB + 3);
+      out[idx + 1] = Math.min(g, maxRB + 2);
     }
   }
   return out;
@@ -1562,7 +1784,7 @@ export function equalizeRgbaToReferenceStats(
     if (applyDespillAfter) {
       const maxRB = adjR > adjB ? adjR : adjB;
       if (adjG > maxRB) {
-        adjG = Math.min(adjG, maxRB + 3);
+        adjG = Math.min(adjG, maxRB + 2);
       }
     }
 
@@ -1711,13 +1933,14 @@ export function sliceAndProcessSpriteSheet(params: {
   const targetHeight = params.targetHeight ?? TARGET_FRAME_HEIGHT;
   const bottomY = params.bottomY ?? TARGET_BOTTOM_Y;
   const alignmentMode = params.alignmentMode ?? 'bottom';
-  const shouldDespill = !params.isNaturallyGreen;
+  const isNaturallyGreen = Boolean(params.isNaturallyGreen);
+  const shouldDespill = !isNaturallyGreen;
 
   const fullSheet = decodeImageRgba(params.imageBuffer);
   const sheetBg = detectCellBackground(fullSheet);
 
   // 1. Remove exterior chroma background across the ENTIRE sheet
-  const { rgba: sheetRgba, fgMask } = removeGlobalSheetChroma(fullSheet, sheetBg);
+  const { rgba: sheetRgba, fgMask } = removeGlobalSheetChroma(fullSheet, sheetBg, isNaturallyGreen);
 
   // 2. Detect whole sprite islands via connected components (+ morphological dilation & valley split fallback)
   const { islands, compMap, splitCount } = detectSpriteIslands({
@@ -1748,12 +1971,19 @@ export function sliceAndProcessSpriteSheet(params: {
       island,
       2
     );
-    const noPockets = removeChromaBackgroundAndPockets(rawCrop, sheetBg);
+    const noPockets = removeChromaBackgroundAndPockets(rawCrop, sheetBg, isNaturallyGreen);
     const antiHalo = applyAntiHaloAndCleanAlpha(noPockets, rawCrop.width, rawCrop.height, sheetBg);
     const unspeckled = removeStraySpeckles(antiHalo, rawCrop.width, rawCrop.height);
+    const solidified = fillAccidentalMicroHoles(
+      unspeckled,
+      rawCrop.data,
+      rawCrop.width,
+      rawCrop.height,
+      12
+    );
     const clean = shouldDespill
-      ? applyGreenDespill(unspeckled, rawCrop.width, rawCrop.height)
-      : unspeckled;
+      ? applyGreenDespill(solidified, rawCrop.width, rawCrop.height)
+      : solidified;
     const bbox = extractOpaqueBoundingBox(clean, rawCrop.width, rawCrop.height);
 
     cleanedIslands.push({
