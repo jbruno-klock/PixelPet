@@ -13,6 +13,7 @@ import { createTrayIconFromPngBuffer } from '../_lib/spriteProcessor.js';
 import {
   buildLaunchersAndReadme,
   buildPetRuntimeConfig,
+  buildPetSlug,
   buildPythonSpriteCleanerScript,
   buildWindowsEnginePs1,
   encodeUtf8BomCrlf,
@@ -316,8 +317,11 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
     }
 
     const pet1 = order.pets[0];
-    const safeName =
-      (pet1.name || 'PixelPet').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 24) || 'PixelPet';
+    const rawSlugSource =
+      order.packageType === 'duo' && order.pets[1]?.name
+        ? `${pet1.name || 'PixelPet'} & ${order.pets[1].name}`
+        : pet1.name || 'PixelPet';
+    const safeName = buildPetSlug(rawSlugSource, 36);
     const safeOrder = (order.orderNumber || 'ORDER')
       .replace(/[^a-zA-Z0-9_-]/g, '')
       .slice(0, 24);

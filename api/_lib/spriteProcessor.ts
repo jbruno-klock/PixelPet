@@ -204,11 +204,12 @@ function isBackgroundMatch(
   const euclidSq = dr * dr + dg * dg + db * db;
 
   if (bg.mode === 'green') {
-    const greenExcess = g - Math.max(r, b);
+    // Wing-safe #00FF00 chroma key: only remove pixels where green STRONGLY dominates BOTH red and blue
+    // so translucent cyan / light-blue wings (where B is high) are never punched out.
     if (strict) {
-      return (g >= 145 && greenExcess >= 58) || (maxDiff <= 36 && greenExcess >= 35);
+      return g > 140 && g - r > 54 && g - b > 54;
     }
-    return (g >= 118 && greenExcess >= 36) || maxDiff <= 48 || euclidSq <= 4200;
+    return g > 120 && g - r > 46 && g - b > 46;
   }
 
   if (bg.mode === 'magenta') {
@@ -644,10 +645,17 @@ export function detectSpriteIslands(params: {
   const avgBboxArea = mean(topSample.map((i) => i.bboxArea));
   const avgDim = mean(topSample.map((i) => Math.max(i.width, i.height)));
 
-  // Step A: Discard ultra-tiny 1-9px dust specks before fragment merging
-  const nonDust = rawIslands.filter((isl) => isl.fgPixels >= 8);
+  // Step A: Discard ultra-tiny 1-7px dust specks and stray bottom-right corner watermarks before fragment merging
+  const isCornerWatermark = (isl: DetectedIsland): boolean =>
+    isl.minX >= width * 0.86 &&
+    isl.minY >= height * 0.86 &&
+    isl.fgPixels < avgFgArea * 0.35 &&
+    isl.width < avgDim * 0.65 &&
+    isl.height < avgDim * 0.65;
 
-  // Step B: Merge small detached fragments (e.g. a floating ear tip, whisker, or paw) into nearest main sprite
+  const nonDust = rawIslands.filter((isl) => isl.fgPixels >= 8 && !isCornerWatermark(isl));
+
+  // Step B: Merge small detached fragments (e.g. a floating ear tip, whisker, antenna, or paw) into nearest main sprite
   const mainThreshold = Math.max(24, avgFgArea * 0.22);
   const mainIslands = nonDust.filter((isl) => isl.fgPixels >= mainThreshold);
   const fragments = nonDust.filter((isl) => isl.fgPixels < mainThreshold);
@@ -954,7 +962,7 @@ export function applyAntiHaloAndCleanAlpha(
       const sat = maxC - minC;
       const lum = 0.299 * r + 0.587 * g + 0.114 * b;
 
-      if (bg.mode === 'green' && g - Math.max(r, b) >= 16) {
+      if (bg.mode === 'green' && g > r + 16 && g > b + 16) {
         toErase[p] = 1;
         continue;
       }
@@ -963,7 +971,8 @@ export function applyAntiHaloAndCleanAlpha(
         continue;
       }
 
-      if (lum > 180 && sat < 36) {
+      // Preserve light-blue / cyan translucent wing rims while removing neutral white/gray JPEG halos
+      if (lum > 180 && sat < 36 && b - r < 20) {
         toErase[p] = 1;
       }
     }
@@ -979,7 +988,8 @@ export function applyAntiHaloAndCleanAlpha(
     }
   }
 
-  // Pass 3: Chroma despill on the newly exposed 1px outer outline so dark outlines stay crisp & neutral
+  // Pass 3: Targeted chroma despill on the newly exposed 1px outer outline (only when g > r + 10 && g > b + 10)
+  // and strict RGBA(0,0,0,0) zeroing on every transparent pixel
   for (let y = 0; y < height; y++) {
     for (let x = 0; x < width; x++) {
       const p = y * width + x;
@@ -1004,7 +1014,7 @@ export function applyAntiHaloAndCleanAlpha(
         const r = out[idx];
         const g = out[idx + 1];
         const b = out[idx + 2];
-        if (bg.mode === 'green' && g > Math.max(r, b)) {
+        if (bg.mode === 'green' && g > r + 10 && g > b + 10) {
           out[idx + 1] = Math.max(r, b);
         } else if (bg.mode === 'magenta' && Math.min(r, b) > g) {
           const cap = Math.round((Math.max(r, b) + g) / 2);
@@ -1120,10 +1130,15 @@ export function extractOpaqueBoundingBox(
   };
 }
 
+export function isAerialPoseName(poseName: string): boolean {
+  const normalized = poseName.trim().toLowerCase();
+  return /^run[1-4]$/.test(normalized) || /^fall[1-2]$/.test(normalized) || normalized === 'grab';
+}
+
 /**
  * Resizes the tight opaque sprite with crisp nearest-neighbor pixel preservation (preserving aspect ratio!)
- * and anchors it horizontally centered at the exact same floor baseline (bottomY) inside a 220x180 transparent canvas.
- * Guarantees RGBA(0,0,0,0) on every transparent pixel.
+ * and anchors it horizontally centered at the exact same floor baseline (bottomY) or vertically centered for aerial poses
+ * inside a 220x180 transparent canvas. Guarantees RGBA(0,0,0,0) on every transparent pixel.
  */
 export function alignAndScaleFrame(params: {
   rgba: Uint8Array;
@@ -1134,7 +1149,7 @@ export function alignAndScaleFrame(params: {
   targetWidth?: number;
   targetHeight?: number;
   bottomY?: number;
-  alignmentMode?: 'bottom' | 'center_base';
+  alignmentMode?: 'bottom' | 'center_base' | 'center';
 }): RgbaImage {
   const targetWidth = params.targetWidth ?? TARGET_FRAME_WIDTH;
   const targetHeight = params.targetHeight ?? TARGET_FRAME_HEIGHT;
@@ -1156,8 +1171,11 @@ export function alignAndScaleFrame(params: {
 
   const offsetX = Math.round((targetWidth - dstW) / 2);
   let offsetY = Math.max(2, bottomY - dstH);
-  if (alignmentMode === 'center_base') {
-    // Center-base anchor for aquatic/flyer frames so idle, swim/fly, and custom tricks never jump abruptly
+  if (alignmentMode === 'center') {
+    // True vertical centering for aerial poses (run1..4, fall1..2, grab) so wings/tail rotate symmetrically
+    offsetY = Math.max(4, Math.min(targetHeight - dstH - 4, Math.round((targetHeight - dstH) / 2)));
+  } else if (alignmentMode === 'center_base') {
+    // Center-base anchor for aquatic sheets so idle, swim, and custom tricks never jump abruptly
     const anchorCenterY = Math.round(bottomY * 0.6);
     const centeredY = Math.round(anchorCenterY - dstH / 2);
     offsetY = Math.max(6, Math.min(bottomY - dstH, centeredY));
@@ -1336,8 +1354,17 @@ export function sliceAndProcessSpriteSheet(params: {
     bottomY
   );
 
-  // 5. Frame every whole sprite in 220x180px, centered on X and aligned on fixed bottom_y or center_base
+  // 5. Frame every whole sprite in 220x180px:
+  //    - Ground poses align to fixed bottomY (feet/paws on the taskbar)
+  //    - Aerial poses (run1..4, fall1..2, grab) center vertically for balanced flight & 360° loops
+  //    - Aquatic sheets keep center_base alignment across all frames
   const sprites: GeneratedSpriteAsset[] = cleanedIslands.map((item) => {
+    const poseAlignment: 'bottom' | 'center_base' | 'center' =
+      alignmentMode === 'center_base'
+        ? 'center_base'
+        : isAerialPoseName(item.name)
+          ? 'center'
+          : 'bottom';
     const aligned = alignAndScaleFrame({
       rgba: item.rgba,
       srcWidth: item.width,
@@ -1347,7 +1374,7 @@ export function sliceAndProcessSpriteSheet(params: {
       targetWidth,
       targetHeight,
       bottomY,
-      alignmentMode,
+      alignmentMode: poseAlignment,
     });
     const pngBuffer = encodeRgbaToPngBuffer(aligned);
     return {

@@ -331,7 +331,19 @@ export function OrdersTracker({
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      const safeName = (order.pets[0]?.name || 'PixelPet').replace(/[^a-zA-Z0-9_-]/g, '');
+      const rawPetSlug =
+        order.packageType === 'duo' && order.pets[1]?.name
+          ? `${order.pets[0]?.name || 'PixelPet'} & ${order.pets[1].name}`
+          : order.pets[0]?.name || 'PixelPet';
+      const safeName =
+        rawPetSlug
+          .normalize('NFD')
+          .replace(/[\u0300-\u036f]/g, '')
+          .replace(/&/g, '-e-')
+          .replace(/[^a-zA-Z0-9_-]+/g, '-')
+          .replace(/-+/g, '-')
+          .replace(/^[-_]+|[-_]+$/g, '')
+          .slice(0, 36) || 'PixelPet';
       a.download = `PixelPet-${safeName}-${order.orderNumber}.zip`;
       document.body.appendChild(a);
       a.click();

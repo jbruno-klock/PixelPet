@@ -642,3 +642,79 @@ test('anatomy-adaptive prompts inject species anatomy & poseOverrides for aquati
   assert.ok(centerBox.minY > 5, `expected clean top margin for center_base sprite (minY=${centerBox.minY})`);
 });
 
+test('wing-safe #00FF00 chroma key preserves translucent cyan/light-blue wings, strips corner watermark, and vertically centers aerial poses', () => {
+  const sheet = makeSolidImage(660, 260, 0, 255, 0, 255);
+
+  // Sprite 1 (idle1 - ground pose): dark outline + red body + translucent light-blue wing (150, 212, 238)
+  paintPetSprite(sheet, 40, 70, 90, 90, [215, 55, 55]);
+  paintRect(sheet, 124, 80, 32, 42, 150, 212, 238, 255); // cyan/light-blue wing right against #00FF00!
+
+  // Sprite 2 (run1 - aerial pose): dark outline + red body + pale cyan wing (170, 224, 236)
+  paintPetSprite(sheet, 260, 70, 90, 90, [215, 55, 55]);
+  paintRect(sheet, 344, 80, 32, 42, 170, 224, 236, 255);
+
+  // Sprite 3 (fall1 - aerial pose): dark outline + red body
+  paintPetSprite(sheet, 460, 70, 90, 90, [215, 55, 55]);
+
+  // Stray Gemini-like corner watermark in extreme bottom-right (x>=86%, y>=86%, small area)
+  paintRect(sheet, 610, 230, 24, 20, 230, 230, 235, 255);
+
+  const rawBuf = toPngBuffer(sheet);
+  const { sprites, metrics } = sliceAndProcessSpriteSheet({
+    imageBuffer: rawBuf,
+    poseNames: ['idle1', 'run1', 'fall1'],
+    cols: 3,
+    rows: 1,
+    sheet: 'primary',
+    alignmentMode: 'bottom',
+  });
+
+  // Watermark must be filtered out, leaving exactly 3 sprites
+  assert.equal(metrics.detectedIslands, 3);
+  assert.equal(sprites.length, 3);
+
+  const idleDecoded = decodeImageRgba(
+    Buffer.from(sprites[0].dataUrl.replace('data:image/png;base64,', ''), 'base64')
+  );
+  const runDecoded = decodeImageRgba(
+    Buffer.from(sprites[1].dataUrl.replace('data:image/png;base64,', ''), 'base64')
+  );
+  const fallDecoded = decodeImageRgba(
+    Buffer.from(sprites[2].dataUrl.replace('data:image/png;base64,', ''), 'base64')
+  );
+
+  // Verify light-blue wing pixels survived chroma key & despill intact (not punched out!)
+  let cyanPixelsIdle = 0;
+  for (let i = 0; i < idleDecoded.width * idleDecoded.height; i++) {
+    const idx = i << 2;
+    if (idleDecoded.data[idx + 3] === 255 && idleDecoded.data[idx + 2] > 210 && idleDecoded.data[idx + 1] > 180) {
+      cyanPixelsIdle++;
+    }
+    if (idleDecoded.data[idx + 3] === 0) {
+      assert.equal(idleDecoded.data[idx], 0);
+      assert.equal(idleDecoded.data[idx + 1], 0);
+      assert.equal(idleDecoded.data[idx + 2], 0);
+    }
+  }
+  assert.ok(cyanPixelsIdle > 400, `Expected light-blue translucent wing pixels to survive, got ${cyanPixelsIdle}`);
+
+  // Ground pose (idle1) anchors to TARGET_BOTTOM_Y - 1; aerial poses (run1, fall1) center vertically!
+  const idleBox = extractOpaqueBoundingBox(idleDecoded.data, TARGET_FRAME_WIDTH, TARGET_FRAME_HEIGHT);
+  const runBox = extractOpaqueBoundingBox(runDecoded.data, TARGET_FRAME_WIDTH, TARGET_FRAME_HEIGHT);
+  const fallBox = extractOpaqueBoundingBox(fallDecoded.data, TARGET_FRAME_WIDTH, TARGET_FRAME_HEIGHT);
+  assert.ok(idleBox && runBox && fallBox);
+  assert.equal(idleBox.maxY, TARGET_BOTTOM_Y - 1);
+
+  const runCenterY = (runBox.minY + runBox.maxY) / 2;
+  const fallCenterY = (fallBox.minY + fallBox.maxY) / 2;
+  assert.ok(
+    Math.abs(runCenterY - TARGET_FRAME_HEIGHT / 2) <= 4,
+    `Expected run1 aerial pose to be vertically centered around ${TARGET_FRAME_HEIGHT / 2}, got ${runCenterY}`
+  );
+  assert.ok(
+    Math.abs(fallCenterY - TARGET_FRAME_HEIGHT / 2) <= 4,
+    `Expected fall1 aerial pose to be vertically centered around ${TARGET_FRAME_HEIGHT / 2}, got ${fallCenterY}`
+  );
+});
+
+

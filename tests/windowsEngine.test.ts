@@ -4,9 +4,12 @@ import JSZip from 'jszip';
 import {
   buildLaunchersAndReadme,
   buildPetRuntimeConfig,
+  buildPetSlug,
   buildWindowsEnginePs1,
+  escapeBatchText,
   normalizeWindowsPersonality,
 } from '../api/_lib/windowsEngine.js';
+import { sanitizeSpeciesProfile } from '../api/_lib/defaults.js';
 import { buildOrderZipBuffer } from '../api/pipeline/package.js';
 
 function extractEmbeddedCSharp(ps1: string): string {
@@ -491,7 +494,9 @@ test('universal species duo (flyer + aquatic) obeys strict C# 5.0, wires all 5 a
     '"bubble_orb"',
     '"insect_toy"',
     '"Voar livremente pela tela"',
-    '"Dar um voo pela tela"',
+    '"Dar um voo agora"',
+    '"Voar pela tela inteira (recomendado)"',
+    '"Voar só perto da barra"',
     '"Nadar pela tela inteira"',
     'Sementinha',
     'Bolha Mágica',
@@ -611,6 +616,270 @@ test('embedded C# has balanced {}, (), [] delimiters and mType is declared in St
     'mType must never be referenced outside TriggerCustomAction / StepCustomActionMotion'
   );
 });
+
+test('flyer standard: ROT_PAD rotation buffer, HighQualityBicubic, full-screen flight + config.txt, aerial followMouse priority, 360° fly_loop, and ZERO Add-Type warnings', () => {
+  const ps1 = buildWindowsEnginePs1();
+  const cs = extractEmbeddedCSharp(ps1);
+  const codeNoComments = cs.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\r\n]*/g, '');
+
+  // 1. Verify ROT_PAD, HighQualityBicubic, GraphicsState rotation, and UpdateLayeredWindow offset
+  for (const snippet of [
+    'private const int ROT_PAD = 48;',
+    'private float spriteRotationDeg = 0f;',
+    'InterpolationMode.HighQualityBicubic',
+    'PixelOffsetMode.HighQuality',
+    'GraphicsState gState = g.Save();',
+    'g.RotateTransform(spriteRotationDeg);',
+    'g.Restore(gState);',
+    'g.DrawImageUnscaled(cachedSprite, ROT_PAD, OverlayMarginTop);',
+    'NativeMethods.ApplyLayeredBitmap(this.Handle, frameBuffer, rx - ROT_PAD, ry);',
+    'public float FlightCeilingRatio = 0.94f;',
+    'FlightCeilingRatio = 0.38f;',
+    'flightScope=',
+    'config.txt',
+    'PickNewFlightTarget(Rectangle wa)',
+    'private void StepFlyLand(Rectangle wa, float floorY, float dt)',
+    'private void StepFlyerFollowMouse(Rectangle wa, float floorY, Point cp, float dt)',
+    'private void StepFlyerChaseTarget(',
+    'public void CancelCustomActionSafe()',
+    'public void OnFollowMouseDisabled()',
+    'spriteRotationDeg = -customActionDir * (16.0f + u * 360.0f);',
+    'Vy = Math.Min(140.0f, Vy + 240.0f * dt);',
+  ]) {
+    assert.ok(cs.includes(snippet), `Missing flyer-standard C# feature: ${snippet}`);
+  }
+
+  // 2. Verify aerial followMouse runs BEFORE gravity/fall inside StepSimulation
+  const stepSimStart = cs.indexOf('public void StepSimulation(');
+  const stepSimEnd = cs.indexOf('private void StepZoomies(', stepSimStart);
+  assert.ok(stepSimStart > 0 && stepSimEnd > stepSimStart);
+  const stepSimBody = cs.slice(stepSimStart, stepSimEnd);
+  const flyerFollowIdx = stepSimBody.indexOf('StepFlyerFollowMouse(wa, floorY, cp, dt);');
+  const gravityFallIdx = stepSimBody.indexOf('if (State == "fall" || Y < floorY - 1.0f || Vy < 0)');
+  assert.ok(flyerFollowIdx > 0 && gravityFallIdx > 0);
+  assert.ok(
+    flyerFollowIdx < gravityFallIdx,
+    'Flyer aerial followMouse must execute BEFORE gravity/fall so gravity never pulls flying pets down'
+  );
+
+  // 3. ZERO CS0108 WARNINGS: No Form subclass may declare Deactivate/Activate/Focus/Hide/Show/Close
+  const forbiddenFormMethods = ['Deactivate', 'Activate', 'Focus', 'Hide', 'Show', 'Close'];
+  const formClassRegex = /class\s+(BallForm|PreyForm|PetForm)\s*:\s*Form\s*\{/g;
+  let m: RegExpExecArray | null;
+  while ((m = formClassRegex.exec(codeNoComments)) !== null) {
+    const className = m[1];
+    // Extract class body using brace depth
+    let idx = m.index + m[0].length;
+    let depth = 1;
+    while (idx < codeNoComments.length && depth > 0) {
+      if (codeNoComments[idx] === '{') depth++;
+      else if (codeNoComments[idx] === '}') depth--;
+      idx++;
+    }
+    const classBody = codeNoComments.slice(m.index + m[0].length, idx - 1);
+    for (const badName of forbiddenFormMethods) {
+      const declPattern = new RegExp(`\\b(?:public|private|protected|internal)\\s+(?:static\\s+)?[\\w<>\\[\\]]+\\s+${badName}\\s*\\(`);
+      assert.equal(
+        declPattern.test(classBody),
+        false,
+        `CS0108 violation: ${className} must NEVER declare a method named ${badName}()`
+      );
+    }
+  }
+
+  // 4. ZERO CS0169 / CS0414 WARNINGS: Every private field/const in every class must be referenced at least twice (decl + use)
+  const privateFieldRegex = /^\s*private\s+(?:const\s+|readonly\s+|static\s+)*[\w<>[\], ]+?\s+([A-Za-z_]\w*)\s*(?:=|;)/gm;
+  let fm: RegExpExecArray | null;
+  const unusedFields: string[] = [];
+  while ((fm = privateFieldRegex.exec(codeNoComments)) !== null) {
+    const fieldName = fm[1];
+    const uses = codeNoComments.match(new RegExp(`\\b${fieldName}\\b`, 'g')) || [];
+    if (uses.length < 2) {
+      unusedFields.push(fieldName);
+    }
+  }
+  assert.deepEqual(
+    unusedFields,
+    [],
+    `CS0169/CS0414 warning risk: unused private fields found: ${unusedFields.join(', ')}`
+  );
+});
+
+test('v9.4 batch escaping and ZIP/folder slug never leave raw & in .bat and map & to -e-', () => {
+  assert.equal(escapeBatchText('Mostarda & Lily'), 'Mostarda ^& Lily');
+  assert.equal(escapeBatchText('A^B&C|D<E>F%G!H'), 'A^^B^&C^|D^<E^>F%%G^!H');
+
+  assert.equal(buildPetSlug('A & B'), 'A-e-B');
+  assert.equal(buildPetSlug('Mostarda & Lily'), 'Mostarda-e-Lily');
+  assert.equal(buildPetSlug('João & Café'), 'Joao-e-Cafe');
+
+  const duoOrder = {
+    orderNumber: 'PP-2026-DUO',
+    packageType: 'duo' as const,
+    pets: [
+      {
+        name: 'Mostarda',
+        animalType: 'gato' as const,
+        personality: 'carinhoso' as const,
+        accessories: [],
+        customDescription: 'Gato amarelo',
+      },
+      {
+        name: 'Lily | %TEST%!',
+        animalType: 'gato' as const,
+        personality: 'eletrico' as const,
+        accessories: [],
+        customDescription: 'Gata siamês',
+      },
+    ],
+    toys: ['bolinha'],
+  };
+
+  const { diagnosticoBat, readme } = buildLaunchersAndReadme(duoOrder);
+  // Zero unescaped '&' anywhere in diagnostico.bat (every '&' must be preceded by '^')
+  assert.equal(
+    /(?<!\^)&/.test(diagnosticoBat),
+    false,
+    'diagnostico.bat must never contain raw unescaped &'
+  );
+  assert.ok(diagnosticoBat.includes('Mostarda ^& Lily ^| %%TEST%%^!'));
+  assert.ok(readme.includes('PixelPet-Mostarda-e-Lily-TEST'));
+});
+
+test('v9.4 SpeciesProfileRegistry guarantees ball_yarn + Jogar bolinha de lã for all cats and ball_tennis for dogs', () => {
+  const catCases: Array<{ animalType: 'gato' | 'outro'; customLabel?: string; raw?: Record<string, unknown> }> = [
+    { animalType: 'gato' },
+    { animalType: 'gato', raw: { speciesLabel: 'Gato Siamês', toyStyle: 'ball_tennis', toyLabelPt: 'Jogar bolinha de tênis' } },
+    { animalType: 'outro', customLabel: 'Siamês' },
+    { animalType: 'outro', customLabel: 'Gato leopardado' },
+    { animalType: 'outro', customLabel: 'Persa branco' },
+    { animalType: 'outro', customLabel: 'Bengal cat', raw: { speciesLabel: 'Bengal', toyStyle: 'ball_tennis' } },
+  ];
+
+  for (const tc of catCases) {
+    const sp = sanitizeSpeciesProfile(tc.raw, tc.animalType, tc.customLabel);
+    assert.equal(sp.toyStyle, 'ball_yarn', `Expected ball_yarn for ${tc.customLabel || tc.animalType}`);
+    assert.equal(
+      sp.toyLabelPt,
+      'Jogar bolinha de lã',
+      `Expected 'Jogar bolinha de lã' for ${tc.customLabel || tc.animalType}`
+    );
+  }
+
+  const dogSp = sanitizeSpeciesProfile(undefined, 'cachorro', 'Golden');
+  assert.equal(dogSp.toyStyle, 'ball_tennis');
+  assert.equal(dogSp.toyLabelPt, 'Jogar bolinha de tênis');
+
+  const ps1 = buildWindowsEnginePs1({
+    orderNumber: 'PP-2026-CATS',
+    packageType: 'duo',
+    pets: [
+      {
+        name: 'Mostarda',
+        animalType: 'gato',
+        customAnimalLabel: 'Gato Siamês',
+        personality: 'carinhoso',
+        accessories: [],
+        customDescription: '',
+        speciesProfile: {
+          speciesLabel: 'Siamês',
+          locomotionType: 'quadruped',
+          anatomySummary: 'cat',
+          speedMultiplier: 1,
+          canJumpHigh: true,
+          toyStyle: 'ball_tennis',
+          toyLabelPt: 'Jogar bolinha de tênis',
+          moveParticle: 'dust',
+          sounds: { happy: 'MIAU', angry: 'HISS', tap: 'TOC', action: 'BOOP' },
+          poseOverrides: {},
+        },
+      },
+      {
+        name: 'Lily',
+        animalType: 'outro',
+        customAnimalLabel: 'Gata leopardada persa',
+        personality: 'eletrico',
+        accessories: [],
+        customDescription: '',
+      },
+    ],
+    toys: ['bolinha'],
+  });
+  const cs = extractEmbeddedCSharp(ps1);
+  const regStart = cs.indexOf('internal static class SpeciesProfileRegistry');
+  const regEnd = cs.indexOf('internal class PetProfileConfig', regStart);
+  const regBody = cs.slice(regStart, regEnd);
+  assert.equal(regBody.includes('"ball_tennis"'), false, 'Cats in SpeciesProfileRegistry must never get ball_tennis');
+  assert.equal((regBody.match(/"ball_yarn"/g) || []).length, 2, 'Both cats must receive ball_yarn');
+  assert.equal((regBody.match(/"Jogar bolinha de lã"/g) || []).length, 2, 'Both cats must receive Jogar bolinha de lã');
+});
+
+test('v9.4 engine includes ShowWithoutActivation on all 3 forms, tray 63-char limit, realistic duo nap/tag, reaction priority, and organic ball interest', () => {
+  const ps1 = buildWindowsEnginePs1();
+  const cs = extractEmbeddedCSharp(ps1);
+
+  assert.ok(ps1.includes('Motor Windows Nativo v9.4'), 'Expected v9.4 header');
+
+  // ShowWithoutActivation present on BallForm, PreyForm, and PetForm (exact 3 occurrences)
+  const swaMatches = cs.match(/protected override bool ShowWithoutActivation/g) || [];
+  assert.equal(swaMatches.length, 3, 'ShowWithoutActivation must be overridden on BallForm, PreyForm, and PetForm');
+
+  // Tray icon text clamped at 63 chars
+  assert.ok(cs.includes('if (trayLabel.Length > 63)'), 'SetupTrayIcon must check 63-char limit');
+  assert.ok(cs.includes('trayLabel.Substring(0, 60) + "..."'), 'SetupTrayIcon must truncate to 60 + "..."');
+
+  // Realistic duo nap ("meet_nap" -> "nap_together"), midpoint clamping, StateTimer -= dt, wake with TriggerStretch(true)
+  for (const snippet of [
+    'private float duoNapTargetX = 0f;',
+    'float minMid = wa.Left + 180.0f;',
+    'float maxMid = wa.Right - 180.0f;',
+    'State = "meet_nap";',
+    'float offset = WinW * 0.24f;',
+    'private void StepDuoMeetNap(',
+    'private void StepDuoNapTogether(',
+    'public void BeginDuoNapTogether()',
+    'float napSec = 14.0f + (float)(rng.NextDouble() * 6.0);',
+    'pets[i].TriggerStretch(true);',
+    'public void CancelDuoActivity(PetForm draggedPet)',
+    'controller.CancelDuoActivity(this);',
+    'private int duoTagSwapsLeft = 0;',
+    'duoTagSwapsLeft = 2 + rng.Next(2);',
+    'public void OnDuoTumbleComplete(PetForm a, PetForm b)',
+    'a.FacingLeft = (a.CenterX < b.CenterX);',
+    'public void FinishDuoTag()',
+    'if (rng.Next(100) < 45)',
+    'Y < GroundY - 8.0f',
+    'private bool IsShortReactionState()',
+    'public float ChaseBallTimer = 0f;',
+    'public void OnBallThrown()',
+    'controller.OnBallThrown();',
+    'p.ChaseBallTimer = 8.0f + (float)(rng.NextDouble() * 4.0);',
+    'private bool ShouldChaseBall(BallForm ball)',
+  ]) {
+    assert.ok(cs.includes(snippet), `Missing v9.4 C# feature: ${snippet}`);
+  }
+
+  // Verify StepDuoNapTogether decrements StateTimer -= dt
+  const napStart = cs.indexOf('private void StepDuoNapTogether(');
+  const napEnd = cs.indexOf('private void StepFollowMouse(', napStart);
+  assert.ok(napStart > 0 && napEnd > napStart);
+  const napBody = cs.slice(napStart, napEnd);
+  assert.ok(napBody.includes('StateTimer -= dt;'), 'StepDuoNapTogether must decrement StateTimer each frame');
+  assert.ok(napBody.includes('controller.WakeBothFromNap();'), 'StepDuoNapTogether must wake both pets when timer expires');
+
+  // Verify short reactions complete BEFORE chasing prey, ball, or followMouse in StepSimulation
+  const stepSimStart = cs.indexOf('public void StepSimulation(');
+  const stepSimEnd = cs.indexOf('private void StepZoomies(', stepSimStart);
+  const stepSimBody = cs.slice(stepSimStart, stepSimEnd);
+  const reactIdx = stepSimBody.indexOf('if (IsShortReactionState() && StateTimer > 0f)');
+  const preyIdx = stepSimBody.indexOf('StepChasePrey(prey, dt);');
+  const ballIdx = stepSimBody.indexOf('StepChaseBall(ball, dt);');
+  const followIdx = stepSimBody.indexOf('StepFollowMouse(dt);');
+  assert.ok(reactIdx > 0 && preyIdx > reactIdx && ballIdx > reactIdx && followIdx > reactIdx,
+    'Short reaction states must complete StateTimer BEFORE chasing prey, ball, or followMouse');
+});
+
+
 
 
 

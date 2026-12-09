@@ -250,10 +250,13 @@ export function sanitizeCustomActions(rawActions: unknown): CustomActionDef[] {
 }
 
 function inferLocomotionFromHint(animalType: AnimalTypeId, customLabel?: string): LocomotionType {
+  if (isCatSpeciesHint(animalType, customLabel)) {
+    return 'quadruped';
+  }
   const hint = `${animalType || ''} ${customLabel || ''}`.toLowerCase();
   if (
     animalType === 'passaro' ||
-    /(ave|p[aá]ssaro|calopsita|coruja|periquito|papagaio|arara|can[aá]rio|pombo|morcego|borboleta|drag[aã]o|fada)/.test(
+    /(\bave\b|p[aá]ssaro|calopsita|coruja|periquito|papagaio|arara|can[aá]rio|pombo|morcego|borboleta|joaninha|abelha|lib[eé]lula|drag[aã]o|\bfada\b)/.test(
       hint
     )
   ) {
@@ -277,11 +280,30 @@ function inferLocomotionFromHint(animalType: AnimalTypeId, customLabel?: string)
   }
   if (
     animalType === 'coelho' ||
-    /(coelho|sapo|r[aã]|perereca|canguru|chinchila|esquilo|grilo)/.test(hint)
+    /(coelho|sapo|\br[aã]\b|perereca|canguru|chinchila|esquilo|grilo)/.test(hint)
   ) {
     return 'hopper';
   }
   return 'quadruped';
+}
+
+const CAT_SPECIES_HINT_RE =
+  /(gato|gata|gatinh[oa]|felin[oa]|cat\b|kitten|siam[eê]s|leopardad[oa]|persa|bengal|angor[aá]|sphynx|maine\s*coon|ragdoll|frajola|bichano)/i;
+const DOG_SPECIES_HINT_RE =
+  /(cachorr[oa]|c[aã]o|c[aã]ozinho|dog\b|puppy|golden|labrador|poodle|bulldog|pug|shih\s*tzu|yorkshire|dachshund|salsicha|pinscher|beagle|husky|spitz|border\s*collie)/i;
+
+export function isCatSpeciesHint(
+  animalType: AnimalTypeId,
+  customLabel?: string,
+  speciesLabel?: string
+): boolean {
+  if (animalType === 'gato') return true;
+  if (animalType === 'cachorro') return false;
+  const combined = `${animalType || ''} ${customLabel || ''} ${speciesLabel || ''}`.toLowerCase();
+  if (DOG_SPECIES_HINT_RE.test(combined) && !CAT_SPECIES_HINT_RE.test(combined)) {
+    return false;
+  }
+  return CAT_SPECIES_HINT_RE.test(combined);
 }
 
 export function buildDefaultSpeciesProfile(
@@ -409,8 +431,8 @@ export function buildDefaultSpeciesProfile(
     };
   }
 
-  const isDog = animalType === 'cachorro' || /(cachorro|c[aã]o|dog)/.test(hint);
-  const isCat = animalType === 'gato' || /(gato|felino|cat)/.test(hint);
+  const isCat = isCatSpeciesHint(animalType, labelClean);
+  const isDog = !isCat && (animalType === 'cachorro' || DOG_SPECIES_HINT_RE.test(hint));
   return {
     speciesLabel:
       labelClean || (isDog ? 'Cachorro' : isCat ? 'Gato' : animalType === 'hamster' ? 'Hamster' : 'Pet'),
@@ -420,7 +442,11 @@ export function buildDefaultSpeciesProfile(
     speedMultiplier: 1.0,
     canJumpHigh: true,
     toyStyle: isDog ? 'ball_tennis' : 'ball_yarn',
-    toyLabelPt: isDog ? 'Jogar bolinha de tênis' : 'Jogar bolinha',
+    toyLabelPt: isDog
+      ? 'Jogar bolinha de tênis'
+      : isCat
+        ? 'Jogar bolinha de lã'
+        : 'Jogar bolinha',
     moveParticle: 'dust',
     sounds: {
       happy: isDog ? 'AU! ♥' : isCat ? 'PURR! ♥' : '♥',
@@ -453,6 +479,8 @@ export function sanitizeSpeciesProfile(
     ? (rawLoco as LocomotionType)
     : fallback.locomotionType;
 
+  const resolvedSpeciesLabel = cleanStr(raw.speciesLabel, 48, fallback.speciesLabel);
+
   // Rebuild fallback for the detected locomotion so defaults stay coherent when animalType === 'outro'
   const locoFallback =
     locomotionType !== fallback.locomotionType
@@ -466,7 +494,7 @@ export function sanitizeSpeciesProfile(
                 : locomotionType === 'hopper'
                   ? 'coelho'
                   : animalType,
-          cleanStr(raw.speciesLabel, 48, fallback.speciesLabel)
+          resolvedSpeciesLabel
         )
       : fallback;
 
@@ -475,10 +503,17 @@ export function sanitizeSpeciesProfile(
     ? Math.max(0.35, Math.min(1.35, Number(rawSpeed.toFixed(2))))
     : locoFallback.speedMultiplier;
 
+  const isCat = isCatSpeciesHint(animalType, customLabel, resolvedSpeciesLabel);
   const rawToyStyle = typeof raw.toyStyle === 'string' ? raw.toyStyle.trim().toLowerCase() : '';
-  const toyStyle: ToyStyle = VALID_TOY_STYLES.has(rawToyStyle as ToyStyle)
-    ? (rawToyStyle as ToyStyle)
-    : locoFallback.toyStyle;
+  const toyStyle: ToyStyle = isCat
+    ? 'ball_yarn'
+    : VALID_TOY_STYLES.has(rawToyStyle as ToyStyle)
+      ? (rawToyStyle as ToyStyle)
+      : locoFallback.toyStyle;
+
+  const toyLabelPt = isCat
+    ? 'Jogar bolinha de lã'
+    : cleanStr(raw.toyLabelPt, 48, locoFallback.toyLabelPt);
 
   const rawParticle =
     typeof raw.moveParticle === 'string' ? raw.moveParticle.trim().toLowerCase() : '';
@@ -519,14 +554,14 @@ export function sanitizeSpeciesProfile(
   }
 
   return {
-    speciesLabel: cleanStr(raw.speciesLabel, 48, locoFallback.speciesLabel),
+    speciesLabel: resolvedSpeciesLabel,
     locomotionType,
     anatomySummary: cleanStr(raw.anatomySummary, 340, locoFallback.anatomySummary),
     speedMultiplier,
     canJumpHigh:
       typeof raw.canJumpHigh === 'boolean' ? raw.canJumpHigh : locoFallback.canJumpHigh,
     toyStyle,
-    toyLabelPt: cleanStr(raw.toyLabelPt, 48, locoFallback.toyLabelPt),
+    toyLabelPt,
     moveParticle,
     sounds,
     poseOverrides,

@@ -94,6 +94,28 @@ function getBehaviorParams(personality: WindowsPersonalityProfile) {
   }
 }
 
+export function escapeBatchText(text: string): string {
+  return String(text || '')
+    .replace(/[\r\n]+/g, ' ')
+    .replace(/\^/g, '^^')
+    .replace(/%/g, '%%')
+    .replace(/([&|<>!])/g, '^$1')
+    .trim();
+}
+
+export function buildPetSlug(name: string, maxLen = 36): string {
+  return (
+    String(name || 'PixelPet')
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/&/g, '-e-')
+      .replace(/[^a-zA-Z0-9_-]+/g, '-')
+      .replace(/-+/g, '-')
+      .replace(/^[-_]+|[-_]+$/g, '')
+      .slice(0, maxLen) || 'PixelPet'
+  );
+}
+
 export function toWindowsCrlf(text: string): string {
   return text.replace(/\r\n/g, '\n').replace(/\r/g, '\n').replace(/\n/g, '\r\n');
 }
@@ -114,7 +136,7 @@ export function buildPetRuntimeConfig(order: BackendOrderInput): WindowsPetRunti
   const frameH = hasHdSprites ? order.generatedSprites!.pet1![0].height || 180 : 96;
 
   return {
-    version: '9.3-HD-Native-60FPS-UniversalSpecies',
+    version: '9.4-HD-Native-60FPS-UniversalSpecies',
     orderNumber: order.orderNumber || 'ORDER',
     packageType: order.packageType === 'duo' ? 'duo' : 'individual',
     duoMode: order.packageType === 'duo' && order.pets.length > 1,
@@ -243,7 +265,7 @@ export function buildWindowsEnginePs1(order?: BackendOrderInput): string {
   const customActionsInitCode = buildCustomActionInitCSharp(order);
   const speciesProfileInitCode = buildSpeciesProfileInitCSharp(order);
   const ps1 = `<#
-  PixelBicho / PixelPet Studio — Motor Windows Nativo v9.3 (.NET Framework + C# 5.0)
+  PixelBicho / PixelPet Studio — Motor Windows Nativo v9.4 (.NET Framework + C# 5.0)
   60 FPS fluido com Stopwatch deltaTime, física universal por espécie, cache de sprites pré-escalados, sono suave e truques exclusivos.
   Compatível com Windows PowerShell 5.1 nativo (sem Node.js, Electron ou Python).
 #>
@@ -616,8 +638,15 @@ ${speciesProfileInitCode}
             Bitmap dst = new Bitmap(targetW, targetH, PixelFormat.Format32bppPArgb);
             using (Graphics g = Graphics.FromImage(dst)) {
                 g.Clear(Color.Transparent);
-                g.InterpolationMode = InterpolationMode.NearestNeighbor;
-                g.PixelOffsetMode = PixelOffsetMode.Half;
+                bool isHdSprite = (src != null && (src.Width >= 160 || src.Height >= 160));
+                if (isHdSprite) {
+                    g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                    g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+                    g.SmoothingMode = SmoothingMode.HighQuality;
+                } else {
+                    g.InterpolationMode = InterpolationMode.NearestNeighbor;
+                    g.PixelOffsetMode = PixelOffsetMode.Half;
+                }
                 if (flipHorizontal) {
                     g.TranslateTransform(targetW, 0);
                     g.ScaleTransform(-1, 1);
@@ -861,6 +890,10 @@ ${speciesProfileInitCode}
             }
         }
 
+        protected override bool ShowWithoutActivation {
+            get { return true; }
+        }
+
         public BallForm(PixelBichoController ctrl, string styleKey) {
             controller = ctrl;
             toyStyle = string.IsNullOrEmpty(styleKey) ? "ball_yarn" : styleKey.ToLowerInvariant();
@@ -904,6 +937,7 @@ ${speciesProfileInitCode}
                     if (Vy > 900.0f) Vy = 900.0f;
                     if (Vy < -1000.0f) Vy = -1000.0f;
                     controller.RegisterUserInteraction();
+                    controller.OnBallThrown();
                 }
             };
         }
@@ -1083,6 +1117,10 @@ ${speciesProfileInitCode}
             }
         }
 
+        protected override bool ShowWithoutActivation {
+            get { return true; }
+        }
+
         public PreyForm(PixelBichoController ctrl) {
             controller = ctrl;
             PreyKind = "mouse";
@@ -1191,7 +1229,7 @@ ${speciesProfileInitCode}
                 float nearestPetX = X;
                 for (int i = 0; i < pets.Count; i++) {
                     PetForm pf = pets[i];
-                    if (pf == null || !pf.Visible || pf.State == "sleep" || pf.State == "nap_together") continue;
+                    if (pf == null || !pf.Visible || pf.State == "sleep" || pf.State == "nap_together" || pf.State == "meet_nap") continue;
                     float dx = pf.CenterX - (X + preyW / 2.0f);
                     float dist = Math.Abs(dx);
                     if (dist < nearestDist) {
@@ -1317,8 +1355,11 @@ ${speciesProfileInitCode}
         private float hopPhase = 0f;
         private float hopOffsetY = 0f;
         private float flyPhase = 0f;
+        private float flyTargetX = 0f;
         private float flyTargetY = 0f;
-        private bool flyDescending = false;
+        private float flyTakeoffTimer = 0f;
+        private float flyWingTimer = 0f;
+        private float fallDriftClock = 0f;
         private float swimPhase = 0f;
         private float swimBaseY = 0f;
         private float swimTargetY = 0f;
@@ -1340,6 +1381,8 @@ ${speciesProfileInitCode}
         private float customActionTotalSec = 3.5f;
         private float customActionAnchorX = 0f;
         private float customActionAnchorY = 0f;
+        private float customActionStartY = 0f;
+        private int customActionDir = 1;
         private float customActionSpinTimer = 0f;
 
         // Personalidade & tédio (em segundos)
@@ -1361,18 +1404,24 @@ ${speciesProfileInitCode}
         public int WinW;
         public int WinH;
         private const int OverlayMarginTop = 44;
-        private const int OverlayMarginSide = 26;
+        private const int ROT_PAD = 48;
+        private float spriteRotationDeg = 0f;
 
         // Dirty-check para evitar redesenho desnecessário
         private int lastRenderedX = -99999;
         private int lastRenderedY = -99999;
         private string lastRenderedPose = "";
         private bool lastRenderedFacingLeft = false;
+        private float lastRenderedRot = -99999f;
         private bool hadActiveOverlays = false;
 
-        // Duo state
+        // Duo state & interesse orgânico na bolinha
         public bool IsTagChaser;
         public float TagCooldownSec;
+        public int DuoNapSide = -1;
+        public bool DuoNapReady = false;
+        public float ChaseBallTimer = 0f;
+        public float BallInterestCooldown = 0f;
 
         private List<ParticleItem> particles = new List<ParticleItem>();
         private List<ScratchOverlay> scratches = new List<ScratchOverlay>();
@@ -1383,6 +1432,10 @@ ${speciesProfileInitCode}
                 cp.ExStyle |= NativeMethods.WS_EX_LAYERED | NativeMethods.WS_EX_TOOLWINDOW | NativeMethods.WS_EX_TOPMOST;
                 return cp;
             }
+        }
+
+        protected override bool ShowWithoutActivation {
+            get { return true; }
         }
 
         public PetForm(PixelBichoController ctrl, PetProfileConfig profile, string baseDir, int canvasW, int canvasH, int seedOffset) {
@@ -1406,16 +1459,16 @@ ${speciesProfileInitCode}
             this.Size = new Size(WinW, WinH);
 
             Rectangle wa = Screen.PrimaryScreen.WorkingArea;
-            X = wa.Left + (wa.Width / 2.0f) - (WinW / 2.0f) + (seedOffset * 130);
-            if (X < wa.Left) X = wa.Left + 20;
-            if (X > wa.Right - WinW) X = wa.Right - WinW - 20;
+            X = wa.Left + (wa.Width / 2.0f) - (petDrawW / 2.0f) + (seedOffset * 130);
+            if (X < wa.Left + 20) X = wa.Left + 20;
+            if (X > wa.Right - petDrawW - 20) X = wa.Right - petDrawW - 20;
             if (IsAquatic()) {
-                swimBaseY = Math.Max(wa.Top + 40.0f, wa.Bottom - WinH - 130.0f);
+                swimBaseY = Math.Max(wa.Top + 40.0f, GroundY - 130.0f);
                 swimTargetY = swimBaseY;
                 swimPhase = (float)(rng.NextDouble() * Math.PI * 2.0);
                 Y = swimBaseY;
             } else {
-                Y = wa.Bottom - WinH;
+                Y = GroundY;
             }
 
             State = "walk";
@@ -1426,17 +1479,26 @@ ${speciesProfileInitCode}
                 if (e.Button == MouseButtons.Left) {
                     Dragging = true;
                     dragMoved = false;
-                    dragOffset = new Point(e.X, e.Y);
+                    // e.X é relativo à janela (X - ROT_PAD), portanto compensamos ROT_PAD para zero salto ao arrastar
+                    dragOffset = new Point(e.X - ROT_PAD, e.Y);
                     dragStartCursor = Cursor.Position;
                     controller.RegisterUserInteraction();
+                    if (State == "meet_nap" || State == "tag" || State == "tumble") {
+                        controller.CancelDuoActivity(this);
+                    }
                 }
             };
             this.MouseMove += delegate(object s, MouseEventArgs e) {
                 if (Dragging) {
                     Point cur = Cursor.Position;
                     if (Math.Abs(cur.X - dragStartCursor.X) > 6 || Math.Abs(cur.Y - dragStartCursor.Y) > 6) {
+                        if (!dragMoved) {
+                            CancelCustomActionSafe();
+                            controller.CancelDuoActivity(this);
+                        }
                         dragMoved = true;
                         State = "grab";
+                        spriteRotationDeg = 0f;
                         Vx = 0;
                         Vy = 0;
                     }
@@ -1455,20 +1517,22 @@ ${speciesProfileInitCode}
                             // Aquáticos NUNCA caem no chão ao soltar: voltam a nadar dali mesmo!
                             Rectangle curWa = Screen.PrimaryScreen.WorkingArea;
                             float minY = GetAquaticMinY(curWa, controller.SwimFullScreen);
-                            float maxY = curWa.Bottom - WinH - 10.0f;
+                            float maxY = GroundY - 10.0f;
                             if (Y < minY) Y = minY;
                             if (Y > maxY) Y = maxY;
                             swimBaseY = Y;
                             swimTargetY = Y;
                             Vx = 0f;
                             Vy = 0f;
+                            spriteRotationDeg = 0f;
                             State = "walk";
                             StateTimer = 2.6f;
                             SpawnMoveParticle();
                             SpawnMoveParticle();
                         } else if (Y < floorY - 6) {
                             State = "fall";
-                            Vy = IsFlyer() ? 40.0f : (IsCrawler() ? 55.0f : 80.0f);
+                            fallDriftClock = 0f;
+                            Vy = IsFlyer() ? 24.0f : (IsCrawler() ? 55.0f : 80.0f);
                         } else {
                             OnLandedFromDrop();
                         }
@@ -1526,7 +1590,7 @@ ${speciesProfileInitCode}
             if (fullScreen) {
                 return wa.Top + 28.0f;
             }
-            return Math.Max(wa.Top + 28.0f, wa.Bottom - WinH - 220.0f);
+            return Math.Max(wa.Top + 28.0f, GroundY - 220.0f);
         }
 
         private void DisposeScaledCaches() {
@@ -1549,8 +1613,8 @@ ${speciesProfileInitCode}
             scaleFactor = nextScale;
             petDrawW = Math.Max(32, (int)Math.Round(baseCanvasW * scaleFactor));
             petDrawH = Math.Max(32, (int)Math.Round(baseCanvasH * scaleFactor));
-            WinW = petDrawW + OverlayMarginSide * 2;
-            WinH = petDrawH + OverlayMarginTop;
+            WinW = petDrawW + ROT_PAD * 2;
+            WinH = petDrawH + OverlayMarginTop + ROT_PAD;
 
             foreach (KeyValuePair<string, Bitmap> kv in rawSprites) {
                 scaledRight[kv.Key] = SpriteBankHelper.CreatePrescaledBitmap(kv.Value, petDrawW, petDrawH, false);
@@ -1558,6 +1622,7 @@ ${speciesProfileInitCode}
             }
             frameBuffer = new Bitmap(WinW, WinH, PixelFormat.Format32bppPArgb);
             lastRenderedX = -99999;
+            lastRenderedRot = -99999f;
         }
 
         public Bitmap GetIconSourceBitmap() {
@@ -1565,26 +1630,26 @@ ${speciesProfileInitCode}
         }
 
         public float CenterX {
-            get { return X + (WinW / 2.0f); }
+            get { return X + (petDrawW / 2.0f); }
         }
 
         public float GroundY {
-            get { return Screen.PrimaryScreen.WorkingArea.Bottom - WinH; }
+            get { return Screen.PrimaryScreen.WorkingArea.Bottom - (OverlayMarginTop + petDrawH); }
         }
 
         public void ApplyScale(float nextScale) {
             Rectangle wa = Screen.PrimaryScreen.WorkingArea;
-            float prevBottom = Y + WinH;
-            float prevCenterX = X + (WinW / 2.0f);
+            float prevBottom = Y + OverlayMarginTop + petDrawH;
+            float prevCenterX = X + (petDrawW / 2.0f);
 
             RebuildScaleBuffers(nextScale);
 
-            X = prevCenterX - (WinW / 2.0f);
+            X = prevCenterX - (petDrawW / 2.0f);
             if (X < wa.Left) X = wa.Left;
-            if (X > wa.Right - WinW) X = wa.Right - WinW;
-            Y = wa.Bottom - WinH;
+            if (X > wa.Right - petDrawW) X = wa.Right - petDrawW;
+            Y = GroundY;
             if (prevBottom < wa.Bottom - 20) {
-                Y = Math.Min(wa.Bottom - WinH, prevBottom - WinH);
+                Y = Math.Min(GroundY, prevBottom - (OverlayMarginTop + petDrawH));
             }
             // UpdateLayeredWindow redimensiona e reposiciona atomicamente sem mexer em this.Size / this.Location
             RenderFrame(true);
@@ -1601,8 +1666,8 @@ ${speciesProfileInitCode}
         public void SpawnDustPuff() {
             ParticleItem p = new ParticleItem();
             p.Kind = "dust";
-            p.X = (WinW / 2.0f) + (FacingLeft ? 28.0f : -28.0f) + (float)rng.Next(-8, 9);
-            p.Y = WinH - 10.0f + (float)rng.Next(-4, 3);
+            p.X = ROT_PAD + (petDrawW / 2.0f) + (FacingLeft ? 28.0f : -28.0f) + (float)rng.Next(-8, 9);
+            p.Y = OverlayMarginTop + petDrawH - 10.0f + (float)rng.Next(-4, 3);
             p.Vx = FacingLeft ? 55.0f : -55.0f;
             p.Vy = -18.0f - (float)(rng.NextDouble() * 20.0);
             p.Size = 6.0f + (float)rng.Next(5);
@@ -1617,7 +1682,7 @@ ${speciesProfileInitCode}
             ParticleItem p = new ParticleItem();
             p.Kind = "text";
             p.Text = glyphs[rng.Next(glyphs.Length)];
-            p.X = (WinW / 2.0f) + (FacingLeft ? -16.0f : 16.0f) + (float)rng.Next(-18, 19);
+            p.X = ROT_PAD + (petDrawW / 2.0f) + (FacingLeft ? -16.0f : 16.0f) + (float)rng.Next(-18, 19);
             p.Y = OverlayMarginTop + (petDrawH * 0.45f) + (float)rng.Next(-14, 15);
             p.Vx = (float)(rng.NextDouble() * 22.0 - 11.0);
             p.Vy = -50.0f - (float)(rng.NextDouble() * 28.0);
@@ -1648,7 +1713,7 @@ ${speciesProfileInitCode}
             ParticleItem p = new ParticleItem();
             p.Kind = "text";
             p.Text = text;
-            p.X = (WinW / 2.0f) + (float)rng.Next(-28, 29);
+            p.X = ROT_PAD + (petDrawW / 2.0f) + (float)rng.Next(-28, 29);
             p.Y = OverlayMarginTop + 10.0f + (float)rng.Next(-6, 8);
             p.Vx = (float)(rng.NextDouble() * 40.0 - 20.0);
             p.Vy = -42.0f;
@@ -1663,7 +1728,7 @@ ${speciesProfileInitCode}
             ScratchOverlay sc = new ScratchOverlay();
             sc.LifeSec = 0.56f;
             sc.MaxLifeSec = 0.56f;
-            sc.OffsetX = (WinW / 2) + rng.Next(-22, 22);
+            sc.OffsetX = ROT_PAD + (petDrawW / 2) + rng.Next(-22, 22);
             sc.OffsetY = OverlayMarginTop + 34 + rng.Next(-10, 18);
             scratches.Add(sc);
         }
@@ -1689,6 +1754,7 @@ ${speciesProfileInitCode}
             Vy = 0;
             Vx = 0;
             hopOffsetY = 0f;
+            spriteRotationDeg = 0f;
             SpawnMoveParticle();
             SpawnMoveParticle();
             if (Profile.Personality == "brabo" && rng.Next(100) < 60) {
@@ -1698,6 +1764,21 @@ ${speciesProfileInitCode}
             } else {
                 State = "idle";
                 StateTimer = 0.65f;
+            }
+        }
+
+        public void CancelCustomActionSafe() {
+            if (activeCustomAction != null && activeCustomAction.MotionType == "tremble") {
+                X = customActionAnchorX;
+            }
+            activeCustomAction = null;
+            spriteRotationDeg = 0f;
+        }
+
+        public void OnFollowMouseDisabled() {
+            if (IsFlyer() && Y < GroundY - 5.0f && State != "sleep" && State != "custom_action") {
+                State = "fly_land";
+                StateTimer = 2.5f;
             }
         }
 
@@ -1719,25 +1800,46 @@ ${speciesProfileInitCode}
         public void TriggerCustomAction(CustomActionDef action) {
             if (action == null) return;
             ResetBoredom();
+            CancelCustomActionSafe();
             activeCustomAction = action;
             State = "custom_action";
-            customActionTotalSec = 3.2f + (float)rng.NextDouble() * 0.8f;
+            string mType = (action.MotionType != null) ? action.MotionType : "stationary";
+            customActionTotalSec = (mType == "fly_loop") ? 2.6f : (3.2f + (float)rng.NextDouble() * 0.8f);
             StateTimer = customActionTotalSec;
             customActionClock = 0f;
             customActionFrameTimer = 0f;
             customActionFrameIdx = 0;
             customActionParticleTimer = 0.95f;
             customActionSpinTimer = 0f;
+            flyWingTimer = 0f;
+            spriteRotationDeg = 0f;
             Vx = 0f;
             Vy = 0f;
             hopOffsetY = 0f;
-            if (!IsAquatic()) {
-                Y = GroundY;
-            }
-            customActionAnchorX = X;
-            customActionAnchorY = Y;
 
-            string mType = (action.MotionType != null) ? action.MotionType : "stationary";
+            Rectangle wa = Screen.PrimaryScreen.WorkingArea;
+            if (mType == "fly_loop") {
+                customActionStartY = Math.Min(Y, GroundY);
+                customActionDir = FacingLeft ? -1 : 1;
+                if (customActionDir < 0 && X < wa.Left + 190.0f) {
+                    customActionDir = 1;
+                    FacingLeft = false;
+                } else if (customActionDir > 0 && X > wa.Right - petDrawW - 190.0f) {
+                    customActionDir = -1;
+                    FacingLeft = true;
+                }
+                customActionAnchorX = X;
+                customActionAnchorY = customActionStartY;
+            } else {
+                if (!IsAquatic()) {
+                    Y = GroundY;
+                }
+                customActionAnchorX = X;
+                customActionAnchorY = Y;
+                customActionStartY = Y;
+                customActionDir = FacingLeft ? -1 : 1;
+            }
+
             if (mType == "hop") {
                 Vy = IsAquatic() ? -140.0f : -370.0f;
                 SpawnMoveParticle();
@@ -1754,19 +1856,76 @@ ${speciesProfileInitCode}
             SpawnFloatingParticle("\u2726", Color.FromArgb(255, 250, 204, 21), 0.90f);
         }
 
+        private void PickNewFlightTarget(Rectangle wa) {
+            float floorY = GroundY;
+            float usableW = Math.Max(120.0f, wa.Width - petDrawW - 36.0f);
+            float minX = wa.Left + 18.0f;
+            float maxX = Math.Max(minX + 40.0f, wa.Right - petDrawW - 18.0f);
+
+            float ceilingRatio = controller.FlightCeilingRatio;
+            float minY;
+            float maxY;
+            if (ceilingRatio > 0.6f) {
+                minY = wa.Top + 18.0f;
+                maxY = Math.Max(minY + 40.0f, floorY - 65.0f);
+            } else {
+                float bandH = Math.Max(110.0f, wa.Height * ceilingRatio);
+                minY = Math.Max(wa.Top + 18.0f, floorY - bandH);
+                maxY = Math.Max(minY + 30.0f, floorY - 45.0f);
+            }
+
+            float minTravel = Math.Min(usableW * 0.42f, 420.0f);
+            float bestX = minX + (float)(rng.NextDouble() * Math.Max(20.0f, maxX - minX));
+            float bestY = minY + (float)(rng.NextDouble() * Math.Max(20.0f, maxY - minY));
+            float bestScore = -1.0f;
+            bool nearTaskbar = (Y > floorY - 140.0f);
+            float upperHalfMaxY = minY + (maxY - minY) * 0.55f;
+
+            for (int attempt = 0; attempt < 6; attempt++) {
+                float candX = minX + (float)(rng.NextDouble() * Math.Max(20.0f, maxX - minX));
+                float candY;
+                if (nearTaskbar && ceilingRatio > 0.6f && attempt < 4) {
+                    candY = minY + (float)(rng.NextDouble() * Math.Max(20.0f, upperHalfMaxY - minY));
+                } else {
+                    candY = minY + (float)(rng.NextDouble() * Math.Max(20.0f, maxY - minY));
+                }
+                float dx = candX - X;
+                float dy = candY - Y;
+                float dist = (float)Math.Sqrt(dx * dx + dy * dy);
+                if (dist >= minTravel) {
+                    bestX = candX;
+                    bestY = candY;
+                    break;
+                }
+                if (dist > bestScore) {
+                    bestScore = dist;
+                    bestX = candX;
+                    bestY = candY;
+                }
+            }
+
+            flyTargetX = bestX;
+            flyTargetY = bestY;
+        }
+
         public void TriggerFlyRoam() {
+            TriggerFlyRoam(false);
+        }
+
+        public void TriggerFlyRoam(bool manualTrigger) {
             if (!IsFlyer()) return;
             ResetBoredom();
+            CancelCustomActionSafe();
             Rectangle wa = Screen.PrimaryScreen.WorkingArea;
+            float floorY = GroundY;
             State = "fly_roam";
-            StateTimer = 4.2f + (float)rng.NextDouble() * 2.8f;
+            StateTimer = manualTrigger ? 9.5f : (7.5f + (float)rng.NextDouble() * 5.0f);
             flyPhase = (float)(rng.NextDouble() * Math.PI * 2.0);
-            flyDescending = false;
+            flyWingTimer = 0f;
             hopOffsetY = 0f;
-            float maxBand = Math.Max(wa.Top + 40.0f, wa.Bottom - WinH - 140.0f);
-            float minBand = wa.Top + 40.0f;
-            flyTargetY = minBand + (float)(rng.NextDouble() * Math.Max(20.0f, maxBand - minBand));
-            FacingLeft = (rng.Next(2) == 0);
+            flyTakeoffTimer = (Y >= floorY - 18.0f) ? 0.52f : 0f;
+            PickNewFlightTarget(wa);
+            FacingLeft = (flyTargetX < X);
             SpawnMoveParticle();
             SpawnFloatingParticle(GetSpeciesSoundAction(), Color.FromArgb(255, 56, 189, 248), 0.88f);
         }
@@ -1777,6 +1936,7 @@ ${speciesProfileInitCode}
                 controller.PetBothDuringNap();
                 return;
             }
+            CancelCustomActionSafe();
             if (State == "sleep") {
                 // Acorda suavemente espreguiçando quando clicado
                 if (Profile.Personality == "preguicoso") {
@@ -1825,6 +1985,7 @@ ${speciesProfileInitCode}
         }
 
         public void TriggerGrumpyOutburst() {
+            CancelCustomActionSafe();
             int roll = rng.Next(3);
             irritationMeter = 0;
             recentPetsCount = 0;
@@ -1872,6 +2033,7 @@ ${speciesProfileInitCode}
 
         public void TriggerJump() {
             ResetBoredom();
+            CancelCustomActionSafe();
             if (IsAquatic()) {
                 // Mergulho/impulso rápido aquático com bolhas
                 State = "zoomies";
@@ -1916,6 +2078,7 @@ ${speciesProfileInitCode}
         }
 
         public void TriggerZoomies() {
+            CancelCustomActionSafe();
             State = "zoomies";
             StateTimer = 3.0f;
             FacingLeft = (rng.Next(2) == 0);
@@ -1952,17 +2115,62 @@ ${speciesProfileInitCode}
         }
 
         public void TriggerStretch() {
+            TriggerStretch(false);
+        }
+
+        public void TriggerStretch(bool resumeWalk) {
             ResetBoredom();
-            Vx = 0;
+            CancelCustomActionSafe();
+            Vx = 0f;
+            Vy = 0f;
+            spriteRotationDeg = 0f;
+            wakeToWalk = resumeWalk;
             State = "stretch";
             StateTimer = 1.7f;
         }
 
-        public void TriggerNap(float durationSec) {
+        public void EnterNapTogether(float durationSec) {
             ResetBoredom();
+            CancelCustomActionSafe();
             Vx = 0f;
             Vy = 0f;
             hopOffsetY = 0f;
+            spriteRotationDeg = 0f;
+            DuoNapReady = false;
+            if (!IsAquatic()) {
+                Y = GroundY;
+            } else {
+                swimBaseY = Y;
+            }
+            State = "nap_together";
+            StateTimer = durationSec;
+            sleepBreathTimer = 0f;
+            sleepBreathFrame = 1;
+            zzzTimer = 0.45f;
+        }
+
+        private bool IsShortReactionState() {
+            return State == "happy" || State == "hiss" || State == "bite" ||
+                   State == "scratch" || State == "stretch" || State == "lunge";
+        }
+
+        private bool ShouldChaseBall(BallForm ball) {
+            if (ball == null || !ball.Visible || ball.Dragging) return false;
+            if (ChaseBallTimer > 0f) return true;
+            if (BallInterestCooldown <= 0f && (Math.Abs(ball.Vx) > 45.0f || Math.Abs(ball.Vy) > 45.0f)) {
+                ChaseBallTimer = 6.0f + (float)(rng.NextDouble() * 3.0);
+                return true;
+            }
+            return false;
+        }
+
+        public void TriggerNap(float durationSec) {
+            ResetBoredom();
+            CancelCustomActionSafe();
+            Vx = 0f;
+            Vy = 0f;
+            hopOffsetY = 0f;
+            spriteRotationDeg = 0f;
             if (!IsAquatic()) {
                 Y = GroundY;
             } else {
@@ -1978,6 +2186,8 @@ ${speciesProfileInitCode}
 
         public void TriggerWalk() {
             ResetBoredom();
+            CancelCustomActionSafe();
+            spriteRotationDeg = 0f;
             State = "walk";
             StateTimer = 2.6f;
             FacingLeft = (rng.Next(2) == 0);
@@ -2049,8 +2259,8 @@ ${speciesProfileInitCode}
                     X = wa.Left + 8;
                     FacingLeft = false;
                     SpawnMoveParticle();
-                } else if (X >= wa.Right - WinW - 8) {
-                    X = wa.Right - WinW - 8;
+                } else if (X >= wa.Right - petDrawW - 8) {
+                    X = wa.Right - petDrawW - 8;
                     FacingLeft = true;
                     SpawnMoveParticle();
                 }
@@ -2085,24 +2295,68 @@ ${speciesProfileInitCode}
                     X = wa.Left + 10;
                     FacingLeft = false;
                     Vx = Math.Abs(Vx);
-                } else if (X >= wa.Right - WinW - 10) {
-                    X = wa.Right - WinW - 10;
+                } else if (X >= wa.Right - petDrawW - 10) {
+                    X = wa.Right - petDrawW - 10;
                     FacingLeft = true;
                     Vx = -Math.Abs(Vx);
                 }
             } else if (mType == "fly_loop") {
-                float progress = Math.Min(1.0f, customActionClock / Math.Max(0.5f, customActionTotalSec));
-                float liftArc = (float)Math.Sin(progress * Math.PI);
-                float cruiseSpeed = Math.Max(160.0f, EffectiveRunSpeed * 0.95f);
-                X += (FacingLeft ? -cruiseSpeed : cruiseSpeed) * dt;
-                if (X <= wa.Left + 16) { X = wa.Left + 16; FacingLeft = false; }
-                if (X >= wa.Right - WinW - 16) { X = wa.Right - WinW - 16; FacingLeft = true; }
-                float maxLift = Math.Min(210.0f, Math.Max(80.0f, customActionAnchorY - (wa.Top + 36.0f)));
-                Y = customActionAnchorY - (liftArc * maxLift) + (float)Math.Sin(customActionClock * 5.2f) * 18.0f;
-                if (Y < wa.Top + 20.0f) Y = wa.Top + 20.0f;
+                // Looping real 360° no ar em 3 fases suaves (~2.6s), direção travada em customActionDir (NUNCA inverte FacingLeft)
+                flyWingTimer += dt;
+                if (flyWingTimer >= 0.0625f) {
+                    flyWingTimer -= 0.0625f;
+                    runCycleIdx = (runCycleIdx + 1) % 4;
+                }
+                float progress = Math.Max(0f, Math.Min(1.0f, customActionClock / Math.Max(0.5f, customActionTotalSec)));
+                float radiusX = 88.0f * scaleFactor;
+                float radiusY = 72.0f * scaleFactor;
+                float entryX = customActionAnchorX + customActionDir * 52.0f * scaleFactor;
+                float minEntryY = wa.Top + 24.0f + radiusY * 2.0f;
+                float entryY = Math.Max(minEntryY, customActionStartY - 82.0f * scaleFactor);
+                float circleCenterX = entryX;
+                float circleCenterY = entryY - radiusY;
+
+                if (progress < 0.16f) {
+                    // Fase 1 (0%-16%): decolagem smoothstep até a entrada do loop
+                    float p = progress / 0.16f;
+                    float s = p * p * (3.0f - 2.0f * p);
+                    X = customActionAnchorX + (entryX - customActionAnchorX) * s;
+                    Y = customActionStartY + (entryY - customActionStartY) * s;
+                    spriteRotationDeg = -customActionDir * (16.0f * s);
+                } else if (progress < 0.84f) {
+                    // Fase 2 (16%-84%): círculo vertical completo + rotação real 360°
+                    float u = (progress - 0.16f) / 0.68f;
+                    double theta = u * Math.PI * 2.0;
+                    X = circleCenterX + customActionDir * (float)Math.Sin(theta) * radiusX;
+                    Y = circleCenterY + (float)Math.Cos(theta) * radiusY;
+                    spriteRotationDeg = -customActionDir * (16.0f + u * 360.0f);
+                    dustEmitTimer += dt;
+                    if (dustEmitTimer >= 0.16f) {
+                        dustEmitTimer = 0f;
+                        bool isNote = (rng.Next(2) == 0);
+                        SpawnFloatingParticle(
+                            isNote ? "\u266A" : "\u2726",
+                            isNote ? Color.FromArgb(255, 56, 189, 248) : Color.FromArgb(255, 250, 204, 21),
+                            0.78f
+                        );
+                    }
+                } else {
+                    // Fase 3 (84%-100%): pouso smoothstep até floorY voltando rotação suavemente a 0°
+                    float p = (progress - 0.84f) / 0.16f;
+                    if (p > 1.0f) p = 1.0f;
+                    float s = p * p * (3.0f - 2.0f * p);
+                    float landX = entryX + customActionDir * 36.0f * scaleFactor;
+                    if (landX < wa.Left + 12.0f) landX = wa.Left + 12.0f;
+                    if (landX > wa.Right - petDrawW - 12.0f) landX = wa.Right - petDrawW - 12.0f;
+                    X = entryX + (landX - entryX) * s;
+                    Y = entryY + (floorY - entryY) * s;
+                    spriteRotationDeg = -customActionDir * (16.0f * (1.0f - s));
+                }
+
+                if (X < wa.Left + 8.0f) X = wa.Left + 8.0f;
+                if (X > wa.Right - petDrawW - 8.0f) X = wa.Right - petDrawW - 8.0f;
+                if (Y < wa.Top + 10.0f) Y = wa.Top + 10.0f;
                 if (!IsAquatic() && Y > floorY) Y = floorY;
-                dustEmitTimer += dt;
-                if (dustEmitTimer >= 0.22f) { dustEmitTimer = 0f; SpawnMoveParticle(); }
             } else if (mType == "float_spin") {
                 float progress = Math.Min(1.0f, customActionClock / Math.Max(0.5f, customActionTotalSec));
                 float env = (float)Math.Sin(progress * Math.PI);
@@ -2153,6 +2407,7 @@ ${speciesProfileInitCode}
                 }
                 Vx = 0f;
                 Vy = 0f;
+                spriteRotationDeg = 0f;
                 activeCustomAction = null;
                 State = "idle";
                 StateTimer = 0.9f;
@@ -2161,7 +2416,7 @@ ${speciesProfileInitCode}
 
         private void StepAquaticSimulation(BallForm ball, PreyForm prey, Rectangle wa, bool followMouse, bool autoEvents, bool swimFullScreen, float dt) {
             float minY = GetAquaticMinY(wa, swimFullScreen);
-            float maxY = wa.Bottom - WinH - 10.0f;
+            float maxY = GroundY - 10.0f;
             if (maxY < minY) maxY = minY;
 
             swimPhase += dt * 2.1f;
@@ -2206,16 +2461,34 @@ ${speciesProfileInitCode}
                 AdvanceDistanceSteps(move, true);
                 Y = swimBaseY + (float)Math.Sin(swimPhase * 2.8f) * 28.0f;
                 if (X <= wa.Left + 12) { X = wa.Left + 12; FacingLeft = false; SpawnBubbleParticle(); }
-                if (X >= wa.Right - WinW - 12) { X = wa.Right - WinW - 12; FacingLeft = true; SpawnBubbleParticle(); }
+                if (X >= wa.Right - petDrawW - 12) { X = wa.Right - petDrawW - 12; FacingLeft = true; SpawnBubbleParticle(); }
                 if (Y < minY) Y = minY;
                 if (Y > maxY) Y = maxY;
                 if (StateTimer <= 0f) { State = "happy"; StateTimer = 0.9f; }
                 return;
             }
 
-            if (ball != null && ball.Visible && !ball.Dragging) {
+            if (IsShortReactionState() && StateTimer > 0f) {
+                StateTimer -= dt;
+                Y = swimBaseY + (float)Math.Sin(swimPhase) * 10.0f;
+                if (Y < minY) Y = minY;
+                if (Y > maxY) Y = maxY;
+                if (StateTimer <= 0f) {
+                    if (wakeToWalk) {
+                        wakeToWalk = false;
+                        State = "walk";
+                        StateTimer = 2.4f;
+                    } else {
+                        State = "idle";
+                        StateTimer = 0.7f;
+                    }
+                }
+                return;
+            }
+
+            if (ShouldChaseBall(ball)) {
                 float bx = ball.X + (ball.BallSize / 2.0f);
-                float by = ball.Y + (ball.BallSize / 2.0f) - (WinH / 2.0f);
+                float by = ball.Y + (ball.BallSize / 2.0f) - (OverlayMarginTop + petDrawH * 0.5f);
                 if (by < minY) by = minY;
                 if (by > maxY) by = maxY;
                 float dx = bx - CenterX;
@@ -2245,7 +2518,7 @@ ${speciesProfileInitCode}
 
             if (followMouse) {
                 Point cp = Cursor.Position;
-                float targetY = cp.Y - (WinH / 2.0f);
+                float targetY = cp.Y - (OverlayMarginTop + petDrawH * 0.5f);
                 if (targetY < minY) targetY = minY;
                 if (targetY > maxY) targetY = maxY;
                 float dx = cp.X - CenterX;
@@ -2265,6 +2538,7 @@ ${speciesProfileInitCode}
                 } else {
                     Y = swimBaseY + (float)Math.Sin(swimPhase) * 8.0f;
                     State = (Profile.Personality == "brabo") ? "hiss" : "happy";
+                    StateTimer = 0f;
                 }
                 return;
             }
@@ -2288,8 +2562,8 @@ ${speciesProfileInitCode}
                         X = wa.Left + 16;
                         FacingLeft = false;
                         swimTargetY = minY + (float)(rng.NextDouble() * Math.Max(16.0f, maxY - minY));
-                    } else if (X >= wa.Right - WinW - 16) {
-                        X = wa.Right - WinW - 16;
+                    } else if (X >= wa.Right - petDrawW - 16) {
+                        X = wa.Right - petDrawW - 16;
                         FacingLeft = true;
                         swimTargetY = minY + (float)(rng.NextDouble() * Math.Max(16.0f, maxY - minY));
                     }
@@ -2309,56 +2583,270 @@ ${speciesProfileInitCode}
 
         private void StepFlyRoam(Rectangle wa, float floorY, float dt) {
             StateTimer -= dt;
-            flyPhase += dt * 3.8f;
+            flyPhase += dt;
+            flyWingTimer += dt;
+            if (flyWingTimer >= 0.066f) {
+                flyWingTimer -= 0.066f;
+                runCycleIdx = (runCycleIdx + 1) % 4;
+            }
 
-            float spd = Math.Max(165.0f, EffectiveRunSpeed * 0.92f);
-            float moveX = (FacingLeft ? -spd : spd) * dt;
-            X += moveX;
-            AdvanceDistanceSteps(moveX, true);
+            float spd = (SpeciesProfile != null) ? SpeciesProfile.SpeedMultiplier : 1.0f;
+            float minY = wa.Top + 12.0f;
+            float maxY = Math.Max(minY + 20.0f, floorY - 12.0f);
 
-            if (X <= wa.Left + 16) {
-                X = wa.Left + 16;
+            if (flyTakeoffTimer > 0f) {
+                flyTakeoffTimer -= dt;
+                float dir = FacingLeft ? -1.0f : 1.0f;
+                float desiredVx = dir * 150.0f * spd;
+                float desiredVy = -255.0f * spd;
+                float blend = Math.Min(1.0f, dt * 6.0f);
+                Vx += (desiredVx - Vx) * blend;
+                Vy += (desiredVy - Vy) * blend;
+                X += Vx * dt;
+                Y += Vy * dt;
+                float targetRot = -dir * 12.0f;
+                spriteRotationDeg += (targetRot - spriteRotationDeg) * Math.Min(1.0f, dt * 8.0f);
+            } else {
+                float waveY = flyTargetY + (float)Math.Sin(flyPhase * 4.6f) * 28.0f;
+                if (waveY < minY) waveY = minY;
+                if (waveY > maxY) waveY = maxY;
+                float dx = flyTargetX - X;
+                float dy = waveY - Y;
+                float dist = (float)Math.Sqrt(dx * dx + dy * dy);
+                if (dist < 56.0f) {
+                    PickNewFlightTarget(wa);
+                    dx = flyTargetX - X;
+                    dy = flyTargetY - Y;
+                    dist = (float)Math.Sqrt(dx * dx + dy * dy);
+                }
+
+                float cruiseSpd = Math.Max(200.0f, Math.Min(305.0f, 185.0f + dist * 0.28f)) * spd;
+                float invD = (dist > 1.0f) ? (1.0f / dist) : 0f;
+                float desiredVx = dx * invD * cruiseSpd;
+                float desiredVy = dy * invD * cruiseSpd;
+                float lerpT = Math.Min(1.0f, dt * 2.8f);
+                Vx += (desiredVx - Vx) * lerpT;
+                Vy += (desiredVy - Vy) * lerpT;
+                X += Vx * dt;
+                Y += Vy * dt;
+
+                if (Math.Abs(Vx) > 22.0f) {
+                    FacingLeft = (Vx < 0f);
+                }
+
+                float dir = FacingLeft ? -1.0f : 1.0f;
+                float tilt = (Vy / 240.0f) * 14.0f * dir;
+                if (tilt < -14.0f) tilt = -14.0f;
+                if (tilt > 14.0f) tilt = 14.0f;
+                spriteRotationDeg += (tilt - spriteRotationDeg) * Math.Min(1.0f, dt * 6.5f);
+            }
+
+            if (X <= wa.Left + 8.0f) {
+                X = wa.Left + 8.0f;
+                Vx = Math.Abs(Vx);
                 FacingLeft = false;
-            } else if (X >= wa.Right - WinW - 16) {
-                X = wa.Right - WinW - 16;
+            } else if (X >= wa.Right - petDrawW - 8.0f) {
+                X = wa.Right - petDrawW - 8.0f;
+                Vx = -Math.Abs(Vx);
                 FacingLeft = true;
             }
-
-            if (StateTimer <= 0f) {
-                flyDescending = true;
-            }
-
-            if (flyDescending) {
-                float dy = floorY - Y;
-                float descend = Math.Min(dy, 210.0f * dt);
-                Y += descend;
-                if (Y >= floorY - 2.0f) {
-                    Y = floorY;
-                    flyDescending = false;
-                    State = "idle";
-                    StateTimer = 1.2f;
-                    SpawnMoveParticle();
-                }
-            } else {
-                float desiredY = flyTargetY + (float)Math.Sin(flyPhase) * 26.0f;
-                float minY = wa.Top + 26.0f;
-                float maxY = Math.Max(minY, floorY - 50.0f);
-                if (desiredY < minY) desiredY = minY;
-                if (desiredY > maxY) desiredY = maxY;
-                Y += (desiredY - Y) * Math.Min(1.0f, dt * 3.2f);
-            }
+            if (Y < minY) { Y = minY; if (Vy < 0f) Vy = 0f; }
+            if (Y > maxY) { Y = maxY; if (Vy > 0f) Vy = 0f; }
 
             dustEmitTimer += dt;
             if (dustEmitTimer >= 0.42f) {
                 dustEmitTimer = 0f;
                 SpawnMoveParticle();
             }
+
+            if (StateTimer <= 0f) {
+                State = "fly_land";
+                StateTimer = 3.0f;
+            }
+        }
+
+        private void StepFlyLand(Rectangle wa, float floorY, float dt) {
+            flyWingTimer += dt;
+            if (flyWingTimer >= 0.075f) {
+                flyWingTimer -= 0.075f;
+                runCycleIdx = (runCycleIdx + 1) % 4;
+            }
+
+            float distToFloor = Math.Max(0f, floorY - Y);
+            float dir = FacingLeft ? -1.0f : 1.0f;
+            float targetVy = Math.Max(75.0f, Math.Min(230.0f, distToFloor * 1.6f));
+            float targetVx = dir * Math.Max(45.0f, Math.Min(160.0f, distToFloor * 0.85f));
+            float blend = Math.Min(1.0f, dt * 4.0f);
+            Vx += (targetVx - Vx) * blend;
+            Vy += (targetVy - Vy) * blend;
+            X += Vx * dt;
+            Y += Vy * dt;
+
+            if (X <= wa.Left + 8.0f) {
+                X = wa.Left + 8.0f;
+                Vx = Math.Abs(Vx);
+                FacingLeft = false;
+            } else if (X >= wa.Right - petDrawW - 8.0f) {
+                X = wa.Right - petDrawW - 8.0f;
+                Vx = -Math.Abs(Vx);
+                FacingLeft = true;
+            }
+
+            float tiltFactor = Math.Min(1.0f, distToFloor / 90.0f);
+            float tilt = (Vy / 240.0f) * 10.0f * dir * tiltFactor;
+            if (tilt < -12.0f) tilt = -12.0f;
+            if (tilt > 12.0f) tilt = 12.0f;
+            spriteRotationDeg += (tilt - spriteRotationDeg) * Math.Min(1.0f, dt * 7.0f);
+
+            if (Y >= floorY - 2.0f) {
+                Y = floorY;
+                Vx = 0f;
+                Vy = 0f;
+                spriteRotationDeg = 0f;
+                State = "idle";
+                StateTimer = 1.2f;
+                SpawnMoveParticle();
+            }
+        }
+
+        private void StepFlyerFollowMouse(Rectangle wa, float floorY, Point cp, float dt) {
+            bool cursorNearFloor = (cp.Y >= floorY - 26.0f);
+            if (cursorNearFloor && Y >= floorY - 8.0f) {
+                Y = floorY;
+                Vy = 0f;
+                spriteRotationDeg = 0f;
+                StepFollowMouse(dt);
+                return;
+            }
+
+            flyWingTimer += dt;
+            if (flyWingTimer >= 0.066f) {
+                flyWingTimer -= 0.066f;
+                runCycleIdx = (runCycleIdx + 1) % 4;
+            }
+
+            float targetX = cp.X - (petDrawW * 0.5f);
+            float targetY = cp.Y - (OverlayMarginTop + petDrawH * 0.5f);
+            if (targetY < wa.Top + 12.0f) targetY = wa.Top + 12.0f;
+            if (targetY > floorY) targetY = floorY;
+
+            float dx = targetX - X;
+            float dy = targetY - Y;
+            float dist = (float)Math.Sqrt(dx * dx + dy * dy);
+            State = "fly_follow";
+
+            if (dist <= 44.0f) {
+                // Pairando suavemente batendo asas ao lado do cursor
+                flyPhase += dt * 5.2f;
+                Vx *= (float)Math.Pow(0.08, dt);
+                Vy = (float)Math.Sin(flyPhase) * 26.0f;
+                Y += Vy * dt;
+                spriteRotationDeg += (0f - spriteRotationDeg) * Math.Min(1.0f, dt * 7.0f);
+            } else {
+                float spd = Math.Max(175.0f, Math.Min(360.0f, 155.0f + dist * 0.65f));
+                float invD = 1.0f / dist;
+                float desiredVx = dx * invD * spd;
+                float desiredVy = dy * invD * spd;
+                float lerpT = Math.Min(1.0f, dt * 5.2f);
+                Vx += (desiredVx - Vx) * lerpT;
+                Vy += (desiredVy - Vy) * lerpT;
+                X += Vx * dt;
+                Y += Vy * dt;
+
+                if (Math.Abs(dx) > 10.0f) {
+                    FacingLeft = (dx < 0f);
+                }
+
+                float dir = FacingLeft ? -1.0f : 1.0f;
+                float tilt = (Vy / 240.0f) * 14.0f * dir;
+                if (tilt < -14.0f) tilt = -14.0f;
+                if (tilt > 14.0f) tilt = 14.0f;
+                spriteRotationDeg += (tilt - spriteRotationDeg) * Math.Min(1.0f, dt * 7.0f);
+            }
+
+            if (Y < wa.Top + 12.0f) Y = wa.Top + 12.0f;
+            if (Y >= floorY) {
+                Y = floorY;
+                Vy = 0f;
+                if (cursorNearFloor) {
+                    spriteRotationDeg = 0f;
+                }
+            }
+        }
+
+        private void StepFlyerChaseTarget(Rectangle wa, float floorY, float targetCenterX, float targetCenterY, float dt, bool isBall, BallForm ball) {
+            flyWingTimer += dt;
+            if (flyWingTimer >= 0.064f) {
+                flyWingTimer -= 0.064f;
+                runCycleIdx = (runCycleIdx + 1) % 4;
+            }
+
+            float targetX = targetCenterX - (petDrawW * 0.5f);
+            float targetY = targetCenterY - (OverlayMarginTop + petDrawH * 0.5f);
+            if (targetY < wa.Top + 12.0f) targetY = wa.Top + 12.0f;
+            if (targetY > floorY) targetY = floorY;
+
+            float dx = targetX - X;
+            float dy = targetY - Y;
+            float dist = (float)Math.Sqrt(dx * dx + dy * dy);
+            State = "fly_follow";
+
+            if (dist > 46.0f) {
+                float spd = Math.Max(195.0f, Math.Min(370.0f, 180.0f + dist * 0.6f));
+                float invD = 1.0f / dist;
+                float desiredVx = dx * invD * spd;
+                float desiredVy = dy * invD * spd;
+                float lerpT = Math.Min(1.0f, dt * 5.0f);
+                Vx += (desiredVx - Vx) * lerpT;
+                Vy += (desiredVy - Vy) * lerpT;
+                X += Vx * dt;
+                Y += Vy * dt;
+
+                if (Math.Abs(dx) > 8.0f) FacingLeft = (dx < 0f);
+                float dir = FacingLeft ? -1.0f : 1.0f;
+                float tilt = (Vy / 240.0f) * 14.0f * dir;
+                if (tilt < -14.0f) tilt = -14.0f;
+                if (tilt > 14.0f) tilt = 14.0f;
+                spriteRotationDeg += (tilt - spriteRotationDeg) * Math.Min(1.0f, dt * 7.0f);
+            } else if (isBall && ball != null) {
+                bool grumpyKick = (Profile.Personality == "brabo");
+                ball.KickByPet(CenterX, grumpyKick);
+                SpawnMoveParticle();
+                spriteRotationDeg = 0f;
+                State = grumpyKick ? "scratch" : "happy";
+                StateTimer = 0.50f;
+                SpawnFloatingParticle(
+                    grumpyKick ? GetSpeciesSoundAngry() : GetSpeciesSoundAction(),
+                    grumpyKick ? Color.FromArgb(255, 239, 68, 68) : Color.FromArgb(255, 56, 189, 248),
+                    0.68f
+                );
+            } else {
+                flyPhase += dt * 6.0f;
+                Y += (float)Math.Sin(flyPhase) * 24.0f * dt;
+                dustEmitTimer += dt;
+                if (dustEmitTimer >= 0.45f) {
+                    dustEmitTimer = 0f;
+                    SpawnFloatingParticle("\u2726", Color.FromArgb(255, 250, 204, 21), 0.65f);
+                }
+            }
+
+            if (Y < wa.Top + 12.0f) Y = wa.Top + 12.0f;
+            if (Y > floorY) Y = floorY;
         }
 
         public void StepSimulation(BallForm ball, PreyForm prey, PetForm partner, bool followMouse, bool autoEvents, float dt) {
             if (!this.Visible) return;
             animClock += dt;
             if (TagCooldownSec > 0) TagCooldownSec -= dt;
+            if (ChaseBallTimer > 0f) {
+                ChaseBallTimer -= dt;
+                if (ChaseBallTimer <= 0f) {
+                    ChaseBallTimer = 0f;
+                    BallInterestCooldown = 12.0f;
+                }
+            } else if (BallInterestCooldown > 0f) {
+                BallInterestCooldown -= dt;
+            }
             if (petCooldownTimer > 0) {
                 petCooldownTimer -= dt;
                 if (petCooldownTimer <= 0) recentPetsCount = 0;
@@ -2367,7 +2855,7 @@ ${speciesProfileInitCode}
             UpdateParticles(dt);
 
             Rectangle wa = Screen.PrimaryScreen.WorkingArea;
-            float floorY = wa.Bottom - WinH;
+            float floorY = GroundY;
 
             if (Dragging && dragMoved) {
                 RenderFrame(false);
@@ -2379,6 +2867,7 @@ ${speciesProfileInitCode}
                 Vx = 0f;
                 Vy = 0f;
                 hopOffsetY = 0f;
+                spriteRotationDeg = 0f;
                 if (IsAquatic()) {
                     swimPhase += dt * 1.1f;
                     Y = swimBaseY + (float)Math.Sin(swimPhase) * 5.0f;
@@ -2421,9 +2910,9 @@ ${speciesProfileInitCode}
             }
 
             // Medidor de irritação ao deixar cursor parado sobre pet brabo
-            if (Profile.Personality == "brabo" && !Dragging && State != "nap_together") {
+            if (Profile.Personality == "brabo" && !Dragging && State != "nap_together" && State != "meet_nap") {
                 Point cp = Cursor.Position;
-                bool cursorOverPet = (cp.X >= X + 16 && cp.X <= X + WinW - 16 && cp.Y >= Y + OverlayMarginTop && cp.Y <= Y + WinH);
+                bool cursorOverPet = (cp.X >= X + 16 && cp.X <= X + petDrawW - 16 && cp.Y >= Y + OverlayMarginTop && cp.Y <= Y + OverlayMarginTop + petDrawH);
                 if (cursorOverPet) {
                     hoverTimer += dt;
                     if (hoverTimer >= 1.1f && State != "hiss" && State != "bite" && State != "scratch") {
@@ -2450,39 +2939,88 @@ ${speciesProfileInitCode}
             // MODO AQUÁTICO 100% SEM GRAVIDADE
             if (IsAquatic()) {
                 StepAquaticSimulation(ball, prey, wa, followMouse, autoEvents, controller.SwimFullScreen, dt);
-                if (X < wa.Left - OverlayMarginSide) { X = wa.Left - OverlayMarginSide; FacingLeft = false; }
-                if (X > wa.Right - WinW + OverlayMarginSide) { X = wa.Right - WinW + OverlayMarginSide; FacingLeft = true; }
+                if (X < wa.Left) { X = wa.Left; FacingLeft = false; }
+                if (X > wa.Right - petDrawW) { X = wa.Right - petDrawW; FacingLeft = true; }
                 RenderFrame(false);
                 return;
             }
 
-            // MODO VOO LIVRE PARA AVES (FLY_ROAM)
-            if (State == "fly_roam" && IsFlyer()) {
-                StepFlyRoam(wa, floorY, dt);
-                if (X < wa.Left - OverlayMarginSide) { X = wa.Left - OverlayMarginSide; FacingLeft = false; }
-                if (X > wa.Right - WinW + OverlayMarginSide) { X = wa.Right - WinW + OverlayMarginSide; FacingLeft = true; }
-                RenderFrame(false);
-                return;
-            }
-
-            // Gravidade e queda (aves planam suavemente com 35% da gravidade; rastejadores caem suavemente com 45%)
-            if (Y < floorY || Vy < 0) {
-                hopOffsetY = 0f;
-                float grav = 1650.0f;
-                if (State == "fall" && IsFlyer()) {
-                    grav = 1650.0f * 0.35f;
-                } else if (State == "fall" && IsCrawler()) {
-                    grav = 1650.0f * 0.45f;
+            // PRIORIDADE AÉREA PARA TODOS OS VOADORES (flyer) — ANTES DE GRAVIDADE / QUEDA!
+            if (IsFlyer()) {
+                bool canInterruptAir = (!IsShortReactionState() || StateTimer <= 0f);
+                // 1. Caçar brinquedo / presa voando sempre que estiver acima do chão
+                if (canInterruptAir && State != "meet_nap" && State != "nap_together") {
+                    if (prey != null && prey.Visible && (prey.PreyKind == "butterfly" || prey.Y < wa.Bottom - 80.0f || Y < floorY - 5.0f)) {
+                        StepFlyerChaseTarget(wa, floorY, prey.X + prey.PreyWidth * 0.5f, prey.Y + 20.0f, dt, false, null);
+                        if (X < wa.Left) { X = wa.Left; FacingLeft = false; }
+                        if (X > wa.Right - petDrawW) { X = wa.Right - petDrawW; FacingLeft = true; }
+                        RenderFrame(false);
+                        return;
+                    }
+                    if (ShouldChaseBall(ball) && (ball.Y < wa.Bottom - ball.BallSize - 32.0f || Y < floorY - 5.0f)) {
+                        StepFlyerChaseTarget(wa, floorY, ball.X + ball.BallSize * 0.5f, ball.Y + ball.BallSize * 0.5f, dt, true, ball);
+                        if (X < wa.Left) { X = wa.Left; FacingLeft = false; }
+                        if (X > wa.Right - petDrawW) { X = wa.Right - petDrawW; FacingLeft = true; }
+                        RenderFrame(false);
+                        return;
+                    }
                 }
-                Vy += grav * dt;
-                if (State == "fall" && IsFlyer() && Vy > 260.0f) Vy = 260.0f;
-                if (State == "fall" && IsCrawler() && Vy > 300.0f) Vy = 300.0f;
-                Y += Vy * dt;
-                X += Vx * dt;
+
+                // 2. Seguir o mouse voando ANTES de State == "fall" ou Y < floorY - 1f
+                if (followMouse && canInterruptAir && State != "meet_nap" && State != "nap_together") {
+                    Point cp = Cursor.Position;
+                    if (cp.Y < floorY - 26.0f || Y < floorY - 5.0f) {
+                        StepFlyerFollowMouse(wa, floorY, cp, dt);
+                        if (X < wa.Left) { X = wa.Left; FacingLeft = false; }
+                        if (X > wa.Right - petDrawW) { X = wa.Right - petDrawW; FacingLeft = true; }
+                        RenderFrame(false);
+                        return;
+                    }
+                }
+
+                // 3. Voo livre pela tela inteira e pouso suave diagonal
+                if (State == "fly_roam") {
+                    StepFlyRoam(wa, floorY, dt);
+                    if (X < wa.Left) { X = wa.Left; FacingLeft = false; }
+                    if (X > wa.Right - petDrawW) { X = wa.Right - petDrawW; FacingLeft = true; }
+                    RenderFrame(false);
+                    return;
+                }
+                if (State == "fly_land") {
+                    StepFlyLand(wa, floorY, dt);
+                    if (X < wa.Left) { X = wa.Left; FacingLeft = false; }
+                    if (X > wa.Right - petDrawW) { X = wa.Right - petDrawW; FacingLeft = true; }
+                    RenderFrame(false);
+                    return;
+                }
+            }
+
+            // Gravidade e queda (voadores descem flutuando com gravidade reduzida e deriva senoidal)
+            if (State == "fall" || Y < floorY - 1.0f || Vy < 0) {
+                hopOffsetY = 0f;
+                if (State == "fall" && IsFlyer()) {
+                    fallDriftClock += dt;
+                    Vy = Math.Min(140.0f, Vy + 240.0f * dt);
+                    float driftVx = (float)Math.Sin(fallDriftClock * 6.5f) * 38.0f;
+                    X += driftVx * dt;
+                    Y += Vy * dt;
+                    float fallTilt = (float)Math.Sin(fallDriftClock * 6.5f) * 8.0f;
+                    spriteRotationDeg += (fallTilt - spriteRotationDeg) * Math.Min(1.0f, dt * 6.0f);
+                } else {
+                    float grav = 1650.0f;
+                    if (State == "fall" && IsCrawler()) {
+                        grav = 1650.0f * 0.45f;
+                    }
+                    Vy += grav * dt;
+                    if (State == "fall" && IsCrawler() && Vy > 300.0f) Vy = 300.0f;
+                    Y += Vy * dt;
+                    X += Vx * dt;
+                }
                 if (Y >= floorY) {
                     Y = floorY;
                     Vy = 0;
                     Vx = 0;
+                    spriteRotationDeg = 0f;
                     if (State == "fall" || State == "grab") {
                         OnLandedFromDrop();
                     } else if (State == "jump" || State == "flip" || State == "spin_jump") {
@@ -2492,13 +3030,14 @@ ${speciesProfileInitCode}
                     }
                 }
             } else {
+                spriteRotationDeg = 0f;
                 // Medidor de tédio -> Bater / arranhar a tela
                 float boredomLimit = 23.0f;
                 if (Profile.Personality == "carinhoso") boredomLimit = 15.5f;
                 else if (Profile.Personality == "preguicoso") boredomLimit = 33.0f;
                 else if (Profile.Personality == "eletrico") boredomLimit = 19.0f;
 
-                if (autoEvents && State != "nap_together" && State != "tag" && State != "tumble" && State != "screen_tap") {
+                if (autoEvents && State != "meet_nap" && State != "nap_together" && State != "tag" && State != "tumble" && State != "screen_tap") {
                     boredomTimer += dt;
                     if (boredomTimer >= boredomLimit) {
                         boredomTimer = 0f;
@@ -2506,34 +3045,49 @@ ${speciesProfileInitCode}
                     }
                 }
 
-                // Prioridade de comportamento no chão
-                if (State == "lunge") {
+                // Se o parceiro ficou oculto durante atividade em dupla, volta suavemente para idle
+                if ((State == "meet_nap" || State == "nap_together" || State == "tag" || State == "tumble") &&
+                    (partner == null || !partner.Visible)) {
+                    State = "idle";
+                    StateTimer = 0.8f;
+                    DuoNapReady = false;
+                }
+
+                // Prioridade de comportamento no chão:
+                // 1) Estados curtos de reação (happy, hiss, bite, scratch, stretch, lunge) completam StateTimer ANTES de perseguir bolinha/presa/mouse
+                if (IsShortReactionState() && StateTimer > 0f) {
                     StateTimer -= dt;
-                    X += Vx * dt;
-                    Vx *= (float)Math.Pow(0.20, dt);
+                    if (State == "lunge") {
+                        X += Vx * dt;
+                        Vx *= (float)Math.Pow(0.20, dt);
+                    } else {
+                        UpdateHopCurve(dt, false, false);
+                    }
                     if (StateTimer <= 0f) {
                         Vx = 0f;
-                        State = "idle";
-                        StateTimer = 0.7f;
+                        if (wakeToWalk) {
+                            wakeToWalk = false;
+                            State = "walk";
+                            StateTimer = 2.0f + (float)rng.NextDouble() * 1.5f;
+                            FacingLeft = (rng.Next(2) == 0);
+                        } else {
+                            State = "idle";
+                            StateTimer = 0.65f;
+                        }
                     }
                 } else if (State == "tumble") {
                     StateTimer -= dt;
                     dustEmitTimer += dt;
                     if (dustEmitTimer >= 0.12f) { dustEmitTimer = 0f; SpawnMoveParticle(); }
                     if (StateTimer <= 0f) {
-                        if (SpeciesProfile == null || SpeciesProfile.CanJumpHigh) {
-                            Vy = -430.0f;
-                        }
-                        Vx = FacingLeft ? -220.0f : 220.0f;
-                        IsTagChaser = !IsTagChaser;
-                        TagCooldownSec = 0.9f;
-                        State = "tag";
-                        StateTimer = 3.4f;
+                        controller.OnDuoTumbleComplete(this, partner);
                     }
-                } else if (State == "tag" && partner != null && partner.Visible && partner.State != "sleep") {
+                } else if (State == "tag" && partner != null && partner.Visible && partner.State != "sleep" && partner.State != "meet_nap" && partner.State != "nap_together") {
                     StepDuoTag(partner, wa, dt);
+                } else if (State == "meet_nap" && partner != null && partner.Visible) {
+                    StepDuoMeetNap(partner, wa, dt);
                 } else if (State == "nap_together" && partner != null && partner.Visible) {
-                    StepDuoNap(partner, wa, dt);
+                    StepDuoNapTogether(partner, dt);
                 } else if (State == "screen_tap") {
                     UpdateHopCurve(dt, false, false);
                     StateTimer -= dt;
@@ -2554,7 +3108,7 @@ ${speciesProfileInitCode}
                     StepZoomies(wa, dt);
                 } else if (prey != null && prey.Visible) {
                     StepChasePrey(prey, dt);
-                } else if (ball != null && ball.Visible && !ball.Dragging) {
+                } else if (ShouldChaseBall(ball)) {
                     StepChaseBall(ball, dt);
                 } else if (followMouse) {
                     StepFollowMouse(dt);
@@ -2563,12 +3117,12 @@ ${speciesProfileInitCode}
                 }
             }
 
-            if (X < wa.Left - OverlayMarginSide) {
-                X = wa.Left - OverlayMarginSide;
+            if (X < wa.Left) {
+                X = wa.Left;
                 FacingLeft = false;
             }
-            if (X > wa.Right - WinW + OverlayMarginSide) {
-                X = wa.Right - WinW + OverlayMarginSide;
+            if (X > wa.Right - petDrawW) {
+                X = wa.Right - petDrawW;
                 FacingLeft = true;
             }
 
@@ -2593,7 +3147,7 @@ ${speciesProfileInitCode}
             if (X <= wa.Left) {
                 FacingLeft = false;
                 SpawnMoveParticle();
-            } else if (X >= wa.Right - WinW) {
+            } else if (X >= wa.Right - petDrawW) {
                 FacingLeft = true;
                 SpawnMoveParticle();
             }
@@ -2721,8 +3275,12 @@ ${speciesProfileInitCode}
                 if (TagCooldownSec <= 0f && Math.Abs(dx) < 58.0f && Math.Abs(Y - partner.Y) < 40.0f) {
                     State = "tumble";
                     StateTimer = 0.56f;
+                    Vx = 0f;
+                    Vy = 0f;
                     partner.State = "tumble";
                     partner.StateTimer = 0.56f;
+                    partner.Vx = 0f;
+                    partner.Vy = 0f;
                     SpawnMoveParticle();
                     SpawnFloatingParticle(rng.Next(2) == 0 ? GetSpeciesSoundAction() : "NHAC!", Color.FromArgb(255, 249, 115, 22), 0.78f);
                     partner.SpawnFloatingParticle("\u2726", Color.FromArgb(255, 250, 204, 21), 0.72f);
@@ -2730,7 +3288,7 @@ ${speciesProfileInitCode}
             } else {
                 float fleeDir = (dx >= 0) ? -1.0f : 1.0f;
                 if (X < wa.Left + 110) fleeDir = 1.0f;
-                if (X > wa.Right - WinW - 110) fleeDir = -1.0f;
+                if (X > wa.Right - petDrawW - 110) fleeDir = -1.0f;
                 FacingLeft = (fleeDir < 0);
                 float move = fleeDir * (EffectiveRunSpeed * 0.92f) * dt;
                 X += move;
@@ -2741,34 +3299,60 @@ ${speciesProfileInitCode}
             }
 
             if (StateTimer <= 0f) {
-                State = "happy";
-                StateTimer = 0.9f;
+                controller.FinishDuoTag();
             }
         }
 
-        private void StepDuoNap(PetForm partner, Rectangle wa, float dt) {
-            UpdateHopCurve(dt, false, false);
-            float targetX = (wa.Left + wa.Width / 2.0f) - (WinW / 2.0f) + (IsTagChaser ? -52.0f : 52.0f);
+        private void StepDuoMeetNap(PetForm partner, Rectangle wa, float dt) {
+            StateTimer -= dt;
+            float offset = WinW * 0.24f;
+            float targetX = controller.DuoNapTargetX + (DuoNapSide * offset) - (petDrawW * 0.5f);
+            if (targetX < wa.Left + 8.0f) targetX = wa.Left + 8.0f;
+            if (targetX > wa.Right - petDrawW - 8.0f) targetX = wa.Right - petDrawW - 8.0f;
+
             float dx = targetX - X;
-            if (Math.Abs(dx) > 10.0f) {
-                FacingLeft = (dx < 0);
-                float move = (dx < 0 ? -EffectiveWalkSpeed : EffectiveWalkSpeed) * dt;
+            if (Math.Abs(dx) > 8.0f) {
+                DuoNapReady = false;
+                FacingLeft = (dx < 0f);
+                float maxStep = EffectiveWalkSpeed * dt;
+                float move = (Math.Abs(dx) <= maxStep) ? dx : (dx < 0f ? -maxStep : maxStep);
                 X += move;
                 AdvanceDistanceSteps(move, false);
+                UpdateHopCurve(dt, true, false);
             } else {
-                FacingLeft = !IsTagChaser;
-                sleepBreathTimer += dt;
-                if (sleepBreathTimer >= 0.85f) {
-                    sleepBreathTimer -= 0.85f;
-                    sleepBreathFrame = (sleepBreathFrame == 1) ? 2 : 1;
-                }
-                zzzTimer += dt;
-                if (zzzTimer >= 1.5f) {
-                    zzzTimer -= 1.5f;
-                    bool heart = (rng.Next(3) == 0);
-                    SpawnFloatingParticle(heart ? "\u2665" : "Zzz",
-                        heart ? Color.FromArgb(255, 244, 63, 94) : Color.FromArgb(255, 148, 163, 184), 1.15f);
-                }
+                X = targetX;
+                DuoNapReady = true;
+                FacingLeft = (partner.CenterX < CenterX);
+                UpdateHopCurve(dt, false, false);
+            }
+
+            if ((DuoNapReady && partner.DuoNapReady) || StateTimer <= 0f || partner.StateTimer <= 0f) {
+                controller.BeginDuoNapTogether();
+            }
+        }
+
+        private void StepDuoNapTogether(PetForm partner, float dt) {
+            UpdateHopCurve(dt, false, false);
+            Vx = 0f;
+            Vy = 0f;
+            StateTimer -= dt;
+            FacingLeft = (partner.CenterX < CenterX);
+
+            sleepBreathTimer += dt;
+            if (sleepBreathTimer >= 0.85f) {
+                sleepBreathTimer -= 0.85f;
+                sleepBreathFrame = (sleepBreathFrame == 1) ? 2 : 1;
+            }
+            zzzTimer += dt;
+            if (zzzTimer >= 1.5f) {
+                zzzTimer -= 1.5f;
+                bool heart = (rng.Next(3) == 0);
+                SpawnFloatingParticle(heart ? "\u2665" : "Zzz",
+                    heart ? Color.FromArgb(255, 244, 63, 94) : Color.FromArgb(255, 148, 163, 184), 1.15f);
+            }
+
+            if (StateTimer <= 0f) {
+                controller.WakeBothFromNap();
             }
         }
 
@@ -2791,6 +3375,7 @@ ${speciesProfileInitCode}
             } else {
                 UpdateHopCurve(dt, false, false);
                 State = (Profile.Personality == "brabo") ? "hiss" : "happy";
+                StateTimer = 0f;
                 if (Profile.Personality == "carinhoso") {
                     sparkEmitTimer += dt;
                     if (sparkEmitTimer >= 0.9f) {
@@ -2810,7 +3395,7 @@ ${speciesProfileInitCode}
                     AdvanceDistanceSteps(move, false);
                     UpdateHopCurve(dt, true, false);
                     if (X <= wa.Left + 8) FacingLeft = false;
-                    if (X >= wa.Right - WinW - 8) FacingLeft = true;
+                    if (X >= wa.Right - petDrawW - 8) FacingLeft = true;
                 } else if (State == "run" || State == "sprint") {
                     float spd = (State == "sprint") ? EffectiveSprintSpeed : EffectiveRunSpeed;
                     float move = (FacingLeft ? -spd : spd) * dt;
@@ -2820,7 +3405,7 @@ ${speciesProfileInitCode}
                     dustEmitTimer += dt;
                     if (dustEmitTimer >= 0.11f) { dustEmitTimer = 0f; SpawnMoveParticle(); }
                     if (X <= wa.Left + 8) FacingLeft = false;
-                    if (X >= wa.Right - WinW - 8) FacingLeft = true;
+                    if (X >= wa.Right - petDrawW - 8) FacingLeft = true;
                 } else {
                     UpdateHopCurve(dt, false, false);
                 }
@@ -2899,10 +3484,22 @@ ${speciesProfileInitCode}
             int f2 = ((int)(animClock / 0.28f)) % 2 + 1;
 
             if (State == "custom_action" && activeCustomAction != null) {
+                if (activeCustomAction.MotionType == "fly_loop") {
+                    return string.Format("run{0}", runCycleIdx + 1);
+                }
                 return (customActionFrameIdx == 0) ? activeCustomAction.Frame1Key : activeCustomAction.Frame2Key;
             }
-            if (State == "fly_roam") return string.Format("run{0}", runCycleIdx + 1);
+            if (State == "fly_roam" || State == "fly_land" || State == "fly_follow") return string.Format("run{0}", runCycleIdx + 1);
+            if (!IsAquatic() && Y < GroundY - 8.0f &&
+                State != "fall" && State != "grab" && State != "fly_roam" &&
+                State != "fly_land" && State != "fly_follow" && State != "custom_action" &&
+                State != "tumble") {
+                if (State == "flip") return "flip";
+                if (State == "spin_jump") return "spin_jump";
+                return "jump";
+            }
             if (State == "lunge") return (StateTimer > 0.32f) ? "stretch2" : "happy2";
+            if (State == "meet_nap") return DuoNapReady ? "idle1" : string.Format("walk{0}", walkCycleIdx + 1);
             if (State == "walk") return string.Format("walk{0}", walkCycleIdx + 1);
             if (State == "run" || State == "tag") return string.Format("run{0}", runCycleIdx + 1);
             if (State == "sprint" || State == "zoomies") {
@@ -2934,9 +3531,10 @@ ${speciesProfileInitCode}
             string desiredPose = ResolvePoseKey();
             string resolvedKey = SpriteBankHelper.ResolveKey(rawSprites, desiredPose);
             bool hasOverlays = (particles.Count > 0 || scratches.Count > 0);
+            bool rotChanged = (Math.Abs(spriteRotationDeg - lastRenderedRot) > 0.25f);
 
-            // Dirty-check: só redesenha quando posição, sprite, orientação ou partículas mudarem
-            if (!force && !hasOverlays && !hadActiveOverlays &&
+            // Dirty-check: só redesenha quando posição, sprite, orientação, rotação ou partículas mudarem
+            if (!force && !hasOverlays && !hadActiveOverlays && !rotChanged &&
                 rx == lastRenderedX && ry == lastRenderedY &&
                 resolvedKey == lastRenderedPose && FacingLeft == lastRenderedFacingLeft) {
                 return;
@@ -2946,6 +3544,7 @@ ${speciesProfileInitCode}
             lastRenderedY = ry;
             lastRenderedPose = resolvedKey;
             lastRenderedFacingLeft = FacingLeft;
+            lastRenderedRot = spriteRotationDeg;
             hadActiveOverlays = hasOverlays;
 
             Dictionary<string, Bitmap> bank = FacingLeft ? scaledLeft : scaledRight;
@@ -2958,11 +3557,22 @@ ${speciesProfileInitCode}
                 g.CompositingMode = CompositingMode.SourceCopy;
                 g.Clear(Color.Transparent);
                 g.CompositingMode = CompositingMode.SourceOver;
-                g.InterpolationMode = InterpolationMode.NearestNeighbor;
-                g.PixelOffsetMode = PixelOffsetMode.Half;
 
-                // Desenho 1:1 do bitmap pré-escalado (zero redimensionamento por frame!)
-                g.DrawImageUnscaled(cachedSprite, OverlayMarginSide, OverlayMarginTop);
+                if (Math.Abs(spriteRotationDeg) > 0.5f) {
+                    GraphicsState gState = g.Save();
+                    g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                    g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+                    g.SmoothingMode = SmoothingMode.HighQuality;
+                    g.TranslateTransform(ROT_PAD + petDrawW * 0.5f, OverlayMarginTop + petDrawH * 0.5f);
+                    g.RotateTransform(spriteRotationDeg);
+                    g.DrawImage(cachedSprite, -petDrawW * 0.5f, -petDrawH * 0.5f, petDrawW, petDrawH);
+                    g.Restore(gState);
+                } else {
+                    g.InterpolationMode = InterpolationMode.NearestNeighbor;
+                    g.PixelOffsetMode = PixelOffsetMode.Half;
+                    // Desenho 1:1 do bitmap pré-escalado com margem ROT_PAD (zero redimensionamento por frame!)
+                    g.DrawImageUnscaled(cachedSprite, ROT_PAD, OverlayMarginTop);
+                }
 
                 // Risquinhos temporários de arranhão (perfil brabo) com Pen em cache
                 for (int i = 0; i < scratches.Count; i++) {
@@ -2993,7 +3603,7 @@ ${speciesProfileInitCode}
                 }
             }
 
-            NativeMethods.ApplyLayeredBitmap(this.Handle, frameBuffer, rx, ry);
+            NativeMethods.ApplyLayeredBitmap(this.Handle, frameBuffer, rx - ROT_PAD, ry);
         }
 
         protected override void Dispose(bool disposing) {
@@ -3024,22 +3634,34 @@ ${speciesProfileInitCode}
         private bool followMouse = false;
         private bool autoEvents = true;
         public bool FlyFreeEnabled = true;
+        public float FlightCeilingRatio = 0.94f;
         public bool SwimFullScreen = true;
+        private string userConfigPath;
         private bool contextMenuOpen = false;
         private bool allHidden = false;
         private int tickCount = 0;
         private float autoEventTimer = 0f;
+        private float duoNapTargetX = 0f;
+        private int duoTagSwapsLeft = 0;
         private Random rng = new Random();
+
+        public float DuoNapTargetX {
+            get { return duoNapTargetX; }
+        }
 
         private ToolStripMenuItem followItem;
         private ToolStripMenuItem autoEventsItem;
         private ToolStripMenuItem flyFreeItem;
+        private ToolStripMenuItem flightFullItem;
+        private ToolStripMenuItem flightBarItem;
         private ToolStripMenuItem swimFullItem;
         private ToolStripMenuItem toggleBallItem;
         private ToolStripMenuItem toggleAllItem;
 
         public PixelBichoController(string dir, string configPath) {
             baseDir = dir;
+            userConfigPath = Path.Combine(baseDir, "config.txt");
+            LoadUserConfig();
             JavaScriptSerializer serializer = new JavaScriptSerializer();
             Dictionary<string, object> cfg = serializer.Deserialize<Dictionary<string, object>>(File.ReadAllText(configPath));
 
@@ -3073,6 +3695,53 @@ ${speciesProfileInitCode}
             loopTimer.Interval = 16; // ~60 FPS com deltaTime real via Stopwatch
             loopTimer.Tick += delegate(object s, EventArgs e) { OnTick(); };
             loopTimer.Start();
+        }
+
+        private void LoadUserConfig() {
+            FlightCeilingRatio = 0.94f;
+            try {
+                if (File.Exists(userConfigPath)) {
+                    string[] lines = File.ReadAllLines(userConfigPath);
+                    for (int i = 0; i < lines.Length; i++) {
+                        string line = (lines[i] != null) ? lines[i].Trim() : "";
+                        if (line.StartsWith("flightScope=", StringComparison.OrdinalIgnoreCase)) {
+                            string val = line.Substring("flightScope=".Length).Trim().ToLowerInvariant();
+                            if (val == "bar") {
+                                FlightCeilingRatio = 0.38f;
+                            } else {
+                                FlightCeilingRatio = 0.94f;
+                            }
+                        }
+                    }
+                }
+            } catch {
+                FlightCeilingRatio = 0.94f;
+            }
+        }
+
+        private void SaveFlightScopeConfig(string scopeValue) {
+            try {
+                List<string> outLines = new List<string>();
+                bool updated = false;
+                if (File.Exists(userConfigPath)) {
+                    string[] existing = File.ReadAllLines(userConfigPath);
+                    for (int i = 0; i < existing.Length; i++) {
+                        string line = (existing[i] != null) ? existing[i] : "";
+                        if (line.Trim().StartsWith("flightScope=", StringComparison.OrdinalIgnoreCase)) {
+                            outLines.Add("flightScope=" + scopeValue);
+                            updated = true;
+                        } else if (!string.IsNullOrEmpty(line.Trim())) {
+                            outLines.Add(line);
+                        }
+                    }
+                }
+                if (!updated) {
+                    outLines.Add("flightScope=" + scopeValue);
+                }
+                File.WriteAllLines(userConfigPath, outLines.ToArray());
+            } catch {
+                // Ignora erro de escrita se a pasta estiver somente leitura
+            }
         }
 
         private List<PetProfileConfig> ParseProfiles(Dictionary<string, object> cfg) {
@@ -3152,12 +3821,40 @@ ${speciesProfileInitCode}
             });
 
             if (hasFlyer) {
-                SharedMenu.Items.Add("Dar um voo pela tela", null, delegate(object s, EventArgs e) {
+                ToolStripMenuItem flightMenu = new ToolStripMenuItem("Voo");
+                flightMenu.DropDownItems.Add("Dar um voo agora", null, delegate(object s, EventArgs e) {
                     RegisterUserInteraction();
                     for (int i = 0; i < pets.Count; i++) {
-                        if (pets[i].IsFlyer()) pets[i].TriggerFlyRoam();
+                        if (pets[i].IsFlyer()) pets[i].TriggerFlyRoam(true);
                     }
                 });
+                flightMenu.DropDownItems.Add(new ToolStripSeparator());
+
+                flightFullItem = new ToolStripMenuItem("Voar pela tela inteira (recomendado)");
+                flightFullItem.Checked = (FlightCeilingRatio > 0.6f);
+                flightFullItem.Click += delegate(object s, EventArgs e) {
+                    FlightCeilingRatio = 0.94f;
+                    FlyFreeEnabled = true;
+                    flightFullItem.Checked = true;
+                    if (flightBarItem != null) flightBarItem.Checked = false;
+                    if (flyFreeItem != null) flyFreeItem.Checked = true;
+                    SaveFlightScopeConfig("full");
+                };
+                flightMenu.DropDownItems.Add(flightFullItem);
+
+                flightBarItem = new ToolStripMenuItem("Voar só perto da barra");
+                flightBarItem.Checked = (FlightCeilingRatio <= 0.6f);
+                flightBarItem.Click += delegate(object s, EventArgs e) {
+                    FlightCeilingRatio = 0.38f;
+                    FlyFreeEnabled = true;
+                    flightBarItem.Checked = true;
+                    if (flightFullItem != null) flightFullItem.Checked = false;
+                    if (flyFreeItem != null) flyFreeItem.Checked = true;
+                    SaveFlightScopeConfig("bar");
+                };
+                flightMenu.DropDownItems.Add(flightBarItem);
+
+                SharedMenu.Items.Add(flightMenu);
             }
 
             SharedMenu.Items.Add("Bater na tela", null, delegate(object s, EventArgs e) {
@@ -3205,6 +3902,7 @@ ${speciesProfileInitCode}
                 for (int i = 0; i < pets.Count; i++) {
                     if (pets[i].State == "sleep") pets[i].TriggerWalk();
                 }
+                OnBallThrown();
             });
             toggleBallItem = new ToolStripMenuItem("Mostrar / Ocultar brinquedo", null, delegate(object s, EventArgs e) {
                 if (ballForm.Visible) {
@@ -3212,6 +3910,7 @@ ${speciesProfileInitCode}
                 } else {
                     Rectangle wa = Screen.PrimaryScreen.WorkingArea;
                     ballForm.Toss(wa.Left + wa.Width / 2.0f, wa.Bottom - 220, 380.0f, -250.0f);
+                    OnBallThrown();
                 }
             });
             toysMenu.DropDownItems.Add(toggleBallItem);
@@ -3275,6 +3974,10 @@ ${speciesProfileInitCode}
                 if (followMouse) {
                     for (int i = 0; i < pets.Count; i++) {
                         if (pets[i].State == "sleep") pets[i].TriggerWalk();
+                    }
+                } else {
+                    for (int i = 0; i < pets.Count; i++) {
+                        pets[i].OnFollowMouseDisabled();
                     }
                 }
             };
@@ -3360,9 +4063,13 @@ ${speciesProfileInitCode}
             } else {
                 trayIcon.Icon = SystemIcons.Application;
             }
-            trayIcon.Text = (profiles.Count > 1)
+            string trayLabel = (profiles.Count > 1)
                 ? string.Format("PixelBicho — {0} & {1}", profiles[0].Name, profiles[1].Name)
                 : string.Format("PixelBicho — {0}", profiles[0].Name);
+            if (trayLabel.Length > 63) {
+                trayLabel = trayLabel.Substring(0, 60) + "...";
+            }
+            trayIcon.Text = trayLabel;
             trayIcon.ContextMenuStrip = SharedMenu;
             trayIcon.DoubleClick += delegate(object s, EventArgs e) { ToggleAllVisibility(); };
             trayIcon.Visible = true;
@@ -3371,6 +4078,32 @@ ${speciesProfileInitCode}
         public void RegisterUserInteraction() {
             for (int i = 0; i < pets.Count; i++) {
                 pets[i].ResetBoredom();
+            }
+        }
+
+        public void OnBallThrown() {
+            for (int i = 0; i < pets.Count; i++) {
+                PetForm p = pets[i];
+                if (p == null || !p.Visible) continue;
+                if (p.State == "sleep" || p.State == "nap_together") continue;
+                p.BallInterestCooldown = 0f;
+                p.ChaseBallTimer = 8.0f + (float)(rng.NextDouble() * 4.0);
+            }
+        }
+
+        public void CancelDuoActivity(PetForm draggedPet) {
+            duoTagSwapsLeft = 0;
+            for (int i = 0; i < pets.Count; i++) {
+                PetForm p = pets[i];
+                if (p == null || p == draggedPet) continue;
+                if (p.State == "meet_nap" || p.State == "nap_together" || p.State == "tag" || p.State == "tumble") {
+                    p.State = "idle";
+                    p.StateTimer = 1.0f;
+                    p.Vx = 0f;
+                    p.Vy = 0f;
+                    p.DuoNapReady = false;
+                    p.TagCooldownSec = 0f;
+                }
             }
         }
 
@@ -3400,13 +4133,75 @@ ${speciesProfileInitCode}
             RegisterUserInteraction();
             pets[0].Show();
             pets[1].Show();
+            pets[0].CancelCustomActionSafe();
+            pets[1].CancelCustomActionSafe();
+            duoTagSwapsLeft = 2 + rng.Next(2); // 2 ou 3 trocas
+            bool firstChases = (rng.Next(2) == 0);
             pets[0].State = "tag";
-            pets[0].StateTimer = 5.2f;
-            pets[0].IsTagChaser = true;
+            pets[0].StateTimer = 7.0f;
+            pets[0].IsTagChaser = firstChases;
+            pets[0].TagCooldownSec = 0.35f;
+            pets[0].DuoNapReady = false;
             pets[1].State = "tag";
-            pets[1].StateTimer = 5.2f;
-            pets[1].IsTagChaser = false;
-            pets[0].SpawnFloatingParticle("PEGA!", Color.FromArgb(255, 249, 115, 22), 0.78f);
+            pets[1].StateTimer = 7.0f;
+            pets[1].IsTagChaser = !firstChases;
+            pets[1].TagCooldownSec = 0.35f;
+            pets[1].DuoNapReady = false;
+            PetForm chaser = firstChases ? pets[0] : pets[1];
+            chaser.SpawnFloatingParticle("PEGA!", Color.FromArgb(255, 249, 115, 22), 0.78f);
+        }
+
+        public void OnDuoTumbleComplete(PetForm a, PetForm b) {
+            if (a == null) return;
+            if (b == null || !b.Visible) {
+                a.State = "happy";
+                a.StateTimer = 1.2f;
+                a.Vx = 0f;
+                a.Vy = 0f;
+                return;
+            }
+            // Empurra ambos para direções opostas após o tumble
+            a.FacingLeft = (a.CenterX < b.CenterX);
+            b.FacingLeft = !a.FacingLeft;
+            a.Vx = a.FacingLeft ? -230.0f : 230.0f;
+            b.Vx = b.FacingLeft ? -230.0f : 230.0f;
+            if (a.SpeciesProfile == null || a.SpeciesProfile.CanJumpHigh) a.Vy = -390.0f;
+            if (b.SpeciesProfile == null || b.SpeciesProfile.CanJumpHigh) b.Vy = -390.0f;
+
+            a.IsTagChaser = !a.IsTagChaser;
+            b.IsTagChaser = !b.IsTagChaser;
+            duoTagSwapsLeft--;
+
+            if (duoTagSwapsLeft <= 0) {
+                FinishDuoTag();
+                return;
+            }
+
+            a.TagCooldownSec = 1.1f;
+            b.TagCooldownSec = 1.1f;
+            a.State = "tag";
+            a.StateTimer = 6.5f;
+            b.State = "tag";
+            b.StateTimer = 6.5f;
+            PetForm nextChaser = a.IsTagChaser ? a : b;
+            nextChaser.SpawnFloatingParticle("PEGA!", Color.FromArgb(255, 249, 115, 22), 0.78f);
+        }
+
+        public void FinishDuoTag() {
+            duoTagSwapsLeft = 0;
+            if (pets.Count < 2) return;
+            if (rng.Next(100) < 45) {
+                StartDuoNap();
+                return;
+            }
+            for (int i = 0; i < pets.Count; i++) {
+                pets[i].State = "happy";
+                pets[i].StateTimer = 1.6f;
+                pets[i].Vx = 0f;
+                pets[i].Vy = 0f;
+                pets[i].TagCooldownSec = 0f;
+                pets[i].SpawnFloatingParticle("\u2665", Color.FromArgb(255, 244, 63, 94), 0.95f);
+            }
         }
 
         public void StartDuoNap() {
@@ -3416,12 +4211,42 @@ ${speciesProfileInitCode}
             if (followItem != null) followItem.Checked = false;
             pets[0].Show();
             pets[1].Show();
-            pets[0].State = "nap_together";
-            pets[0].StateTimer = 10.0f;
-            pets[0].IsTagChaser = true;
-            pets[1].State = "nap_together";
-            pets[1].StateTimer = 10.0f;
-            pets[1].IsTagChaser = false;
+            pets[0].CancelCustomActionSafe();
+            pets[1].CancelCustomActionSafe();
+
+            Rectangle wa = Screen.PrimaryScreen.WorkingArea;
+            float midX = (pets[0].CenterX + pets[1].CenterX) * 0.5f;
+            float minMid = wa.Left + 180.0f;
+            float maxMid = wa.Right - 180.0f;
+            if (maxMid < minMid) {
+                midX = wa.Left + (wa.Width * 0.5f);
+            } else {
+                if (midX < minMid) midX = minMid;
+                if (midX > maxMid) midX = maxMid;
+            }
+            duoNapTargetX = midX;
+
+            bool p0OnLeft = (pets[0].CenterX <= pets[1].CenterX);
+            pets[0].DuoNapSide = p0OnLeft ? -1 : 1;
+            pets[1].DuoNapSide = p0OnLeft ? 1 : -1;
+
+            for (int i = 0; i < 2; i++) {
+                pets[i].DuoNapReady = false;
+                pets[i].Vx = 0f;
+                pets[i].Vy = 0f;
+                if (!pets[i].IsAquatic()) pets[i].Y = pets[i].GroundY;
+                pets[i].State = "meet_nap";
+                pets[i].StateTimer = 8.0f;
+            }
+        }
+
+        public void BeginDuoNapTogether() {
+            if (pets.Count < 2) return;
+            float napSec = 14.0f + (float)(rng.NextDouble() * 6.0);
+            pets[0].FacingLeft = (pets[1].CenterX < pets[0].CenterX);
+            pets[1].FacingLeft = (pets[0].CenterX < pets[1].CenterX);
+            pets[0].EnterNapTogether(napSec);
+            pets[1].EnterNapTogether(napSec);
         }
 
         public void PetBothDuringNap() {
@@ -3432,13 +4257,13 @@ ${speciesProfileInitCode}
 
         public void WakeBothFromNap() {
             for (int i = 0; i < pets.Count; i++) {
-                pets[i].TriggerStretch();
+                pets[i].TriggerStretch(true);
             }
         }
 
         private bool AnyPetSleeping() {
             for (int i = 0; i < pets.Count; i++) {
-                if (pets[i].State == "sleep" || pets[i].State == "nap_together") return true;
+                if (pets[i].State == "sleep" || pets[i].State == "nap_together" || pets[i].State == "meet_nap") return true;
             }
             return false;
         }
@@ -3461,7 +4286,9 @@ ${speciesProfileInitCode}
                         StartDuoTag();
                     } else if (pets.Count > 1 && ev < 46) {
                         StartDuoNap();
-                    } else if (ev < 62) {
+                    } else if (ballForm.Visible && !ballForm.Dragging && ev < 68) {
+                        OnBallThrown();
+                    } else if (ev < 82) {
                         preyForm.Spawn(rng.Next(2) == 0 ? "mouse" : "butterfly");
                     }
                 }
@@ -3640,6 +4467,8 @@ export function buildLaunchersAndReadme(order: BackendOrderInput) {
   const mainPet = order.pets[0]?.name || 'PixelPet';
   const secondPet = order.packageType === 'duo' && order.pets[1] ? order.pets[1].name : null;
   const displayNames = secondPet ? `${mainPet} & ${secondPet}` : mainPet;
+  const safeBatchDisplayNames = escapeBatchText(displayNames);
+  const folderSlug = buildPetSlug(displayNames, 36);
   const orderNumber = order.orderNumber || 'ORDER';
   const personality = normalizeWindowsPersonality(order.pets[0]?.personality || 'carinhoso');
 
@@ -3658,8 +4487,8 @@ WshShell.Run cmd, 0, False
 
   const diagnosticoBat = toWindowsCrlf(`@echo off
 chcp 65001 >nul
-title PixelBicho Diagnostico - ${displayNames}
-echo Iniciando motor nativo Windows de ${displayNames}...
+title PixelBicho Diagnostico - ${safeBatchDisplayNames}
+echo Iniciando motor nativo Windows de ${safeBatchDisplayNames}...
 powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -File "%~dp0PixelPetEngine.ps1"
 if errorlevel 1 (
     echo.
@@ -3678,7 +4507,7 @@ Pedido: ${orderNumber} | Perfil: ${personality}
 ============================================================
 
 COMO INICIAR NO WINDOWS (10 / 11):
-1. Extraia TODOS os arquivos deste ZIP para uma pasta fixa (ex.: Documentos\\PixelBicho-${mainPet}).
+1. Extraia TODOS os arquivos deste ZIP para uma pasta fixa (ex.: Documentos\\PixelPet-${folderSlug}).
 2. Clique duas vezes em "Abrir-Pet.bat" (ou diretamente em "iniciar-silencioso.vbs").
    O pet abre sem janela preta, direto sobre a barra de tarefas!
 3. Nenhuma instalação de Node.js, Electron, Python ou internet é necessária.

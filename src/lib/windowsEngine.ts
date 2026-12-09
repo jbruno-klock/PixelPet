@@ -473,10 +473,36 @@ if __name__ == "__main__":
 `;
 }
 
+function escapeBatchTextLocal(text: string): string {
+  return String(text || '')
+    .replace(/[\r\n]+/g, ' ')
+    .replace(/\^/g, '^^')
+    .replace(/%/g, '%%')
+    .replace(/([&|<>!])/g, '^$1')
+    .trim();
+}
+
+function buildPetSlugLocal(name: string): string {
+  return (
+    String(name || 'PixelPet')
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/&/g, '-e-')
+      .replace(/[^a-zA-Z0-9_-]+/g, '-')
+      .replace(/-+/g, '-')
+      .replace(/^[-_]+|[-_]+$/g, '')
+      .slice(0, 36) || 'PixelPet'
+  );
+}
+
 export function buildLaunchersAndReadme(order: Order) {
   const mainPet = order.pets[0]?.name || 'PixelPet';
+  const secondPet = order.packageType === 'duo' && order.pets[1]?.name ? order.pets[1].name : null;
+  const displayNames = secondPet ? `${mainPet} & ${secondPet}` : mainPet;
+  const safeBatchNames = escapeBatchTextLocal(displayNames);
+  const folderSlug = buildPetSlugLocal(displayNames);
   const openBat = `@echo off
-title PixelPet Studio - ${mainPet}
+title PixelPet Studio - ${safeBatchNames}
 powershell -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "%~dp0PixelPetEngine.ps1"
 `;
 
@@ -485,12 +511,12 @@ WshShell.Run "powershell -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden 
 `;
 
   const readme = `============================================================
-PixelPet Studio — Desktop Pet Interativo (${mainPet})
+PixelPet Studio — Desktop Pet Interativo (${displayNames})
 Pedido: ${order.orderNumber}
 ============================================================
 
 COMO INICIAR NO WINDOWS (10 / 11):
-1. Extraia todos os arquivos deste ZIP para uma pasta (ex.: Documentos\\PixelPet-${mainPet}).
+1. Extraia todos os arquivos deste ZIP para uma pasta (ex.: Documentos\\PixelPet-${folderSlug}).
 2. Clique duas vezes em "iniciar-silencioso.vbs" (abre direto na barra de tarefas sem janela preta)
    ou em "Abrir-Pet.bat".
 3. Nenhuma instalação de Node.js, Electron ou internet é necessária!

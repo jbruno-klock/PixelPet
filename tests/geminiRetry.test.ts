@@ -51,7 +51,7 @@ test('getImageModelFallbackChain uses only gemini-2.5-flash-image (no dead previ
   }
 });
 
-test('all api/pipeline routes export maxDuration=60 and vercel.json covers api/**/*.js and api/**/*.ts', () => {
+test('all api/pipeline routes export maxDuration=60 and vercel.json matches only existing api/**/*.ts functions', () => {
   assert.equal(analyzeMaxDuration, 60);
   assert.equal(generateSheetMaxDuration, 60);
   assert.equal(cropMaxDuration, 60);
@@ -61,8 +61,9 @@ test('all api/pipeline routes export maxDuration=60 and vercel.json covers api/*
   assert.equal(IMAGE_SHEET_MIN_REMAINING_FOR_RETRY_MS, 18_000);
 
   const vercelJson = JSON.parse(fs.readFileSync('vercel.json', 'utf8'));
-  assert.equal(vercelJson.functions['api/**/*.js']?.maxDuration, 60);
+  assert.deepEqual(Object.keys(vercelJson.functions), ['api/**/*.ts']);
   assert.equal(vercelJson.functions['api/**/*.ts']?.maxDuration, 60);
+  assert.equal(vercelJson.functions['api/**/*.js'], undefined);
   assert.ok(
     Array.isArray(vercelJson.rewrites) &&
       vercelJson.rewrites.some(

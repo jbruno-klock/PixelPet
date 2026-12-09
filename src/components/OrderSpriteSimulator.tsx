@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Bug, CircleDot, Feather, Hand, Heart, Sparkles, Star, Zap } from 'lucide-react';
+import { Bug, CircleDot, Feather, Hand, Heart, MousePointer2, Sparkles, Star, Zap } from 'lucide-react';
 import type {
   AnimalTypeId,
   CustomActionDef,
@@ -39,6 +39,8 @@ type SimState =
   | 'grab'
   | 'fall'
   | 'fly_roam'
+  | 'fly_land'
+  | 'fly_follow'
   | 'lunge'
   | 'custom_action';
 
@@ -195,7 +197,7 @@ function inferFallbackProfile(species: AnimalTypeId): {
       speedMultiplier: 1.05,
       canJumpHigh: true,
       toyStyle: 'ball_tennis',
-      toyLabelPt: 'Jogar bolinha',
+      toyLabelPt: 'Jogar bolinha de tênis',
       moveParticle: 'dust',
       sounds: { happy: 'AU! ♥', angry: 'GRRR!', tap: 'TOC TOC!', action: 'WOOF!' },
     };
@@ -205,7 +207,7 @@ function inferFallbackProfile(species: AnimalTypeId): {
     speedMultiplier: 1.0,
     canJumpHigh: true,
     toyStyle: 'ball_yarn',
-    toyLabelPt: 'Jogar bolinha',
+    toyLabelPt: 'Jogar bolinha de lã',
     moveParticle: 'dust',
     sounds: { happy: 'MIAU ♥', angry: 'HISS!', tap: 'TOC TOC!', action: 'BOOP!' },
   };
@@ -239,7 +241,13 @@ export function OrderSpriteSimulator({
 }: OrderSpriteSimulatorProps) {
   const stageRef = useRef<HTMLDivElement | null>(null);
   const [darkStage, setDarkStage] = useState(true);
+  const [followMouse, setFollowMouse] = useState(false);
+  const followMouseRef = useRef(false);
   const [renderTick, setRenderTick] = useState(0);
+
+  useEffect(() => {
+    followMouseRef.current = followMouse;
+  }, [followMouse]);
 
   const effectiveProfile = useMemo(() => {
     const fb = inferFallbackProfile(species);
@@ -302,10 +310,20 @@ export function OrderSpriteSimulator({
     swimPhase: 0,
     swimBaseY: -46,
     flyPhase: 0,
-    flyTargetY: -64,
+    flyTargetX: 280,
+    flyTargetY: -92,
+    flyTakeoffTicks: 0,
+    fallDriftClock: 0,
+    spriteRotationDeg: 0,
     customClock: 0,
+    customTotalSec: 3.5,
     customAnchorX: 160,
     customAnchorY: 0,
+    customStartY: 0,
+    customActionDir: 1,
+    pointerInside: false,
+    pointerX: 220,
+    pointerY: 90,
     petClicks: 0,
     scratchLife: 0,
     dragging: false,
@@ -562,14 +580,54 @@ export function OrderSpriteSimulator({
               s.vx = -Math.abs(s.vx);
             }
           } else if (action.motionType === 'fly_loop') {
-            const progress = Math.min(1, s.customClock / 3.5);
-            const lift = Math.sin(progress * Math.PI);
-            const spd = Math.max(3.6, runSpeed * 0.95);
-            s.x += s.facingLeft ? -spd : spd;
-            if (s.x <= minX) s.facingLeft = false;
-            if (s.x >= maxX) s.facingLeft = true;
-            s.y = Math.max(-88, Math.min(0, s.customAnchorY - lift * 72 + Math.sin(s.customClock * 6) * 8));
-            if (s.tick % 8 === 0) spawnMoveEffect(s.x + petW / 2, 95);
+            // 3-phase real 360-degree mid-air loop (~2.6s), locked direction
+            if (s.tick % 2 === 0) {
+              s.runFrame = (s.runFrame + 1) % 4;
+            }
+            const progress = Math.max(0, Math.min(1, s.customClock / Math.max(0.5, s.customTotalSec)));
+            const dir = s.customActionDir;
+            const stageH = stageRef.current?.clientHeight || (isFlyer ? 240 : 196);
+            const maxLift = Math.max(84, stageH - 126);
+            const radiusX = 52;
+            const radiusY = Math.min(44, Math.max(28, maxLift * 0.36));
+            const entryX = Math.max(
+              minX + radiusX,
+              Math.min(maxX - radiusX, s.customAnchorX + dir * 32)
+            );
+            const entryY = Math.max(-maxLift + radiusY * 2, s.customStartY - 40);
+            const circleCenterX = entryX;
+            const circleCenterY = entryY - radiusY;
+
+            if (progress < 0.16) {
+              const p = progress / 0.16;
+              const smooth = p * p * (3 - 2 * p);
+              s.x = s.customAnchorX + (entryX - s.customAnchorX) * smooth;
+              s.y = s.customStartY + (entryY - s.customStartY) * smooth;
+              s.spriteRotationDeg = -dir * (16 * smooth);
+            } else if (progress < 0.84) {
+              const u = (progress - 0.16) / 0.68;
+              const theta = u * Math.PI * 2;
+              s.x = circleCenterX + dir * Math.sin(theta) * radiusX;
+              s.y = circleCenterY + Math.cos(theta) * radiusY;
+              s.spriteRotationDeg = -dir * (16 + u * 360);
+              if (s.tick % 5 === 0) {
+                const isNote = Math.random() < 0.5;
+                spawnParticle('text', s.x + petW / 2, Math.max(18, stageH - 72 + s.y), {
+                  text: isNote ? '♪' : '✦',
+                  color: isNote ? '#38BDF8' : '#FACC15',
+                  life: 28,
+                });
+              }
+            } else {
+              const p = Math.min(1, (progress - 0.84) / 0.16);
+              const smooth = p * p * (3 - 2 * p);
+              const landX = Math.max(minX, Math.min(maxX, entryX + dir * 24));
+              s.x = entryX + (landX - entryX) * smooth;
+              s.y = entryY + (0 - entryY) * smooth;
+              s.spriteRotationDeg = -dir * (16 * (1 - smooth));
+            }
+            s.x = Math.max(minX, Math.min(maxX, s.x));
+            s.y = Math.max(-maxLift, Math.min(0, s.y));
           } else if (action.motionType === 'float_spin') {
             const progress = Math.min(1, s.customClock / 3.5);
             const env = Math.sin(progress * Math.PI);
@@ -597,12 +655,13 @@ export function OrderSpriteSimulator({
             });
           }
 
-          if (s.stateTicks <= 0 && (isAquatic || s.y >= -2)) {
+          if (s.stateTicks <= 0 && (isAquatic || s.y >= -2 || action.motionType === 'fly_loop')) {
             if (!isAquatic) s.y = 0;
             else s.swimBaseY = Math.max(-78, Math.min(-18, s.y));
             if (action.motionType === 'tremble') s.x = s.customAnchorX;
             s.vx = 0;
             s.vy = 0;
+            s.spriteRotationDeg = 0;
             s.activeCustomAction = null;
             s.state = 'walk';
             s.stateTicks = 90;
@@ -698,41 +757,199 @@ export function OrderSpriteSimulator({
               s.facingLeft = Math.random() < 0.5;
             }
           }
-        } else if (s.state === 'fly_roam' && isFlyer) {
-          // BIRD FREE FLIGHT MODE
-          s.stateTicks--;
-          s.flyPhase += 0.14;
-          const spd = Math.max(3.2, runSpeed * 0.85);
-          const move = s.facingLeft ? -spd : spd;
-          s.x += move;
-          s.stepDist += Math.abs(move);
-          if (s.stepDist >= 16) {
-            s.stepDist = 0;
-            s.runFrame = (s.runFrame + 1) % 4;
-          }
-          if (s.x <= minX) s.facingLeft = false;
-          if (s.x >= maxX) s.facingLeft = true;
-          if (s.stateTicks > 22) {
-            const desiredY = s.flyTargetY + Math.sin(s.flyPhase) * 14;
-            s.y += (desiredY - s.y) * 0.12;
+        } else if (
+          isFlyer &&
+          followMouseRef.current &&
+          s.pointerInside &&
+          s.state !== 'happy' &&
+          s.state !== 'hiss' &&
+          s.state !== 'bite' &&
+          s.state !== 'scratch'
+        ) {
+          // AERIAL MOUSE FOLLOWING PRIORITY (BEFORE gravity/fall!)
+          const stageH = stageRef.current?.clientHeight || 240;
+          const maxFlyLift = Math.max(88, stageH - 124);
+          const cursorRelY = Math.min(0, Math.max(-maxFlyLift, s.pointerY - (stageH - 72)));
+          const cursorAboveFloor = cursorRelY < -24;
+
+          if (cursorAboveFloor || s.y < -5) {
+            if (s.tick % 2 === 0) s.runFrame = (s.runFrame + 1) % 4;
+            const targetX = Math.max(minX, Math.min(maxX, s.pointerX - petW / 2));
+            const targetY = cursorRelY;
+            const dx = targetX - s.x;
+            const dy = targetY - s.y;
+            const dist = Math.hypot(dx, dy);
+            s.state = 'fly_follow';
+
+            if (dist <= 28) {
+              s.flyPhase += 0.18;
+              s.vx *= 0.78;
+              s.vy = Math.sin(s.flyPhase) * 0.9;
+              s.y = Math.max(-maxFlyLift, Math.min(0, s.y + s.vy));
+              s.spriteRotationDeg += (0 - s.spriteRotationDeg) * 0.22;
+            } else {
+              const spd = Math.max(4.5, Math.min(10.5, 4.2 + dist * 0.032)) * mult;
+              const desiredVx = (dx / dist) * spd;
+              const desiredVy = (dy / dist) * spd;
+              s.vx += (desiredVx - s.vx) * 0.18;
+              s.vy += (desiredVy - s.vy) * 0.18;
+              s.x += s.vx;
+              s.y = Math.max(-maxFlyLift, Math.min(0, s.y + s.vy));
+              if (Math.abs(dx) > 6) s.facingLeft = dx < 0;
+              const dir = s.facingLeft ? -1 : 1;
+              const tilt = Math.max(-14, Math.min(14, (s.vy / 6.5) * 14 * dir));
+              s.spriteRotationDeg += (tilt - s.spriteRotationDeg) * 0.22;
+            }
+            if (!cursorAboveFloor && s.y >= -3) {
+              s.y = 0;
+              s.vy = 0;
+              s.spriteRotationDeg = 0;
+            }
           } else {
-            s.y = Math.min(0, s.y + 3.2);
-          }
-          if (s.tick % 14 === 0) spawnMoveEffect(s.x + petW / 2, 95);
-          if (s.stateTicks <= 0 && s.y >= -2) {
+            // Cursor near taskbar & pet on ground -> walk smoothly to cursor
             s.y = 0;
-            s.state = 'idle';
-            s.stateTicks = 38;
+            s.vy = 0;
+            s.spriteRotationDeg = 0;
+            const dx = s.pointerX - (s.x + petW / 2);
+            if (Math.abs(dx) > 22) {
+              s.facingLeft = dx < 0;
+              const fast = Math.abs(dx) > 120;
+              const spd = fast ? runSpeed : walkSpeed;
+              const move = dx < 0 ? -spd : spd;
+              s.x += move;
+              s.state = fast ? 'run' : 'walk';
+              s.stepDist += Math.abs(move);
+              if (s.stepDist >= 16) {
+                s.stepDist = 0;
+                if (fast) s.runFrame = (s.runFrame + 1) % 4;
+                else s.walkFrame = (s.walkFrame + 1) % 4;
+              }
+            } else {
+              s.state = 'happy';
+            }
+          }
+        } else if (isFlyer && (s.state === 'fly_roam' || s.state === 'fly_land')) {
+          // FULL-STAGE FLYER FREE FLIGHT & SMOOTH DIAGONAL LANDING
+          const stageH = stageRef.current?.clientHeight || 240;
+          const maxFlyLift = Math.max(88, stageH - 124);
+          if (s.tick % 2 === 0) s.runFrame = (s.runFrame + 1) % 4;
+
+          if (s.state === 'fly_roam') {
+            s.stateTicks--;
+            s.flyPhase += 0.14;
+            if (s.flyTakeoffTicks > 0) {
+              s.flyTakeoffTicks--;
+              const dir = s.facingLeft ? -1 : 1;
+              s.vx += (dir * 4.6 * mult - s.vx) * 0.22;
+              s.vy += (-6.8 * mult - s.vy) * 0.22;
+              s.x += s.vx;
+              s.y = Math.max(-maxFlyLift, Math.min(0, s.y + s.vy));
+              s.spriteRotationDeg += (-dir * 12 - s.spriteRotationDeg) * 0.25;
+            } else {
+              const waveY = Math.max(-maxFlyLift, Math.min(-22, s.flyTargetY + Math.sin(s.flyPhase) * 14));
+              let dx = s.flyTargetX - s.x;
+              let dy = waveY - s.y;
+              let dist = Math.hypot(dx, dy);
+              if (dist < 40) {
+                // Pick a distant new target across full stage height
+                const minTravel = Math.min((maxX - minX) * 0.45, 220);
+                let bestX = minX + Math.random() * (maxX - minX);
+                let bestY = -28 - Math.random() * Math.max(24, maxFlyLift - 32);
+                let bestD = -1;
+                for (let a = 0; a < 6; a++) {
+                  const cx = minX + Math.random() * (maxX - minX);
+                  const cy = -24 - Math.random() * Math.max(24, maxFlyLift - 28);
+                  const d = Math.hypot(cx - s.x, cy - s.y);
+                  if (d >= minTravel) {
+                    bestX = cx;
+                    bestY = cy;
+                    break;
+                  }
+                  if (d > bestD) {
+                    bestD = d;
+                    bestX = cx;
+                    bestY = cy;
+                  }
+                }
+                s.flyTargetX = bestX;
+                s.flyTargetY = bestY;
+                dx = s.flyTargetX - s.x;
+                dy = s.flyTargetY - s.y;
+                dist = Math.hypot(dx, dy);
+              }
+              const cruiseSpd = Math.max(5.2, Math.min(8.4, 4.8 + dist * 0.014)) * mult;
+              const invD = dist > 1 ? 1 / dist : 0;
+              s.vx += (dx * invD * cruiseSpd - s.vx) * 0.1;
+              s.vy += (dy * invD * cruiseSpd - s.vy) * 0.1;
+              s.x += s.vx;
+              s.y = Math.max(-maxFlyLift, Math.min(-10, s.y + s.vy));
+              if (Math.abs(s.vx) > 0.7) s.facingLeft = s.vx < 0;
+              const dir = s.facingLeft ? -1 : 1;
+              const tilt = Math.max(-14, Math.min(14, (s.vy / 6.2) * 14 * dir));
+              s.spriteRotationDeg += (tilt - s.spriteRotationDeg) * 0.2;
+            }
+            if (s.x <= minX) {
+              s.x = minX;
+              s.vx = Math.abs(s.vx);
+              s.facingLeft = false;
+            } else if (s.x >= maxX) {
+              s.x = maxX;
+              s.vx = -Math.abs(s.vx);
+              s.facingLeft = true;
+            }
+            if (s.tick % 14 === 0) spawnMoveEffect(s.x + petW / 2, Math.max(24, stageH - 72 + s.y));
+            if (s.stateTicks <= 0) {
+              s.state = 'fly_land';
+              s.stateTicks = 80;
+            }
+          } else {
+            // fly_land: smooth diagonal descent
+            const distFloor = Math.max(0, -s.y);
+            const dir = s.facingLeft ? -1 : 1;
+            const targetVy = Math.max(1.8, Math.min(5.2, distFloor * 0.06));
+            const targetVx = dir * Math.max(1.2, Math.min(4.0, distFloor * 0.04));
+            s.vx += (targetVx - s.vx) * 0.14;
+            s.vy += (targetVy - s.vy) * 0.14;
+            s.x += s.vx;
+            s.y = Math.min(0, s.y + s.vy);
+            if (s.x <= minX) {
+              s.x = minX;
+              s.vx = Math.abs(s.vx);
+              s.facingLeft = false;
+            } else if (s.x >= maxX) {
+              s.x = maxX;
+              s.vx = -Math.abs(s.vx);
+              s.facingLeft = true;
+            }
+            const tilt = Math.max(-12, Math.min(12, (s.vy / 6) * 10 * dir * Math.min(1, distFloor / 50)));
+            s.spriteRotationDeg += (tilt - s.spriteRotationDeg) * 0.22;
+            if (s.y >= -2) {
+              s.y = 0;
+              s.vx = 0;
+              s.vy = 0;
+              s.spriteRotationDeg = 0;
+              s.state = 'idle';
+              s.stateTicks = 38;
+              spawnMoveEffect(s.x + petW / 2, stageH - 36);
+            }
           }
         } else if (s.y < 0 || s.vy < 0) {
           s.hopOffset = 0;
-          const grav = s.state === 'fall' && isFlyer ? 0.22 : s.state === 'fall' && isCrawler ? 0.3 : 0.62;
-          s.vy += grav;
-          if (s.state === 'fall' && isFlyer && s.vy > 3.2) s.vy = 3.2;
-          s.y += s.vy;
+          if (s.state === 'fall' && isFlyer) {
+            s.fallDriftClock += 0.032;
+            s.vy = Math.min(2.6, s.vy + 0.14);
+            s.x += Math.sin(s.fallDriftClock * 6.5) * 1.25;
+            s.y += s.vy;
+            s.spriteRotationDeg += (Math.sin(s.fallDriftClock * 6.5) * 8 - s.spriteRotationDeg) * 0.18;
+          } else {
+            const grav = s.state === 'fall' && isCrawler ? 0.3 : 0.62;
+            s.vy += grav;
+            s.y += s.vy;
+          }
           if (s.y >= 0) {
             s.y = 0;
             s.vy = 0;
+            s.spriteRotationDeg = 0;
             spawnMoveEffect(s.x + petW / 2, 162);
             if (s.state === 'fall' && personality === 'brabo') {
               s.state = 'hiss';
@@ -873,10 +1090,14 @@ export function OrderSpriteSimulator({
               }
             }
           } else if (isFlyer && Math.random() < 0.38) {
+            const stageH = stageRef.current?.clientHeight || 240;
+            const maxFlyLift = Math.max(88, stageH - 124);
             s.state = 'fly_roam';
-            s.stateTicks = 110;
-            s.flyTargetY = -48 - Math.random() * 28;
-            s.facingLeft = Math.random() < 0.5;
+            s.stateTicks = 170;
+            s.flyTakeoffTicks = s.y >= -6 ? 16 : 0;
+            s.flyTargetX = minX + Math.random() * (maxX - minX);
+            s.flyTargetY = -36 - Math.random() * Math.max(24, maxFlyLift - 44);
+            s.facingLeft = s.flyTargetX < s.x;
             spawnMoveEffect(s.x + petW / 2, 140);
           } else {
             s.state = 'walk';
@@ -909,16 +1130,36 @@ export function OrderSpriteSimulator({
 
   const triggerCustomAction = (action: CustomActionDef) => {
     const s = simRef.current;
+    const stageW = stageRef.current?.clientWidth || 560;
     s.ball.active = false;
     s.prey.active = false;
     s.activeCustomAction = action;
     s.state = 'custom_action';
-    s.stateTicks = 110;
+    s.customTotalSec = action.motionType === 'fly_loop' ? 2.6 : 3.5;
+    s.stateTicks = action.motionType === 'fly_loop' ? 82 : 110;
     s.customClock = 0;
     s.hopOffset = 0;
-    if (!isAquatic) s.y = 0;
-    s.customAnchorX = s.x;
-    s.customAnchorY = s.y;
+    s.spriteRotationDeg = 0;
+    if (action.motionType === 'fly_loop') {
+      s.customStartY = Math.min(s.y, 0);
+      let dir = s.facingLeft ? -1 : 1;
+      if (dir < 0 && s.x < 120) {
+        dir = 1;
+        s.facingLeft = false;
+      } else if (dir > 0 && s.x > stageW - 240) {
+        dir = -1;
+        s.facingLeft = true;
+      }
+      s.customActionDir = dir;
+      s.customAnchorX = s.x;
+      s.customAnchorY = s.customStartY;
+    } else {
+      if (!isAquatic) s.y = 0;
+      s.customAnchorX = s.x;
+      s.customAnchorY = s.y;
+      s.customStartY = s.y;
+      s.customActionDir = s.facingLeft ? -1 : 1;
+    }
     s.vy = action.motionType === 'hop' && !isAquatic ? -7.4 : 0;
     s.vx =
       action.motionType === 'dart'
@@ -940,12 +1181,19 @@ export function OrderSpriteSimulator({
   const handleFlyRoam = () => {
     if (!isFlyer) return;
     const s = simRef.current;
+    const stageW = stageRef.current?.clientWidth || 560;
+    const stageH = stageRef.current?.clientHeight || 240;
+    const maxFlyLift = Math.max(88, stageH - 124);
     s.activeCustomAction = null;
     s.ball.active = false;
     s.prey.active = false;
+    s.spriteRotationDeg = 0;
     s.state = 'fly_roam';
-    s.stateTicks = 115;
-    s.flyTargetY = -62;
+    s.stateTicks = 210;
+    s.flyTakeoffTicks = s.y >= -6 ? 16 : 0;
+    s.flyTargetX = s.x < stageW / 2 ? stageW - 170 : 40;
+    s.flyTargetY = -Math.round(maxFlyLift * 0.72);
+    s.facingLeft = s.flyTargetX < s.x;
     spawnMoveEffect(s.x + 66, 130);
     spawnParticle('text', s.x + 66, 32, {
       text: effectiveProfile.sounds.action,
@@ -1109,9 +1357,14 @@ export function OrderSpriteSimulator({
     const f2 = (Math.floor(s.tick / 10) % 2) + 1;
     const f3 = (Math.floor(s.tick / 8) % 3) + 1;
     if (s.state === 'custom_action' && s.activeCustomAction) {
+      if (s.activeCustomAction.motionType === 'fly_loop') {
+        return `run${s.runFrame + 1}`;
+      }
       return `${s.activeCustomAction.id}_${f2}`;
     }
-    if (s.state === 'fly_roam') return `run${s.runFrame + 1}`;
+    if (s.state === 'fly_roam' || s.state === 'fly_land' || s.state === 'fly_follow') {
+      return `run${s.runFrame + 1}`;
+    }
     if (s.state === 'lunge') return s.stateTicks > 10 ? 'stretch2' : 'happy2';
     if (s.state === 'walk') return `walk${s.walkFrame + 1}`;
     if (s.state === 'run') return `run${s.runFrame + 1}`;
@@ -1184,14 +1437,37 @@ export function OrderSpriteSimulator({
           {effectiveProfile.toyLabelPt}
         </button>
         {isFlyer && (
-          <button
-            type="button"
-            onClick={handleFlyRoam}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-[#0369A1] bg-[#F0F9FF] hover:bg-[#E0F2FE] border border-[#38BDF8]/40 rounded-lg transition-colors"
-          >
-            <Feather className="w-3.5 h-3.5 text-sky-500" />
-            Dar um Voo
-          </button>
+          <>
+            <button
+              type="button"
+              onClick={handleFlyRoam}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-[#0369A1] bg-[#F0F9FF] hover:bg-[#E0F2FE] border border-[#38BDF8]/40 rounded-lg transition-colors"
+            >
+              <Feather className="w-3.5 h-3.5 text-sky-500" />
+              Dar um Voo
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setFollowMouse((prev) => {
+                  const next = !prev;
+                  if (!next && simRef.current.y < -5) {
+                    simRef.current.state = 'fly_land';
+                    simRef.current.stateTicks = 80;
+                  }
+                  return next;
+                });
+              }}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border transition-colors ${
+                followMouse
+                  ? 'text-white bg-[#0284C7] border-[#0284C7]'
+                  : 'text-[#0369A1] bg-[#F0F9FF] hover:bg-[#E0F2FE] border-[#38BDF8]/40'
+              }`}
+            >
+              <MousePointer2 className="w-3.5 h-3.5" />
+              {followMouse ? 'Seguindo Mouse' : 'Seguir Mouse'}
+            </button>
+          </>
         )}
         {!isAquatic && (
           <button
@@ -1241,10 +1517,15 @@ export function OrderSpriteSimulator({
       <div
         ref={stageRef}
         onPointerMove={(e) => {
-          if (!s.dragging || !stageRef.current) return;
+          if (!stageRef.current) return;
           const rect = stageRef.current.getBoundingClientRect();
+          s.pointerInside = true;
+          s.pointerX = e.clientX - rect.left;
+          s.pointerY = e.clientY - rect.top;
+          if (!s.dragging) return;
+          const maxLift = Math.max(96, rect.height - 116);
           s.x = Math.max(8, Math.min(rect.width - 140, e.clientX - rect.left - s.dragOffsetX));
-          s.y = Math.min(0, Math.max(-96, e.clientY - rect.bottom + 24));
+          s.y = Math.min(0, Math.max(-maxLift, e.clientY - rect.bottom + 24));
         }}
         onPointerUp={() => {
           if (s.dragging) {
@@ -1257,11 +1538,17 @@ export function OrderSpriteSimulator({
               spawnMoveEffect(s.x + 66, 100);
             } else {
               s.state = s.y < -6 ? 'fall' : 'idle';
-              s.vy = isFlyer ? 0.6 : 1.2;
+              s.fallDriftClock = 0;
+              s.vy = isFlyer ? 0.5 : 1.2;
             }
           }
         }}
         onPointerLeave={() => {
+          s.pointerInside = false;
+          if (isFlyer && followMouseRef.current && s.y < -5 && !s.dragging) {
+            s.state = 'fly_land';
+            s.stateTicks = 80;
+          }
           if (s.dragging) {
             s.dragging = false;
             if (isAquatic) {
@@ -1271,11 +1558,12 @@ export function OrderSpriteSimulator({
               s.vy = 0;
             } else {
               s.state = s.y < -6 ? 'fall' : 'idle';
-              s.vy = isFlyer ? 0.6 : 1.2;
+              s.fallDriftClock = 0;
+              s.vy = isFlyer ? 0.5 : 1.2;
             }
           }
         }}
-        className={`relative h-[196px] overflow-hidden select-none transition-colors ${
+        className={`relative ${isFlyer ? 'h-[240px]' : 'h-[196px]'} overflow-hidden select-none transition-colors ${
           darkStage ? 'bg-black' : 'bg-[#F8FAFC]'
         }`}
       >
@@ -1316,6 +1604,8 @@ export function OrderSpriteSimulator({
             if (!stageRef.current) return;
             const rect = stageRef.current.getBoundingClientRect();
             s.dragging = true;
+            s.activeCustomAction = null;
+            s.spriteRotationDeg = 0;
             s.state = 'grab';
             s.dragOffsetX = e.clientX - rect.left - s.x;
             s.dragOffsetY = e.clientY - rect.top;
@@ -1335,8 +1625,9 @@ export function OrderSpriteSimulator({
             alt={`${petName} (${currentPoseName})`}
             className="w-full h-full object-contain pointer-events-none"
             style={{
-              imageRendering: 'pixelated',
-              transform: s.facingLeft ? 'scaleX(-1)' : 'none',
+              imageRendering: Math.abs(s.spriteRotationDeg) > 0.5 ? 'auto' : 'pixelated',
+              transform: `rotate(${s.spriteRotationDeg.toFixed(1)}deg)${s.facingLeft ? ' scaleX(-1)' : ''}`,
+              transformOrigin: 'center center',
             }}
             draggable={false}
           />
