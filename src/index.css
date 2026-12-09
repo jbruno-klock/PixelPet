@@ -1,19 +1,26 @@
+@import url('https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@500;600;700;800&family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap');
 @import "tailwindcss";
 
 @theme {
   --font-display: "Bricolage Grotesque", ui-sans-serif, system-ui, sans-serif;
   --font-sans: "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
-  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
 }
 
 @layer base {
   html {
     font-family: var(--font-sans);
+    background-color: #FAF5EB;
+    color: #2A211C;
+    -webkit-font-smoothing: antialiased;
     scroll-behavior: smooth;
   }
 
-  h1, h2, h3, .font-display {
-    font-family: var(--font-display);
+  body {
+    margin: 0;
+    background-color: #FAF5EB;
+    color: #2A211C;
+    overflow-x: hidden;
   }
 }
 
@@ -22,12 +29,34 @@
   image-rendering: crisp-edges;
 }
 
-.tabular-nums {
-  font-variant-numeric: tabular-nums;
+@keyframes cozyFloatUp {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 6px, 0) scale(0.85);
+  }
+  20% {
+    opacity: 1;
+    transform: translate3d(0, -4px, 0) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(0, -34px, 0) scale(1.06);
+  }
 }
 
-@media (prefers-reduced-motion: reduce) {
-  html {
-    scroll-behavior: auto;
+.animate-cozy-float {
+  animation: cozyFloatUp 1.15s ease-out forwards;
+}
+
+@keyframes gentleBob {
+  0%, 100% {
+    transform: translateY(0);
   }
+  50% {
+    transform: translateY(-4px);
+  }
+}
+
+.animate-gentle-bob {
+  animation: gentleBob 2.4s ease-in-out infinite;
 }

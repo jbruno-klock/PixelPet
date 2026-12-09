@@ -20,6 +20,7 @@ import {
   normalizeCouponCode,
   validateCouponForSubtotal,
 } from '../lib/pricing';
+import type { QuickStartDraft } from '../data/demoPets';
 import type {
   AnimalTypeId,
   Coupon,
@@ -53,6 +54,7 @@ export interface CheckoutSubmission {
 interface PetConfiguratorProps {
   config: StoreConfig;
   user: User | null;
+  initialDraft?: QuickStartDraft | null;
   onSignIn: () => Promise<void>;
   onSubmitOrder: (submission: CheckoutSubmission) => Promise<void>;
   isSubmitting: boolean;
@@ -109,6 +111,7 @@ async function compressFileToJpeg(file: File): Promise<UploadedPhotoItem> {
 export function PetConfigurator({
   config,
   user,
+  initialDraft = null,
   onSignIn,
   onSubmitOrder,
   isSubmitting,
@@ -120,19 +123,21 @@ export function PetConfigurator({
   const [packageType, setPackageType] = useState<PackageType>('individual');
   const [activePetIdx, setActivePetIdx] = useState(0);
 
-  const [photosPet1, setPhotosPet1] = useState<UploadedPhotoItem[]>([]);
+  const [photosPet1, setPhotosPet1] = useState<UploadedPhotoItem[]>(
+    () => initialDraft?.photos || []
+  );
   const [photosPet2, setPhotosPet2] = useState<UploadedPhotoItem[]>([]);
 
-  const [pet1, setPet1] = useState<PetConfigInput>({
+  const [pet1, setPet1] = useState<PetConfigInput>(() => ({
     name: '',
-    animalType: 'gato',
-    customAnimalLabel: '',
+    animalType: initialDraft?.animalType || 'gato',
+    customAnimalLabel: initialDraft?.customAnimalLabel || '',
     size: 'medio',
     accessories: ['coleira'],
-    personality: 'carinhoso',
+    personality: initialDraft?.personality || 'carinhoso',
     customDescription: '',
-    photoCount: 0,
-  });
+    photoCount: initialDraft?.photos?.length || 0,
+  }));
 
   const [pet2, setPet2] = useState<PetConfigInput>({
     name: '',
@@ -161,6 +166,20 @@ export function PetConfigurator({
 
   const fileInput1Ref = useRef<HTMLInputElement | null>(null);
   const fileInput2Ref = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    if (!initialDraft) return;
+    setPet1((prev) => ({
+      ...prev,
+      animalType: initialDraft.animalType,
+      customAnimalLabel: initialDraft.customAnimalLabel || '',
+      personality: initialDraft.personality,
+      photoCount: initialDraft.photos.length || prev.photoCount,
+    }));
+    if (initialDraft.photos.length > 0) {
+      setPhotosPet1(initialDraft.photos);
+    }
+  }, [initialDraft]);
 
   useEffect(() => {
     if (user) {
@@ -357,10 +376,10 @@ export function PetConfigurator({
   return (
     <section className="max-w-6xl mx-auto px-6 py-10">
       <div className="mb-8">
-        <h1 className="font-display text-3xl font-semibold text-[#111318] tracking-tight">
+        <h1 className="font-display text-3xl font-semibold text-[#2A211C] tracking-tight">
           Configurador do seu Desktop Pet
         </h1>
-        <p className="text-sm text-[#525866] mt-1.5">
+        <p className="text-sm text-[#63564D] mt-1.5">
           Personalize cada detalhe em 5 passos rápidos. Seu pacote Windows é gerado automaticamente após a confirmação.
         </p>
         {config.acceptingOrders === false && (
@@ -391,10 +410,10 @@ export function PetConfigurator({
                   }}
                   className={`flex items-center gap-2 px-3.5 py-2 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap ${
                     active
-                      ? 'bg-[#111318] text-white border-[#111318]'
+                      ? 'bg-[#2A211C] text-white border-[#2A211C]'
                       : done
-                        ? 'bg-white text-[#111318] border-[#D0D5DD] hover:border-[#111318]'
-                        : 'bg-[#F8F9FA] text-[#525866] border-[#E4E6EB] hover:text-[#111318]'
+                        ? 'bg-[#FFFDF9] text-[#2A211C] border-[#D0D5DD] hover:border-[#2A211C]'
+                        : 'bg-[#FAF5EB] text-[#63564D] border-[#ECE2D0] hover:text-[#2A211C]'
                   }`}
                 >
                   <span className="font-mono tabular-nums">{done ? '✓' : `0${s.id}`}</span>
@@ -410,7 +429,7 @@ export function PetConfigurator({
         {/* Main Step Card */}
         <form
           onSubmit={handleFinish}
-          className="lg:col-span-8 bg-white border border-[#E4E6EB] rounded-2xl p-6 sm:p-8"
+          className="lg:col-span-8 bg-[#FFFDF9] border border-[#ECE2D0] rounded-2xl p-6 sm:p-8"
         >
           {stepError && (
             <div
@@ -425,10 +444,10 @@ export function PetConfigurator({
           {step === 1 && (
             <div className="space-y-7">
               <div>
-                <h2 className="font-display text-xl font-semibold text-[#111318]">
+                <h2 className="font-display text-xl font-semibold text-[#2A211C]">
                   1. Escolha o pacote e envie de 1 a 3 fotos
                 </h2>
-                <p className="text-sm text-[#525866] mt-1">
+                <p className="text-sm text-[#63564D] mt-1">
                   Envie de 1 a 3 fotos com boa iluminação mostrando o rosto, cores e manchas do seu bichinho.
                 </p>
               </div>
@@ -442,17 +461,17 @@ export function PetConfigurator({
                   }}
                   className={`p-4 rounded-xl border text-left transition-colors ${
                     packageType === 'individual'
-                      ? 'border-[#2563EB] bg-[#2563EB]/[0.04]'
-                      : 'border-[#E4E6EB] hover:border-[#98A2B3]'
+                      ? 'border-[#E06D4D] bg-[#E06D4D]/[0.04]'
+                      : 'border-[#ECE2D0] hover:border-[#98A2B3]'
                   }`}
                 >
                   <div className="flex items-center justify-between gap-2">
-                    <span className="font-semibold text-sm text-[#111318]">Pacote Individual</span>
-                    <span className="font-mono text-sm font-semibold text-[#111318] tabular-nums">
+                    <span className="font-semibold text-sm text-[#2A211C]">Pacote Individual</span>
+                    <span className="font-mono text-sm font-semibold text-[#2A211C] tabular-nums">
                       {formatBRL(config.pricing.individualPrice)}
                     </span>
                   </div>
-                  <p className="text-xs text-[#525866] mt-1.5">
+                  <p className="text-xs text-[#63564D] mt-1.5">
                     1 Desktop Pet completo com 35+ sprites base, personalidade e bolinha inclusa.
                   </p>
                 </button>
@@ -462,17 +481,17 @@ export function PetConfigurator({
                   onClick={() => setPackageType('duo')}
                   className={`p-4 rounded-xl border text-left transition-colors ${
                     packageType === 'duo'
-                      ? 'border-[#2563EB] bg-[#2563EB]/[0.04]'
-                      : 'border-[#E4E6EB] hover:border-[#98A2B3]'
+                      ? 'border-[#E06D4D] bg-[#E06D4D]/[0.04]'
+                      : 'border-[#ECE2D0] hover:border-[#98A2B3]'
                   }`}
                 >
                   <div className="flex items-center justify-between gap-2">
-                    <span className="font-semibold text-sm text-[#111318]">Pacote Dupla (2 Pets)</span>
-                    <span className="font-mono text-sm font-semibold text-[#2563EB] tabular-nums">
+                    <span className="font-semibold text-sm text-[#2A211C]">Pacote Dupla (2 Pets)</span>
+                    <span className="font-mono text-sm font-semibold text-[#E06D4D] tabular-nums">
                       {formatBRL(config.pricing.duoPrice)}
                     </span>
                   </div>
-                  <p className="text-xs text-[#525866] mt-1.5">
+                  <p className="text-xs text-[#63564D] mt-1.5">
                     2 pets que interagem entre si com Pega-pega e Soneca Juntos (cuddle1–2).
                   </p>
                 </button>
@@ -481,10 +500,10 @@ export function PetConfigurator({
               {/* Upload Pet 1 */}
               <div>
                 <div className="flex items-center justify-between mb-2">
-                  <label className="text-sm font-medium text-[#111318]">
+                  <label className="text-sm font-medium text-[#2A211C]">
                     Fotos do {packageType === 'duo' ? 'Pet 1' : 'seu Pet'} ({photosPet1.length}/3)
                   </label>
-                  <span className="text-xs text-[#525866]">JPG, PNG ou WEBP</span>
+                  <span className="text-xs text-[#63564D]">JPG, PNG ou WEBP</span>
                 </div>
 
                 <div
@@ -493,13 +512,13 @@ export function PetConfigurator({
                     e.preventDefault();
                     void handleFilesSelected(e.dataTransfer.files, 1);
                   }}
-                  className="border border-dashed border-[#CBD2D9] rounded-xl p-6 text-center bg-[#F8F9FA] hover:border-[#2563EB] transition-colors"
+                  className="border border-dashed border-[#CBD2D9] rounded-xl p-6 text-center bg-[#FAF5EB] hover:border-[#E06D4D] transition-colors"
                 >
-                  <Upload className="w-6 h-6 text-[#525866] mx-auto mb-2" />
-                  <p className="text-sm font-medium text-[#111318]">
+                  <Upload className="w-6 h-6 text-[#63564D] mx-auto mb-2" />
+                  <p className="text-sm font-medium text-[#2A211C]">
                     Arraste as fotos aqui ou clique para selecionar
                   </p>
-                  <p className="text-xs text-[#525866] mt-1">
+                  <p className="text-xs text-[#63564D] mt-1">
                     Rosto nítido e boa luz ajudam a IA a capturar manchas e cor dos olhos.
                   </p>
                   <input
@@ -515,7 +534,7 @@ export function PetConfigurator({
                     <button
                       type="button"
                       onClick={() => fileInput1Ref.current?.click()}
-                      className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium text-white bg-[#111318] rounded-lg hover:bg-[#272B36] transition-colors"
+                      className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium text-white bg-[#2A211C] rounded-lg hover:bg-[#272B36] transition-colors"
                     >
                       <ImagePlus className="w-3.5 h-3.5" />
                       Escolher arquivos
@@ -526,7 +545,7 @@ export function PetConfigurator({
                 {photosPet1.length > 0 && (
                   <div className="grid grid-cols-3 gap-3 mt-3">
                     {photosPet1.map((photo) => (
-                      <div key={photo.id} className="relative aspect-square rounded-lg overflow-hidden border border-[#E4E6EB] bg-[#F1F3F5]">
+                      <div key={photo.id} className="relative aspect-square rounded-lg overflow-hidden border border-[#ECE2D0] bg-[#F1F3F5]">
                         <img src={photo.dataUrl} alt={photo.name} className="w-full h-full object-cover" />
                         <button
                           type="button"
@@ -544,12 +563,12 @@ export function PetConfigurator({
 
               {/* Upload Pet 2 if Duo */}
               {packageType === 'duo' && (
-                <div className="pt-4 border-t border-[#E4E6EB]">
+                <div className="pt-4 border-t border-[#ECE2D0]">
                   <div className="flex items-center justify-between mb-2">
-                    <label className="text-sm font-medium text-[#111318]">
+                    <label className="text-sm font-medium text-[#2A211C]">
                       Fotos do Pet 2 ({photosPet2.length}/3)
                     </label>
-                    <span className="text-xs text-[#525866]">JPG, PNG ou WEBP</span>
+                    <span className="text-xs text-[#63564D]">JPG, PNG ou WEBP</span>
                   </div>
                   <div
                     onDragOver={(e) => e.preventDefault()}
@@ -557,7 +576,7 @@ export function PetConfigurator({
                       e.preventDefault();
                       void handleFilesSelected(e.dataTransfer.files, 2);
                     }}
-                    className="border border-dashed border-[#CBD2D9] rounded-xl p-5 text-center bg-[#F8F9FA]"
+                    className="border border-dashed border-[#CBD2D9] rounded-xl p-5 text-center bg-[#FAF5EB]"
                   >
                     <input
                       ref={fileInput2Ref}
@@ -572,7 +591,7 @@ export function PetConfigurator({
                       <button
                         type="button"
                         onClick={() => fileInput2Ref.current?.click()}
-                        className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium text-white bg-[#111318] rounded-lg hover:bg-[#272B36]"
+                        className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium text-white bg-[#2A211C] rounded-lg hover:bg-[#272B36]"
                       >
                         <ImagePlus className="w-3.5 h-3.5" />
                         Enviar fotos do Pet 2
@@ -582,7 +601,7 @@ export function PetConfigurator({
                   {photosPet2.length > 0 && (
                     <div className="grid grid-cols-3 gap-3 mt-3">
                       {photosPet2.map((photo) => (
-                        <div key={photo.id} className="relative aspect-square rounded-lg overflow-hidden border border-[#E4E6EB]">
+                        <div key={photo.id} className="relative aspect-square rounded-lg overflow-hidden border border-[#ECE2D0]">
                           <img src={photo.dataUrl} alt={photo.name} className="w-full h-full object-cover" />
                           <button
                             type="button"
@@ -606,10 +625,10 @@ export function PetConfigurator({
             <div className="space-y-6">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
-                  <h2 className="font-display text-xl font-semibold text-[#111318]">
+                  <h2 className="font-display text-xl font-semibold text-[#2A211C]">
                     2. Identidade do Pet
                   </h2>
-                  <p className="text-sm text-[#525866] mt-1">
+                  <p className="text-sm text-[#63564D] mt-1">
                     O nome escolhido aparece no menu de contexto e na bandeja do Windows.
                   </p>
                 </div>
@@ -622,8 +641,8 @@ export function PetConfigurator({
                         onClick={() => setActivePetIdx(idx)}
                         className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors ${
                           activePetIdx === idx
-                            ? 'bg-white text-[#111318] shadow-sm'
-                            : 'text-[#525866] hover:text-[#111318]'
+                            ? 'bg-[#FFFDF9] text-[#2A211C] shadow-sm'
+                            : 'text-[#63564D] hover:text-[#2A211C]'
                         }`}
                       >
                         {idx === 0 ? `Pet 1${pet1.name ? ` (${pet1.name})` : ''}` : `Pet 2${pet2.name ? ` (${pet2.name})` : ''}`}
@@ -634,7 +653,7 @@ export function PetConfigurator({
               </div>
 
               <div>
-                <label htmlFor="pet-name-input" className="block text-sm font-medium text-[#111318] mb-1.5">
+                <label htmlFor="pet-name-input" className="block text-sm font-medium text-[#2A211C] mb-1.5">
                   Nome do Pet {packageType === 'duo' ? `#${activePetIdx + 1}` : ''}
                 </label>
                 <input
@@ -644,12 +663,12 @@ export function PetConfigurator({
                   value={currentPet.name}
                   onChange={(e) => setCurrentPet((prev) => ({ ...prev, name: e.target.value }))}
                   placeholder="Ex.: Mostarda, Lily, Bento..."
-                  className="w-full px-3.5 py-2.5 text-sm border border-[#D0D5DD] rounded-lg focus:outline-none focus:border-[#2563EB]"
+                  className="w-full px-3.5 py-2.5 text-sm border border-[#D0D5DD] rounded-lg focus:outline-none focus:border-[#E06D4D]"
                 />
               </div>
 
               <div>
-                <p className="text-sm font-medium text-[#111318] mb-2">Porte do Pet</p>
+                <p className="text-sm font-medium text-[#2A211C] mb-2">Porte do Pet</p>
                 <div className="grid grid-cols-3 gap-2.5">
                   {(
                     [
@@ -666,8 +685,8 @@ export function PetConfigurator({
                         onClick={() => setCurrentPet((prev) => ({ ...prev, size: sz.id }))}
                         className={`px-3 py-2 text-xs font-medium rounded-lg border transition-colors ${
                           selected
-                            ? 'bg-[#111318] text-white border-[#111318]'
-                            : 'bg-white text-[#525866] border-[#E4E6EB] hover:border-[#111318] hover:text-[#111318]'
+                            ? 'bg-[#2A211C] text-white border-[#2A211C]'
+                            : 'bg-[#FFFDF9] text-[#63564D] border-[#ECE2D0] hover:border-[#2A211C] hover:text-[#2A211C]'
                         }`}
                       >
                         {sz.label}
@@ -678,7 +697,7 @@ export function PetConfigurator({
               </div>
 
               <div>
-                <p className="text-sm font-medium text-[#111318] mb-2">Tipo de Animal</p>
+                <p className="text-sm font-medium text-[#2A211C] mb-2">Tipo de Animal</p>
                 <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
                   {enabledAnimals.map((animal) => {
                     const selected = currentPet.animalType === animal.id;
@@ -691,13 +710,13 @@ export function PetConfigurator({
                         }
                         className={`p-3.5 rounded-xl border text-left transition-colors ${
                           selected
-                            ? 'border-[#2563EB] bg-[#2563EB]/[0.04]'
-                            : 'border-[#E4E6EB] hover:border-[#98A2B3]'
+                            ? 'border-[#E06D4D] bg-[#E06D4D]/[0.04]'
+                            : 'border-[#ECE2D0] hover:border-[#98A2B3]'
                         }`}
                       >
-                        <span className="block text-sm font-semibold text-[#111318]">{animal.label}</span>
+                        <span className="block text-sm font-semibold text-[#2A211C]">{animal.label}</span>
                         {animal.description && (
-                          <span className="block text-xs text-[#525866] mt-1 leading-snug">
+                          <span className="block text-xs text-[#63564D] mt-1 leading-snug">
                             {animal.description}
                           </span>
                         )}
@@ -709,7 +728,7 @@ export function PetConfigurator({
                   <div className="mt-3">
                     <label
                       htmlFor="pet-custom-species"
-                      className="block text-xs font-medium text-[#525866] mb-1"
+                      className="block text-xs font-medium text-[#63564D] mb-1"
                     >
                       Descreva a espécie (opcional — deixe em branco para a IA detectar automaticamente pela foto)
                     </label>
@@ -722,14 +741,14 @@ export function PetConfigurator({
                         setCurrentPet((prev) => ({ ...prev, customAnimalLabel: e.target.value }))
                       }
                       placeholder="Ex.: Calopsita, Peixe Betta, Axolote, Cobra, Tartaruga, Sapo, Pelúcia..."
-                      className="w-full px-3.5 py-2.5 text-sm border border-[#D0D5DD] rounded-lg focus:outline-none focus:border-[#2563EB]"
+                      className="w-full px-3.5 py-2.5 text-sm border border-[#D0D5DD] rounded-lg focus:outline-none focus:border-[#E06D4D]"
                     />
                   </div>
                 )}
               </div>
 
               <div>
-                <p className="text-sm font-medium text-[#111318] mb-2">Acessórios Opcionais</p>
+                <p className="text-sm font-medium text-[#2A211C] mb-2">Acessórios Opcionais</p>
                 <div className="flex flex-wrap gap-2">
                   {enabledAccessories.map((acc) => {
                     const active = currentPet.accessories.includes(acc.id);
@@ -740,8 +759,8 @@ export function PetConfigurator({
                         onClick={() => toggleAccessory(acc.id)}
                         className={`px-3.5 py-2 text-xs font-medium rounded-lg border transition-colors ${
                           active
-                            ? 'bg-[#111318] text-white border-[#111318]'
-                            : 'bg-white text-[#525866] border-[#E4E6EB] hover:border-[#111318] hover:text-[#111318]'
+                            ? 'bg-[#2A211C] text-white border-[#2A211C]'
+                            : 'bg-[#FFFDF9] text-[#63564D] border-[#ECE2D0] hover:border-[#2A211C] hover:text-[#2A211C]'
                         }`}
                       >
                         {acc.label}
@@ -758,10 +777,10 @@ export function PetConfigurator({
             <div className="space-y-6">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
-                  <h2 className="font-display text-xl font-semibold text-[#111318]">
+                  <h2 className="font-display text-xl font-semibold text-[#2A211C]">
                     3. Personalidade e Comportamento
                   </h2>
-                  <p className="text-sm text-[#525866] mt-1">
+                  <p className="text-sm text-[#63564D] mt-1">
                     Define os sprites extras e as probabilidades de ação no arquivo pet-config.json.
                   </p>
                 </div>
@@ -773,7 +792,7 @@ export function PetConfigurator({
                         type="button"
                         onClick={() => setActivePetIdx(idx)}
                         className={`px-3 py-1.5 text-xs font-medium rounded-md ${
-                          activePetIdx === idx ? 'bg-white text-[#111318] shadow-sm' : 'text-[#525866]'
+                          activePetIdx === idx ? 'bg-[#FFFDF9] text-[#2A211C] shadow-sm' : 'text-[#63564D]'
                         }`}
                       >
                         {idx === 0 ? pet1.name || 'Pet 1' : pet2.name || 'Pet 2'}
@@ -795,16 +814,16 @@ export function PetConfigurator({
                       }
                       className={`p-4 rounded-xl border text-left transition-colors ${
                         selected
-                          ? 'border-[#2563EB] bg-[#2563EB]/[0.04]'
-                          : 'border-[#E4E6EB] hover:border-[#98A2B3]'
+                          ? 'border-[#E06D4D] bg-[#E06D4D]/[0.04]'
+                          : 'border-[#ECE2D0] hover:border-[#98A2B3]'
                       }`}
                     >
                       <div className="flex items-center justify-between gap-2">
-                        <span className="text-sm font-semibold text-[#111318]">{p.label}</span>
-                        {selected && <Check className="w-4 h-4 text-[#2563EB] shrink-0" />}
+                        <span className="text-sm font-semibold text-[#2A211C]">{p.label}</span>
+                        {selected && <Check className="w-4 h-4 text-[#E06D4D] shrink-0" />}
                       </div>
-                      <p className="text-xs font-medium text-[#2563EB] mt-1">{p.tagline}</p>
-                      <p className="text-xs text-[#525866] mt-1.5 leading-relaxed">{p.description}</p>
+                      <p className="text-xs font-medium text-[#E06D4D] mt-1">{p.tagline}</p>
+                      <p className="text-xs text-[#63564D] mt-1.5 leading-relaxed">{p.description}</p>
                     </button>
                   );
                 })}
@@ -813,7 +832,7 @@ export function PetConfigurator({
               <div>
                 <label
                   htmlFor="pet-custom-desc"
-                  className="block text-sm font-medium text-[#111318] mb-1.5"
+                  className="block text-sm font-medium text-[#2A211C] mb-1.5"
                 >
                   Comportamentos exclusivos, manias ou marcas especiais (opcional)
                 </label>
@@ -826,9 +845,9 @@ export function PetConfigurator({
                     setCurrentPet((prev) => ({ ...prev, customDescription: e.target.value }))
                   }
                   placeholder="Ex.: cantar levantando a crista, dar um rasante voando, soltar bolhas girando, entrar no casco, rolar no chão, deitar de barriga para cima, chacoalhar penas/cauda ou mancha especial..."
-                  className="w-full px-3.5 py-2.5 text-sm border border-[#D0D5DD] rounded-lg focus:outline-none focus:border-[#2563EB]"
+                  className="w-full px-3.5 py-2.5 text-sm border border-[#D0D5DD] rounded-lg focus:outline-none focus:border-[#E06D4D]"
                 />
-                <p className="text-xs text-[#525866] mt-1.5">
+                <p className="text-xs text-[#63564D] mt-1.5">
                   A IA detecta automaticamente a espécie, a anatomia real e até 3 truques exclusivos descritos acima para gerar sprites e animações sob medida.
                 </p>
               </div>
@@ -839,10 +858,10 @@ export function PetConfigurator({
           {step === 4 && (
             <div className="space-y-6">
               <div>
-                <h2 className="font-display text-xl font-semibold text-[#111318]">
+                <h2 className="font-display text-xl font-semibold text-[#2A211C]">
                   4. Brinquedos e Extras Interativos
                 </h2>
-                <p className="text-sm text-[#525866] mt-1">
+                <p className="text-sm text-[#63564D] mt-1">
                   Brinquedos com física real que você ativa pelo menu da bandeja do Windows.
                 </p>
               </div>
@@ -864,20 +883,20 @@ export function PetConfigurator({
                       onClick={() => toggleToy(toy.id)}
                       className={`w-full p-4 rounded-xl border text-left flex items-center justify-between gap-4 transition-colors ${
                         active
-                          ? 'border-[#2563EB] bg-[#2563EB]/[0.04]'
-                          : 'border-[#E4E6EB] hover:border-[#98A2B3]'
+                          ? 'border-[#E06D4D] bg-[#E06D4D]/[0.04]'
+                          : 'border-[#ECE2D0] hover:border-[#98A2B3]'
                       } ${toy.includedByDefault ? 'cursor-default' : ''}`}
                     >
                       <div>
                         <div className="flex items-center gap-2">
-                          <span className="text-sm font-semibold text-[#111318]">{toy.label}</span>
+                          <span className="text-sm font-semibold text-[#2A211C]">{toy.label}</span>
                           {toy.includedByDefault && (
                             <span className="text-xs font-medium text-[#16A34A]">· Incluso</span>
                           )}
                         </div>
-                        <p className="text-xs text-[#525866] mt-1">{toy.description}</p>
+                        <p className="text-xs text-[#63564D] mt-1">{toy.description}</p>
                       </div>
-                      <span className="font-mono text-sm font-semibold text-[#111318] tabular-nums shrink-0">
+                      <span className="font-mono text-sm font-semibold text-[#2A211C] tabular-nums shrink-0">
                         {toy.includedByDefault ? 'Grátis' : `+ ${formatBRL(toy.price)}`}
                       </span>
                     </button>
@@ -891,28 +910,28 @@ export function PetConfigurator({
           {step === 5 && (
             <div className="space-y-6">
               <div>
-                <h2 className="font-display text-xl font-semibold text-[#111318]">
+                <h2 className="font-display text-xl font-semibold text-[#2A211C]">
                   5. Resumo, Cupom e Pagamento
                 </h2>
-                <p className="text-sm text-[#525866] mt-1">
+                <p className="text-sm text-[#63564D] mt-1">
                   Pague com Pix na tela ou Cartão pelo Mercado Pago. A fábrica de sprites inicia automaticamente assim que o pagamento for confirmado.
                 </p>
               </div>
 
               {!user && (
-                <div className="p-4 rounded-xl bg-[#F8F9FA] border border-[#E4E6EB] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="p-4 rounded-xl bg-[#FAF5EB] border border-[#ECE2D0] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                   <div>
-                    <p className="text-sm font-medium text-[#111318]">
+                    <p className="text-sm font-medium text-[#2A211C]">
                       Salve seu pedido na nuvem com sua conta Google
                     </p>
-                    <p className="text-xs text-[#525866] mt-0.5">
+                    <p className="text-xs text-[#63564D] mt-0.5">
                       Recomendado para acessar seus downloads depois e sincronizar com o painel de vendas.
                     </p>
                   </div>
                   <button
                     type="button"
                     onClick={() => void onSignIn()}
-                    className="px-4 py-2 text-xs font-semibold text-white bg-[#111318] rounded-lg hover:bg-[#272B36] whitespace-nowrap shrink-0"
+                    className="px-4 py-2 text-xs font-semibold text-white bg-[#2A211C] rounded-lg hover:bg-[#272B36] whitespace-nowrap shrink-0"
                   >
                     Entrar com Google
                   </button>
@@ -921,7 +940,7 @@ export function PetConfigurator({
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
-                  <label htmlFor="checkout-name" className="block text-sm font-medium text-[#111318] mb-1.5">
+                  <label htmlFor="checkout-name" className="block text-sm font-medium text-[#2A211C] mb-1.5">
                     Seu Nome
                   </label>
                   <input
@@ -931,11 +950,11 @@ export function PetConfigurator({
                     value={customerName}
                     onChange={(e) => setCustomerName(e.target.value)}
                     placeholder="Nome completo"
-                    className="w-full px-3.5 py-2.5 text-sm border border-[#D0D5DD] rounded-lg focus:outline-none focus:border-[#2563EB]"
+                    className="w-full px-3.5 py-2.5 text-sm border border-[#D0D5DD] rounded-lg focus:outline-none focus:border-[#E06D4D]"
                   />
                 </div>
                 <div>
-                  <label htmlFor="checkout-email" className="block text-sm font-medium text-[#111318] mb-1.5">
+                  <label htmlFor="checkout-email" className="block text-sm font-medium text-[#2A211C] mb-1.5">
                     E-mail para envio do download
                   </label>
                   <input
@@ -945,11 +964,11 @@ export function PetConfigurator({
                     value={customerEmail}
                     onChange={(e) => setCustomerEmail(e.target.value)}
                     placeholder="voce@email.com"
-                    className="w-full px-3.5 py-2.5 text-sm border border-[#D0D5DD] rounded-lg focus:outline-none focus:border-[#2563EB]"
+                    className="w-full px-3.5 py-2.5 text-sm border border-[#D0D5DD] rounded-lg focus:outline-none focus:border-[#E06D4D]"
                   />
                 </div>
                 <div className="sm:col-span-2">
-                  <label htmlFor="checkout-whatsapp" className="block text-sm font-medium text-[#111318] mb-1.5">
+                  <label htmlFor="checkout-whatsapp" className="block text-sm font-medium text-[#2A211C] mb-1.5">
                     WhatsApp (com DDD)
                   </label>
                   <input
@@ -960,7 +979,7 @@ export function PetConfigurator({
                     value={customerWhatsapp}
                     onChange={(e) => setCustomerWhatsapp(e.target.value)}
                     placeholder="(11) 99999-9999"
-                    className="w-full px-3.5 py-2.5 text-sm border border-[#D0D5DD] rounded-lg focus:outline-none focus:border-[#2563EB]"
+                    className="w-full px-3.5 py-2.5 text-sm border border-[#D0D5DD] rounded-lg focus:outline-none focus:border-[#E06D4D]"
                   />
                 </div>
               </div>
@@ -986,26 +1005,26 @@ export function PetConfigurator({
 
               {/* Discount Coupon Box */}
               <div className="pt-2">
-                <label htmlFor="coupon-code-input" className="block text-sm font-medium text-[#111318] mb-1.5">
+                <label htmlFor="coupon-code-input" className="block text-sm font-medium text-[#2A211C] mb-1.5">
                   Cupom de desconto
                 </label>
                 <div className="flex gap-2">
                   <div className="relative flex-1">
-                    <Tag className="w-4 h-4 text-[#525866] absolute left-3 top-1/2 -translate-y-1/2" />
+                    <Tag className="w-4 h-4 text-[#63564D] absolute left-3 top-1/2 -translate-y-1/2" />
                     <input
                       id="coupon-code-input"
                       type="text"
                       value={couponInput}
                       onChange={(e) => setCouponInput(e.target.value.toUpperCase())}
                       placeholder="Ex.: PIXEL15"
-                      className="w-full pl-9 pr-3.5 py-2.5 text-sm font-mono uppercase border border-[#D0D5DD] rounded-lg focus:outline-none focus:border-[#2563EB]"
+                      className="w-full pl-9 pr-3.5 py-2.5 text-sm font-mono uppercase border border-[#D0D5DD] rounded-lg focus:outline-none focus:border-[#E06D4D]"
                     />
                   </div>
                   <button
                     type="button"
                     disabled={checkingCoupon}
                     onClick={() => void handleApplyCoupon()}
-                    className="px-4 py-2.5 text-sm font-medium text-[#111318] bg-[#F1F3F5] hover:bg-[#E4E6EB] rounded-lg transition-colors whitespace-nowrap"
+                    className="px-4 py-2.5 text-sm font-medium text-[#2A211C] bg-[#F1F3F5] hover:bg-[#ECE2D0] rounded-lg transition-colors whitespace-nowrap"
                   >
                     {checkingCoupon ? 'Validando...' : 'Aplicar'}
                   </button>
@@ -1036,20 +1055,20 @@ export function PetConfigurator({
 
               {/* Payment Method */}
               <div>
-                <p className="text-sm font-medium text-[#111318] mb-2">Forma de Pagamento (Mercado Pago)</p>
+                <p className="text-sm font-medium text-[#2A211C] mb-2">Forma de Pagamento (Mercado Pago)</p>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <button
                     type="button"
                     onClick={() => setPaymentMethod('pix')}
                     className={`p-4 rounded-xl border text-left flex items-center gap-3 transition-colors ${
                       paymentMethod === 'pix'
-                        ? 'border-[#2563EB] bg-[#2563EB]/[0.04]'
-                        : 'border-[#E4E6EB] hover:border-[#98A2B3]'
+                        ? 'border-[#E06D4D] bg-[#E06D4D]/[0.04]'
+                        : 'border-[#ECE2D0] hover:border-[#98A2B3]'
                     }`}
                   >
                     <QrCode className="w-5 h-5 text-[#16A34A] shrink-0" />
                     <div>
-                      <span className="block text-sm font-semibold text-[#111318]">
+                      <span className="block text-sm font-semibold text-[#2A211C]">
                         Pix (aprovação imediata)
                       </span>
                       <span className="block text-xs text-[#16A34A] font-medium">
@@ -1063,16 +1082,16 @@ export function PetConfigurator({
                     onClick={() => setPaymentMethod('card')}
                     className={`p-4 rounded-xl border text-left flex items-center gap-3 transition-colors ${
                       paymentMethod === 'card'
-                        ? 'border-[#2563EB] bg-[#2563EB]/[0.04]'
-                        : 'border-[#E4E6EB] hover:border-[#98A2B3]'
+                        ? 'border-[#E06D4D] bg-[#E06D4D]/[0.04]'
+                        : 'border-[#ECE2D0] hover:border-[#98A2B3]'
                     }`}
                   >
-                    <CreditCard className="w-5 h-5 text-[#2563EB] shrink-0" />
+                    <CreditCard className="w-5 h-5 text-[#E06D4D] shrink-0" />
                     <div>
-                      <span className="block text-sm font-semibold text-[#111318]">
+                      <span className="block text-sm font-semibold text-[#2A211C]">
                         Cartão de Crédito/Débito (Mercado Pago)
                       </span>
-                      <span className="block text-xs text-[#525866]">
+                      <span className="block text-xs text-[#63564D]">
                         Ambiente seguro Checkout Pro
                       </span>
                     </div>
@@ -1080,12 +1099,12 @@ export function PetConfigurator({
                 </div>
 
                 {paymentMethod === 'pix' && (
-                  <div className="mt-4 p-4 rounded-xl bg-[#F8F9FA] border border-[#E4E6EB] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="mt-4 p-4 rounded-xl bg-[#FAF5EB] border border-[#ECE2D0] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                     <div>
-                      <p className="text-xs font-semibold text-[#111318]">
+                      <p className="text-xs font-semibold text-[#2A211C]">
                         Pix transparente na tela via Mercado Pago
                       </p>
-                      <p className="text-xs text-[#525866] mt-0.5">
+                      <p className="text-xs text-[#63564D] mt-0.5">
                         Ao finalizar, exibiremos o QR Code e o código Copia e Cola. Assim que o pagamento cair, a produção dos sprites começa automaticamente.
                       </p>
                     </div>
@@ -1096,16 +1115,16 @@ export function PetConfigurator({
                 )}
 
                 {paymentMethod === 'card' && (
-                  <div className="mt-4 p-4 rounded-xl bg-[#F8F9FA] border border-[#E4E6EB] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="mt-4 p-4 rounded-xl bg-[#FAF5EB] border border-[#ECE2D0] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                     <div>
-                      <p className="text-xs font-semibold text-[#111318]">
+                      <p className="text-xs font-semibold text-[#2A211C]">
                         Checkout Pro oficial do Mercado Pago
                       </p>
-                      <p className="text-xs text-[#525866] mt-0.5">
+                      <p className="text-xs text-[#63564D] mt-0.5">
                         Seus dados de cartão são inseridos somente no ambiente criptografado do Mercado Pago. Após aprovar, você retorna automaticamente para acompanhar a geração.
                       </p>
                     </div>
-                    <span className="font-mono text-xs font-semibold text-[#111318] tabular-nums whitespace-nowrap shrink-0">
+                    <span className="font-mono text-xs font-semibold text-[#2A211C] tabular-nums whitespace-nowrap shrink-0">
                       Valor oficial: {formatBRL(pricing.basePrice)}
                     </span>
                   </div>
@@ -1115,7 +1134,7 @@ export function PetConfigurator({
           )}
 
           {/* Footer Navigation Controls */}
-          <div className="mt-8 pt-6 border-t border-[#E4E6EB] flex items-center justify-between gap-4">
+          <div className="mt-8 pt-6 border-t border-[#ECE2D0] flex items-center justify-between gap-4">
             {step > 1 ? (
               <button
                 type="button"
@@ -1123,7 +1142,7 @@ export function PetConfigurator({
                   setStepError(null);
                   setStep((s) => Math.max(1, s - 1));
                 }}
-                className="inline-flex items-center gap-1.5 px-4 py-2.5 text-sm font-medium text-[#525866] hover:text-[#111318] transition-colors"
+                className="inline-flex items-center gap-1.5 px-4 py-2.5 text-sm font-medium text-[#63564D] hover:text-[#2A211C] transition-colors"
               >
                 <ArrowLeft className="w-4 h-4" />
                 Voltar
@@ -1136,7 +1155,7 @@ export function PetConfigurator({
               <button
                 type="button"
                 onClick={handleNext}
-                className="inline-flex items-center gap-2 px-6 py-2.5 text-sm font-semibold text-white bg-[#2563EB] hover:bg-[#1D4ED8] rounded-lg transition-colors"
+                className="inline-flex items-center gap-2 px-6 py-2.5 text-sm font-semibold text-white bg-[#E06D4D] hover:bg-[#CC5B3C] rounded-lg transition-colors"
               >
                 Continuar
                 <ArrowRight className="w-4 h-4" />
@@ -1160,9 +1179,9 @@ export function PetConfigurator({
         </form>
 
         {/* Sticky Live Preview & Pricing Summary */}
-        <aside className="lg:col-span-4 lg:sticky lg:top-24 bg-white border border-[#E4E6EB] rounded-2xl p-6 space-y-5">
+        <aside className="lg:col-span-4 lg:sticky lg:top-24 bg-[#FFFDF9] border border-[#ECE2D0] rounded-2xl p-6 space-y-5">
           <div>
-            <p className="text-xs font-medium text-[#525866] mb-3">Estilo final dos sprites</p>
+            <p className="text-xs font-medium text-[#63564D] mb-3">Estilo final dos sprites</p>
             <div className="rounded-xl bg-[#0B0D12] p-5 flex flex-col items-center justify-center min-h-[168px]">
               <div className="flex items-end gap-5">
                 <RealSpriteCutout
@@ -1185,14 +1204,14 @@ export function PetConfigurator({
             </div>
           </div>
 
-          <div className="space-y-2.5 text-sm pt-1 border-t border-[#E4E6EB]">
-            <div className="flex justify-between text-[#525866]">
+          <div className="space-y-2.5 text-sm pt-1 border-t border-[#ECE2D0]">
+            <div className="flex justify-between text-[#63564D]">
               <span>{packageType === 'duo' ? 'Pacote Dupla (2 pets)' : 'Pacote Individual'}</span>
-              <span className="font-mono tabular-nums text-[#111318]">{formatBRL(pricing.basePrice)}</span>
+              <span className="font-mono tabular-nums text-[#2A211C]">{formatBRL(pricing.basePrice)}</span>
             </div>
-            <div className="flex justify-between text-[#525866]">
+            <div className="flex justify-between text-[#63564D]">
               <span>Brinquedos extras</span>
-              <span className="font-mono tabular-nums text-[#111318]">
+              <span className="font-mono tabular-nums text-[#2A211C]">
                 {pricing.toysTotal > 0 ? formatBRL(pricing.toysTotal) : 'Incluso'}
               </span>
             </div>
@@ -1208,15 +1227,15 @@ export function PetConfigurator({
                 <span className="font-mono tabular-nums">- {formatBRL(pricing.pixDiscount)}</span>
               </div>
             )}
-            <div className="pt-3 border-t border-[#E4E6EB] flex justify-between items-baseline">
-              <span className="font-semibold text-[#111318]">Total</span>
-              <span className="font-mono text-xl font-semibold text-[#111318] tabular-nums">
+            <div className="pt-3 border-t border-[#ECE2D0] flex justify-between items-baseline">
+              <span className="font-semibold text-[#2A211C]">Total</span>
+              <span className="font-mono text-xl font-semibold text-[#2A211C] tabular-nums">
                 {formatBRL(pricing.total)}
               </span>
             </div>
           </div>
 
-          <p className="text-xs text-[#525866] leading-relaxed">
+          <p className="text-xs text-[#63564D] leading-relaxed">
             Entrega imediata na tela de acompanhamento com pacote ZIP pronto para Windows e todos os sprites PNG limpos.
           </p>
         </aside>

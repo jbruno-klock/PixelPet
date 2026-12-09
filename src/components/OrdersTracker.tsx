@@ -359,18 +359,18 @@ export function OrdersTracker({
   if (orders.length === 0) {
     return (
       <section className="max-w-4xl mx-auto px-6 py-16">
-        <div className="bg-white border border-[#E4E6EB] rounded-2xl p-10 text-center">
-          <Package className="w-8 h-8 text-[#525866] mx-auto mb-3" />
-          <h1 className="font-display text-2xl font-semibold text-[#111318]">
+        <div className="bg-[#FFFDF9] border border-[#ECE2D0] rounded-2xl p-10 text-center">
+          <Package className="w-8 h-8 text-[#63564D] mx-auto mb-3" />
+          <h1 className="font-display text-2xl font-semibold text-[#2A211C]">
             Você ainda não criou nenhum Pixel Pet
           </h1>
-          <p className="text-sm text-[#525866] mt-2 max-w-md mx-auto">
+          <p className="text-sm text-[#63564D] mt-2 max-w-md mx-auto">
             Configure seu bichinho em poucos passos para acompanhar a geração dos sprites em alta definição 16-bit/32-bit e baixar o pacote Windows.
           </p>
           <button
             type="button"
             onClick={onStartNewOrder}
-            className="mt-6 px-5 py-2.5 text-sm font-semibold text-white bg-[#2563EB] hover:bg-[#1D4ED8] rounded-lg transition-colors"
+            className="mt-6 px-5 py-2.5 text-sm font-semibold text-white bg-[#E06D4D] hover:bg-[#CC5B3C] rounded-lg transition-colors"
           >
             Criar meu primeiro Pixel Pet
           </button>
@@ -389,17 +389,17 @@ export function OrdersTracker({
     <section className="max-w-6xl mx-auto px-6 py-10 space-y-8">
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <h1 className="font-display text-3xl font-semibold text-[#111318] tracking-tight">
+          <h1 className="font-display text-3xl font-semibold text-[#2A211C] tracking-tight">
             Acompanhamento de Pedidos
           </h1>
-          <p className="text-sm text-[#525866] mt-1">
+          <p className="text-sm text-[#63564D] mt-1">
             Fábrica automática 16-bit/32-bit HD em tempo real, inspeção de recorte em fundo preto e claro e download do pacote Windows.
           </p>
         </div>
         <button
           type="button"
           onClick={onStartNewOrder}
-          className="px-4 py-2 text-sm font-semibold text-white bg-[#111318] hover:bg-[#272B36] rounded-lg transition-colors"
+          className="px-4 py-2 text-sm font-semibold text-white bg-[#2A211C] hover:bg-[#272B36] rounded-lg transition-colors"
         >
           Criar novo Pet
         </button>
@@ -421,22 +421,22 @@ export function OrdersTracker({
                 }}
                 className={`w-full p-4 rounded-xl border text-left transition-colors ${
                   isSelected
-                    ? 'bg-white border-[#111318]'
-                    : 'bg-white border-[#E4E6EB] hover:border-[#98A2B3]'
+                    ? 'bg-[#FFFDF9] border-[#2A211C]'
+                    : 'bg-[#FFFDF9] border-[#ECE2D0] hover:border-[#98A2B3]'
                 }`}
               >
                 <div className="flex items-center justify-between gap-2">
-                  <span className="font-mono text-xs font-semibold text-[#111318]">
+                  <span className="font-mono text-xs font-semibold text-[#2A211C]">
                     {ord.orderNumber}
                   </span>
-                  <span className="font-mono text-xs text-[#525866] tabular-nums">
+                  <span className="font-mono text-xs text-[#63564D] tabular-nums">
                     {formatBRL(ord.totalAmount)}
                   </span>
                 </div>
-                <p className="text-sm font-semibold text-[#111318] mt-1">
+                <p className="text-sm font-semibold text-[#2A211C] mt-1">
                   {ord.pets.map((p) => p.name).join(' & ')}
                 </p>
-                <p className="text-xs text-[#525866] mt-1">
+                <p className="text-xs text-[#63564D] mt-1">
                   {!isOrderPaymentApproved(ord)
                     ? isOrderCancelledOrRejected(ord)
                       ? ord.status === 'cancelled' || ord.paymentStatus === 'cancelled'
@@ -457,19 +457,19 @@ export function OrdersTracker({
 
         {/* Active Order Pipeline Detail */}
         {activeOrder && pet1 && (
-          <div className="lg:col-span-8 bg-white border border-[#E4E6EB] rounded-2xl p-6 sm:p-8 space-y-7">
-            <div className="flex flex-wrap items-start justify-between gap-4 pb-5 border-b border-[#E4E6EB]">
+          <div className="lg:col-span-8 bg-[#FFFDF9] border border-[#ECE2D0] rounded-2xl p-6 sm:p-8 space-y-7">
+            <div className="flex flex-wrap items-start justify-between gap-4 pb-5 border-b border-[#ECE2D0]">
               <div>
-                <p className="font-mono text-xs text-[#525866]">
+                <p className="font-mono text-xs text-[#63564D]">
                   Pedido {activeOrder.orderNumber} · {activeOrder.customerEmail}
                   {activeOrder.isLocalDemo
                     ? ' · Sessão local (entre com Google para salvar na nuvem)'
                     : ''}
                 </p>
-                <h2 className="font-display text-2xl font-semibold text-[#111318] mt-1">
+                <h2 className="font-display text-2xl font-semibold text-[#2A211C] mt-1">
                   {activeOrder.pets.map((p) => p.name).join(' & ')}
                 </h2>
-                <p className="text-xs text-[#525866] mt-1">
+                <p className="text-xs text-[#63564D] mt-1">
                   {activeOrder.packageType === 'duo'
                     ? 'Pacote Dupla (2 pets)'
                     : 'Pacote Individual'}{' '}
@@ -557,14 +557,14 @@ export function OrdersTracker({
                           onStartNewOrder();
                         }
                       }}
-                      className="px-4 py-2.5 text-xs font-semibold text-white bg-[#111318] hover:bg-[#272B36] rounded-lg transition-colors"
+                      className="px-4 py-2.5 text-xs font-semibold text-white bg-[#2A211C] hover:bg-[#272B36] rounded-lg transition-colors"
                     >
                       Remover este pedido e criar novo Pet
                     </button>
                   </div>
                 ) : (
-                  <div className="p-6 rounded-2xl bg-[#F8F9FA] border border-[#E4E6EB] space-y-5">
-                    <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-[#E4E6EB]">
+                  <div className="p-6 rounded-2xl bg-[#FAF5EB] border border-[#ECE2D0] space-y-5">
+                    <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-[#ECE2D0]">
                       <div className="flex items-center gap-2.5">
                         <span className="w-8 h-8 rounded-lg bg-[#FEF3C7] text-[#B45309] flex items-center justify-center shrink-0">
                           {activeOrder.paymentMethod === 'pix' ? (
@@ -574,16 +574,16 @@ export function OrdersTracker({
                           )}
                         </span>
                         <div>
-                          <p className="text-sm font-semibold text-[#111318] flex items-center gap-2">
+                          <p className="text-sm font-semibold text-[#2A211C] flex items-center gap-2">
                             <span>Aguardando pagamento...</span>
-                            <Loader2 className="w-3.5 h-3.5 text-[#2563EB] animate-spin" />
+                            <Loader2 className="w-3.5 h-3.5 text-[#E06D4D] animate-spin" />
                           </p>
-                          <p className="text-xs text-[#525866]">
+                          <p className="text-xs text-[#63564D]">
                             A fábrica de sprites é liberada automaticamente assim que o Mercado Pago confirmar.
                           </p>
                         </div>
                       </div>
-                      <span className="font-mono text-base font-semibold text-[#111318] tabular-nums">
+                      <span className="font-mono text-base font-semibold text-[#2A211C] tabular-nums">
                         {formatBRL(activeOrder.totalAmount)}
                       </span>
                     </div>
@@ -592,7 +592,7 @@ export function OrdersTracker({
                     {activeOrder.paymentMethod === 'pix' && (
                       <div className="grid grid-cols-1 md:grid-cols-12 gap-6 items-center">
                         <div className="md:col-span-5 flex flex-col items-center">
-                          <div className="p-3 bg-white rounded-xl border border-[#D0D5DD] shadow-sm">
+                          <div className="p-3 bg-[#FFFDF9] rounded-xl border border-[#D0D5DD] shadow-sm">
                             {activeOrder.pix?.qrCodeBase64 ? (
                               <img
                                 src={`data:image/png;base64,${activeOrder.pix.qrCodeBase64}`}
@@ -600,13 +600,13 @@ export function OrdersTracker({
                                 className="w-48 h-48 object-contain"
                               />
                             ) : (
-                              <div className="w-48 h-48 flex flex-col items-center justify-center text-xs text-[#525866] text-center p-4 bg-[#F8F9FA] rounded-lg">
+                              <div className="w-48 h-48 flex flex-col items-center justify-center text-xs text-[#63564D] text-center p-4 bg-[#FAF5EB] rounded-lg">
                                 <QrCode className="w-8 h-8 mb-2 text-[#98A2B3]" />
                                 QR Code Pix indisponível — utilize o código Copia e Cola ou verifique o pagamento.
                               </div>
                             )}
                           </div>
-                          <p className="text-[11px] text-[#525866] mt-2 text-center">
+                          <p className="text-[11px] text-[#63564D] mt-2 text-center">
                             Escaneie pelo app do seu banco
                           </p>
                         </div>
@@ -615,7 +615,7 @@ export function OrdersTracker({
                           <div>
                             <label
                               htmlFor="pix-copia-cola-box"
-                              className="block text-xs font-semibold text-[#111318] mb-1.5"
+                              className="block text-xs font-semibold text-[#2A211C] mb-1.5"
                             >
                               Pix Copia e Cola
                             </label>
@@ -625,7 +625,7 @@ export function OrdersTracker({
                               rows={3}
                               value={activeOrder.pix?.qrCode || ''}
                               onFocus={(e) => e.currentTarget.select()}
-                              className="w-full p-2.5 text-[11px] font-mono text-[#111318] bg-white border border-[#D0D5DD] rounded-lg resize-none"
+                              className="w-full p-2.5 text-[11px] font-mono text-[#2A211C] bg-[#FFFDF9] border border-[#D0D5DD] rounded-lg resize-none"
                             />
                           </div>
 
@@ -642,7 +642,7 @@ export function OrdersTracker({
                               className={`inline-flex items-center gap-2 px-4 py-2.5 text-xs font-semibold rounded-lg transition-colors ${
                                 copiedPixOrderId === activeOrder.id
                                   ? 'bg-[#16A34A] text-white'
-                                  : 'bg-[#111318] hover:bg-[#272B36] text-white disabled:opacity-50'
+                                  : 'bg-[#2A211C] hover:bg-[#272B36] text-white disabled:opacity-50'
                               }`}
                             >
                               {copiedPixOrderId === activeOrder.id ? (
@@ -663,7 +663,7 @@ export function OrdersTracker({
                                 type="button"
                                 disabled={checkingPaymentOrderId === activeOrder.id}
                                 onClick={() => void onCheckPaymentStatus(activeOrder)}
-                                className="inline-flex items-center gap-1.5 px-4 py-2.5 text-xs font-semibold text-[#2563EB] bg-white hover:bg-[#EFF6FF] border border-[#2563EB]/30 rounded-lg transition-colors disabled:opacity-60"
+                                className="inline-flex items-center gap-1.5 px-4 py-2.5 text-xs font-semibold text-[#E06D4D] bg-[#FFFDF9] hover:bg-[#FBF0E4] border border-[#E06D4D]/30 rounded-lg transition-colors disabled:opacity-60"
                               >
                                 {checkingPaymentOrderId === activeOrder.id ? (
                                   <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -680,14 +680,14 @@ export function OrdersTracker({
                               href={activeOrder.pix?.ticketUrl}
                               target="_blank"
                               rel="noopener noreferrer"
-                              className="inline-flex items-center gap-1.5 text-xs font-medium text-[#2563EB] hover:underline"
+                              className="inline-flex items-center gap-1.5 text-xs font-medium text-[#E06D4D] hover:underline"
                             >
                               Abrir tela de pagamento no Mercado Pago
                               <ExternalLink className="w-3.5 h-3.5" />
                             </a>
                           )}
 
-                          <p className="text-[11px] text-[#525866] flex items-center gap-1.5">
+                          <p className="text-[11px] text-[#63564D] flex items-center gap-1.5">
                             <Clock className="w-3.5 h-3.5 shrink-0" />
                             Verificação automática ativa a cada 4 segundos.
                           </p>
@@ -698,7 +698,7 @@ export function OrdersTracker({
                     {/* CARD CHECKOUT PRO VIEW */}
                     {activeOrder.paymentMethod === 'card' && (
                       <div className="space-y-4">
-                        <p className="text-sm text-[#525866] leading-relaxed">
+                        <p className="text-sm text-[#63564D] leading-relaxed">
                           Clique no botão abaixo para concluir o pagamento no ambiente seguro do <strong>Mercado Pago (Checkout Pro)</strong>. Assim que o cartão for aprovado, você voltará automaticamente para esta página e a fábrica de sprites será liberada.
                         </p>
 
@@ -707,7 +707,7 @@ export function OrdersTracker({
                             <a
                               href={activeOrder.checkoutUrl}
                               rel="noopener noreferrer"
-                              className="inline-flex items-center gap-2 px-5 py-3 text-sm font-semibold text-white bg-[#2563EB] hover:bg-[#1D4ED8] rounded-lg transition-colors"
+                              className="inline-flex items-center gap-2 px-5 py-3 text-sm font-semibold text-white bg-[#E06D4D] hover:bg-[#CC5B3C] rounded-lg transition-colors"
                             >
                               <ShieldCheck className="w-4 h-4" />
                               Ir para pagamento seguro (Mercado Pago)
@@ -724,7 +724,7 @@ export function OrdersTracker({
                               type="button"
                               disabled={checkingPaymentOrderId === activeOrder.id}
                               onClick={() => void onCheckPaymentStatus(activeOrder)}
-                              className="inline-flex items-center gap-1.5 px-4 py-3 text-xs font-semibold text-[#111318] bg-white hover:bg-[#F1F3F5] border border-[#D0D5DD] rounded-lg transition-colors disabled:opacity-60"
+                              className="inline-flex items-center gap-1.5 px-4 py-3 text-xs font-semibold text-[#2A211C] bg-[#FFFDF9] hover:bg-[#F1F3F5] border border-[#D0D5DD] rounded-lg transition-colors disabled:opacity-60"
                             >
                               {checkingPaymentOrderId === activeOrder.id ? (
                                 <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -744,9 +744,9 @@ export function OrdersTracker({
                       </p>
                     )}
 
-                    <div className="pt-3 border-t border-[#E4E6EB] flex flex-wrap items-center justify-between gap-3 text-xs text-[#525866]">
+                    <div className="pt-3 border-t border-[#ECE2D0] flex flex-wrap items-center justify-between gap-3 text-xs text-[#63564D]">
                       <div className="flex items-center gap-2">
-                        <Lock className="w-3.5 h-3.5 text-[#525866] shrink-0" />
+                        <Lock className="w-3.5 h-3.5 text-[#63564D] shrink-0" />
                         <span>
                           Fábrica de sprites e download do pacote Windows bloqueados até a confirmação oficial do pagamento.
                         </span>
@@ -814,17 +814,17 @@ export function OrdersTracker({
 
                 {/* Real-time 5-step progress tracker */}
                 <div>
-                  <div className="flex items-center justify-between gap-3 text-xs text-[#525866] mb-2">
+                  <div className="flex items-center justify-between gap-3 text-xs text-[#63564D] mb-2">
                     <span>
                       {activeOrder.pipelineStatusMessage || 'Progresso da Fábrica Automática HD'}
                     </span>
-                    <span className="font-mono tabular-nums font-semibold text-[#111318] shrink-0">
+                    <span className="font-mono tabular-nums font-semibold text-[#2A211C] shrink-0">
                       {Math.min(100, Math.round((activeOrder.pipelineStep / 5) * 100))}%
                     </span>
                   </div>
                   <div className="w-full h-2 bg-[#F1F3F5] rounded-full overflow-hidden mb-5">
                     <div
-                      className="h-full bg-[#2563EB] transition-all duration-500"
+                      className="h-full bg-[#E06D4D] transition-all duration-500"
                       style={{ width: `${Math.min(100, (activeOrder.pipelineStep / 5) * 100)}%` }}
                     />
                   </div>
@@ -840,9 +840,9 @@ export function OrdersTracker({
                           key={stage.step}
                           className={`flex items-center gap-3 text-sm ${
                             done
-                              ? 'text-[#111318] font-medium'
+                              ? 'text-[#2A211C] font-medium'
                               : current
-                                ? 'text-[#2563EB] font-medium'
+                                ? 'text-[#E06D4D] font-medium'
                                 : 'text-[#98A2B3]'
                           }`}
                         >
@@ -851,7 +851,7 @@ export function OrdersTracker({
                               done
                                 ? 'bg-[#16A34A] text-white'
                                 : current
-                                  ? 'bg-[#2563EB]/15 text-[#2563EB]'
+                                  ? 'bg-[#E06D4D]/15 text-[#E06D4D]'
                                   : 'bg-[#F1F3F5] text-[#98A2B3]'
                             }`}
                           >
@@ -874,18 +874,18 @@ export function OrdersTracker({
 
             {/* AI Character Sheet + Extracted Palette */}
             {isOrderPaymentApproved(activeOrder) && activeOrder.characterSheet && (
-              <div className="pt-5 border-t border-[#E4E6EB] space-y-3">
-                <h3 className="text-sm font-semibold text-[#111318]">
+              <div className="pt-5 border-t border-[#ECE2D0] space-y-3">
+                <h3 className="text-sm font-semibold text-[#2A211C]">
                   Character Sheet gerado pela IA
                 </h3>
-                <p className="text-sm text-[#525866] leading-relaxed bg-[#F8F9FA] p-4 rounded-xl border border-[#E4E6EB]">
+                <p className="text-sm text-[#63564D] leading-relaxed bg-[#FAF5EB] p-4 rounded-xl border border-[#ECE2D0]">
                   {activeOrder.characterSheet}
                 </p>
                 <div className="flex flex-wrap items-center gap-3 pt-1">
                   {Object.entries(palette1)
                     .filter(([k]) => k !== 'pattern')
                     .map(([key, hex]) => (
-                      <div key={key} className="flex items-center gap-1.5 text-xs text-[#525866]">
+                      <div key={key} className="flex items-center gap-1.5 text-xs text-[#63564D]">
                         <span
                           className="w-3.5 h-3.5 rounded border border-black/15"
                           style={{ backgroundColor: String(hex) }}
@@ -896,21 +896,21 @@ export function OrdersTracker({
                 </div>
 
                 {activeSpeciesProfile && (
-                  <div className="p-3.5 rounded-xl bg-[#F8F9FA] border border-[#E4E6EB] flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <div className="p-3.5 rounded-xl bg-[#FAF5EB] border border-[#ECE2D0] flex flex-wrap items-center justify-between gap-2 text-xs">
                     <div className="space-y-0.5">
-                      <p className="font-semibold text-[#111318]">
+                      <p className="font-semibold text-[#2A211C]">
                         Perfil de Espécie: {activeSpeciesProfile.speciesLabel}
                       </p>
-                      <p className="text-[#525866]">
+                      <p className="text-[#63564D]">
                         Locomoção:{' '}
-                        <span className="font-mono text-[#111318]">
+                        <span className="font-mono text-[#2A211C]">
                           {activeSpeciesProfile.locomotionType}
                         </span>{' '}
                         · Velocidade {Math.round(activeSpeciesProfile.speedMultiplier * 100)}% ·
                         Brinquedo: {activeSpeciesProfile.toyLabelPt}
                       </p>
                     </div>
-                    <div className="font-mono text-[11px] text-[#525866]">
+                    <div className="font-mono text-[11px] text-[#63564D]">
                       Sons: {activeSpeciesProfile.sounds.happy} / {activeSpeciesProfile.sounds.action}
                     </div>
                   </div>
@@ -919,11 +919,11 @@ export function OrdersTracker({
                 {(activeVisualTraits.length > 0 || activeCustomActions.length > 0) && (
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2">
                     {activeVisualTraits.length > 0 && (
-                      <div className="p-3.5 rounded-xl bg-[#F8F9FA] border border-[#E4E6EB]">
-                        <p className="text-[11px] font-semibold text-[#111318] uppercase tracking-wide">
+                      <div className="p-3.5 rounded-xl bg-[#FAF5EB] border border-[#ECE2D0]">
+                        <p className="text-[11px] font-semibold text-[#2A211C] uppercase tracking-wide">
                           Detalhes visuais aplicados nas 3 folhas
                         </p>
-                        <ul className="mt-1.5 space-y-1 text-xs text-[#525866]">
+                        <ul className="mt-1.5 space-y-1 text-xs text-[#63564D]">
                           {activeVisualTraits.map((trait, idx) => (
                             <li key={`${trait}-${idx}`}>• {trait}</li>
                           ))}
@@ -931,15 +931,15 @@ export function OrdersTracker({
                       </div>
                     )}
                     {activeCustomActions.length > 0 && (
-                      <div className="p-3.5 rounded-xl bg-[#EEF2FF]/60 border border-[#2563EB]/20">
-                        <p className="text-[11px] font-semibold text-[#1D4ED8] uppercase tracking-wide">
+                      <div className="p-3.5 rounded-xl bg-[#EEF2FF]/60 border border-[#E06D4D]/20">
+                        <p className="text-[11px] font-semibold text-[#CC5B3C] uppercase tracking-wide">
                           Truques exclusivos do pedido ({activeCustomActions.length})
                         </p>
                         <ul className="mt-1.5 space-y-1 text-xs text-[#1E3A8A]">
                           {activeCustomActions.map((act) => (
                             <li key={act.id} className="flex items-center justify-between gap-2">
                               <span className="font-medium">• {act.label}</span>
-                              <span className="font-mono text-[10px] text-[#2563EB]">
+                              <span className="font-mono text-[10px] text-[#E06D4D]">
                                 {act.id}_1 / {act.id}_2
                               </span>
                             </li>
@@ -954,13 +954,13 @@ export function OrdersTracker({
 
             {/* Real Generated HD Sprites Preview (Dark + Light Cutout Verification) */}
             {isOrderPaymentApproved(activeOrder) && hasHdSprites && inspectedSprite && (
-              <div className="pt-5 border-t border-[#E4E6EB] space-y-5">
+              <div className="pt-5 border-t border-[#ECE2D0] space-y-5">
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div>
-                    <h3 className="text-sm font-semibold text-[#111318]">
+                    <h3 className="text-sm font-semibold text-[#2A211C]">
                       Prévia Real dos Sprites HD (Recorte em Fundo Preto × Fundo Claro)
                     </h3>
-                    <p className="text-xs text-[#525866] mt-0.5">
+                    <p className="text-xs text-[#63564D] mt-0.5">
                       {activeOrder.spriteMetrics
                         ? `${activeOrder.spriteMetrics.frameWidth}×${activeOrder.spriteMetrics.frameHeight}px PNG transparente · bottom_y ${activeOrder.spriteMetrics.bottomY}px · RGBA(0,0,0,0) anti-halo · ${activeHdSprites.length} poses`
                         : `220×180px PNG transparente · RGBA(0,0,0,0) anti-halo · ${activeHdSprites.length} poses`}
@@ -972,7 +972,7 @@ export function OrdersTracker({
                       <button
                         type="button"
                         onClick={() => setShowRawDebugSheets((v) => !v)}
-                        className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-[11px] font-medium text-[#525866] hover:text-[#111318] bg-[#F8F9FA] hover:bg-[#F1F3F5] border border-[#E4E6EB] rounded-lg transition-colors"
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-[11px] font-medium text-[#63564D] hover:text-[#2A211C] bg-[#FAF5EB] hover:bg-[#F1F3F5] border border-[#ECE2D0] rounded-lg transition-colors"
                       >
                         {showRawDebugSheets ? (
                           <EyeOff className="w-3.5 h-3.5" />
@@ -995,8 +995,8 @@ export function OrdersTracker({
                           }}
                           className={`px-2.5 py-1 text-xs font-medium rounded-md ${
                             activePetTab === 'pet1'
-                              ? 'bg-white text-[#111318] shadow-sm'
-                              : 'text-[#525866]'
+                              ? 'bg-[#FFFDF9] text-[#2A211C] shadow-sm'
+                              : 'text-[#63564D]'
                           }`}
                         >
                           Pet 1: {pet1.name}
@@ -1009,8 +1009,8 @@ export function OrdersTracker({
                           }}
                           className={`px-2.5 py-1 text-xs font-medium rounded-md ${
                             activePetTab === 'pet2'
-                              ? 'bg-white text-[#111318] shadow-sm'
-                              : 'text-[#525866]'
+                              ? 'bg-[#FFFDF9] text-[#2A211C] shadow-sm'
+                              : 'text-[#63564D]'
                           }`}
                         >
                           Pet 2: {activeOrder.pets[1].name}
@@ -1022,20 +1022,20 @@ export function OrdersTracker({
 
                 {/* Collapsible Debug Inspection Panel: Raw Uncropped Sheets Before Island Slicing */}
                 {showRawDebugSheets && activeRawSheets.length > 0 && (
-                  <div className="rounded-xl border border-[#E4E6EB] bg-[#F8F9FA] p-4 space-y-3">
+                  <div className="rounded-xl border border-[#ECE2D0] bg-[#FAF5EB] p-4 space-y-3">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div>
-                        <h4 className="text-xs font-semibold text-[#111318]">
+                        <h4 className="text-xs font-semibold text-[#2A211C]">
                           Inspeção das Folhas Originais (antes do recorte por ilhas)
                         </h4>
-                        <p className="text-[11px] text-[#525866]">
+                        <p className="text-[11px] text-[#63564D]">
                           Folhas brutas retornadas pelo modelo de imagem antes da remoção de chroma-key e detecção de componentes conectados.
                         </p>
                       </div>
                       <button
                         type="button"
                         onClick={() => setShowRawDebugSheets(false)}
-                        className="text-[11px] font-medium text-[#525866] hover:text-[#111318]"
+                        className="text-[11px] font-medium text-[#63564D] hover:text-[#2A211C]"
                       >
                         Fechar
                       </button>
@@ -1045,13 +1045,13 @@ export function OrdersTracker({
                       {activeRawSheets.map((rawSheet) => (
                         <div
                           key={rawSheet.sheet}
-                          className="rounded-lg border border-[#E4E6EB] bg-white overflow-hidden"
+                          className="rounded-lg border border-[#ECE2D0] bg-[#FFFDF9] overflow-hidden"
                         >
-                          <div className="px-3 py-2 border-b border-[#E4E6EB] bg-[#F8F9FA]">
-                            <p className="text-[11px] font-semibold text-[#111318] truncate">
+                          <div className="px-3 py-2 border-b border-[#ECE2D0] bg-[#FAF5EB]">
+                            <p className="text-[11px] font-semibold text-[#2A211C] truncate">
                               {rawSheet.label}
                             </p>
-                            <p className="font-mono text-[10px] text-[#525866] mt-0.5">
+                            <p className="font-mono text-[10px] text-[#63564D] mt-0.5">
                               {rawSheet.detectedIslands !== undefined
                                 ? `${rawSheet.detectedIslands}/${rawSheet.expectedCount ?? 12} ilhas`
                                 : 'Folha bruta'}
@@ -1059,7 +1059,7 @@ export function OrdersTracker({
                               {rawSheet.model ? ` · ${rawSheet.model}` : ''}
                             </p>
                           </div>
-                          <div className="p-2 bg-[#111318]">
+                          <div className="p-2 bg-[#2A211C]">
                             <img
                               src={rawSheet.dataUrl}
                               alt={`Folha original bruta — ${rawSheet.label}`}
@@ -1103,18 +1103,18 @@ export function OrdersTracker({
                 />
 
                 {/* Enlarged Side-by-Side Dark (#000000) vs Light (#FFFFFF) Cutout Inspector */}
-                <div className="rounded-xl border border-[#E4E6EB] overflow-hidden">
-                  <div className="px-4 py-2.5 bg-[#F8F9FA] border-b border-[#E4E6EB] flex flex-wrap items-center justify-between gap-2 text-xs">
+                <div className="rounded-xl border border-[#ECE2D0] overflow-hidden">
+                  <div className="px-4 py-2.5 bg-[#FAF5EB] border-b border-[#ECE2D0] flex flex-wrap items-center justify-between gap-2 text-xs">
                     <div className="flex items-center gap-2">
-                      <span className="font-mono font-semibold text-[#111318]">
+                      <span className="font-mono font-semibold text-[#2A211C]">
                         {inspectedSprite.name}.png
                       </span>
                       {customPoseLabelMap.get(inspectedSprite.name) && (
-                        <span className="px-2 py-0.5 text-[11px] font-medium text-[#1D4ED8] bg-[#EEF2FF] border border-[#2563EB]/25 rounded">
+                        <span className="px-2 py-0.5 text-[11px] font-medium text-[#CC5B3C] bg-[#EEF2FF] border border-[#E06D4D]/25 rounded">
                           {customPoseLabelMap.get(inspectedSprite.name)}
                         </span>
                       )}
-                      <span className="text-[#525866] font-mono">
+                      <span className="text-[#63564D] font-mono">
                         ({inspectedSprite.width}×{inspectedSprite.height}px)
                       </span>
                     </div>
@@ -1123,7 +1123,7 @@ export function OrdersTracker({
                       <button
                         type="button"
                         onClick={() => setIsPlayingCycle((v) => !v)}
-                        className="inline-flex items-center gap-1.5 px-2.5 py-1 font-medium text-[#111318] bg-white border border-[#D0D5DD] hover:border-[#111318] rounded-md"
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1 font-medium text-[#2A211C] bg-[#FFFDF9] border border-[#D0D5DD] hover:border-[#2A211C] rounded-md"
                       >
                         {isPlayingCycle ? (
                           <Pause className="w-3 h-3" />
@@ -1145,8 +1145,8 @@ export function OrdersTracker({
                               }}
                               className={`px-2 py-1 text-[11px] rounded-md ${
                                 activeCycleId === c.id
-                                  ? 'bg-[#111318] text-white'
-                                  : 'bg-white border border-[#E4E6EB] text-[#525866]'
+                                  ? 'bg-[#2A211C] text-white'
+                                  : 'bg-[#FFFDF9] border border-[#ECE2D0] text-[#63564D]'
                               }`}
                             >
                               {c.label}
@@ -1155,7 +1155,7 @@ export function OrdersTracker({
                         </div>
                       )}
 
-                      <label className="inline-flex items-center gap-1.5 text-[11px] text-[#525866] cursor-pointer select-none">
+                      <label className="inline-flex items-center gap-1.5 text-[11px] text-[#63564D] cursor-pointer select-none">
                         <input
                           type="checkbox"
                           checked={showBaselineGuide}
@@ -1193,8 +1193,8 @@ export function OrdersTracker({
                     </div>
 
                     {/* Pure White Light Window Preview */}
-                    <div className="relative bg-white p-5 flex flex-col items-center justify-center border-t sm:border-t-0 sm:border-l border-[#E4E6EB]">
-                      <span className="absolute top-2.5 left-3 font-mono text-[10px] text-[#525866]">
+                    <div className="relative bg-[#FFFDF9] p-5 flex flex-col items-center justify-center border-t sm:border-t-0 sm:border-l border-[#ECE2D0]">
+                      <span className="absolute top-2.5 left-3 font-mono text-[10px] text-[#63564D]">
                         Fundo Claro (#FFFFFF) — Contorno 1px nítido
                       </span>
                       <div className="relative w-full max-w-[260px] aspect-[220/180] flex items-end justify-center mt-4">
@@ -1207,7 +1207,7 @@ export function OrdersTracker({
                         {showBaselineGuide && (
                           <div
                             aria-hidden="true"
-                            className="absolute inset-x-0 border-b border-dashed border-[#2563EB]/45 pointer-events-none"
+                            className="absolute inset-x-0 border-b border-dashed border-[#E06D4D]/45 pointer-events-none"
                             style={{
                               bottom: `${((inspectedSprite.height - inspectedSprite.bottomY) / inspectedSprite.height) * 100}%`,
                             }}
@@ -1244,8 +1244,8 @@ export function OrdersTracker({
                         onClick={() => setSheetFilter(tab.id)}
                         className={`px-2.5 py-1 font-medium rounded-md transition-colors ${
                           sheetFilter === tab.id
-                            ? 'bg-white text-[#111318] shadow-sm'
-                            : 'text-[#525866] hover:text-[#111318]'
+                            ? 'bg-[#FFFDF9] text-[#2A211C] shadow-sm'
+                            : 'text-[#63564D] hover:text-[#2A211C]'
                         }`}
                       >
                         {tab.label}
@@ -1267,8 +1267,8 @@ export function OrdersTracker({
                         onClick={() => setPreviewBgMode(mode.id)}
                         className={`px-2.5 py-1 font-medium rounded-md transition-colors ${
                           previewBgMode === mode.id
-                            ? 'bg-white text-[#111318] shadow-sm'
-                            : 'text-[#525866] hover:text-[#111318]'
+                            ? 'bg-[#FFFDF9] text-[#2A211C] shadow-sm'
+                            : 'text-[#63564D] hover:text-[#2A211C]'
                         }`}
                       >
                         {mode.label}
@@ -1285,8 +1285,8 @@ export function OrdersTracker({
                       previewBgMode === 'black'
                         ? 'bg-black text-white/70'
                         : previewBgMode === 'light'
-                          ? 'bg-white text-[#525866]'
-                          : 'bg-[linear-gradient(90deg,#000000_50%,#FFFFFF_50%)] text-[#111318]';
+                          ? 'bg-[#FFFDF9] text-[#63564D]'
+                          : 'bg-[linear-gradient(90deg,#000000_50%,#FFFFFF_50%)] text-[#2A211C]';
 
                     return (
                       <button
@@ -1298,8 +1298,8 @@ export function OrdersTracker({
                         }}
                         className={`group rounded-xl border overflow-hidden text-left transition-all ${
                           isSelected
-                            ? 'border-[#2563EB] ring-2 ring-[#2563EB]/25'
-                            : 'border-[#E4E6EB] hover:border-[#98A2B3]'
+                            ? 'border-[#E06D4D] ring-2 ring-[#E06D4D]/25'
+                            : 'border-[#ECE2D0] hover:border-[#98A2B3]'
                         }`}
                       >
                         <div
@@ -1312,18 +1312,18 @@ export function OrdersTracker({
                             style={{ imageRendering: 'pixelated' }}
                           />
                         </div>
-                        <div className="px-2.5 py-1.5 bg-[#F8F9FA] border-t border-[#E4E6EB] flex items-center justify-between gap-1.5 text-[11px]">
+                        <div className="px-2.5 py-1.5 bg-[#FAF5EB] border-t border-[#ECE2D0] flex items-center justify-between gap-1.5 text-[11px]">
                           <div className="min-w-0">
-                            <span className="block font-mono font-medium text-[#111318] truncate">
+                            <span className="block font-mono font-medium text-[#2A211C] truncate">
                               {customPoseLabelMap.get(sprite.name) || sprite.name}
                             </span>
                             {customPoseLabelMap.has(sprite.name) && (
-                              <span className="block font-mono text-[9px] text-[#2563EB] truncate">
+                              <span className="block font-mono text-[9px] text-[#E06D4D] truncate">
                                 {sprite.name}.png
                               </span>
                             )}
                           </div>
-                          <span className="font-mono text-[10px] text-[#525866] shrink-0">
+                          <span className="font-mono text-[10px] text-[#63564D] shrink-0">
                             {sprite.sheet === 'primary'
                               ? 'F1'
                               : sprite.sheet === 'secondary'
@@ -1340,12 +1340,12 @@ export function OrdersTracker({
 
             {/* Legacy Fallback Preview (only for archived orders without generatedSprites) */}
             {isOrderPaymentApproved(activeOrder) && !hasHdSprites && activeOrder.status === 'ready' && (
-              <div className="pt-5 border-t border-[#E4E6EB] space-y-3">
+              <div className="pt-5 border-t border-[#ECE2D0] space-y-3">
                 <div className="flex items-center justify-between">
-                  <h3 className="text-sm font-semibold text-[#111318]">
+                  <h3 className="text-sm font-semibold text-[#2A211C]">
                     Amostra da Folha de Sprites (pronta para fundo escuro)
                   </h3>
-                  <span className="text-xs text-[#525866] font-mono">
+                  <span className="text-xs text-[#63564D] font-mono">
                     RGBA(0,0,0,0) · PNGs no ZIP
                   </span>
                 </div>
@@ -1353,7 +1353,7 @@ export function OrdersTracker({
                   {LEGACY_PREVIEW_POSES.map((item) => (
                     <div
                       key={item.pose}
-                      className="flex flex-col items-center justify-end p-2 rounded-lg bg-white/[0.04]"
+                      className="flex flex-col items-center justify-end p-2 rounded-lg bg-[#FFFDF9]/[0.04]"
                     >
                       <PixelSpriteCanvas
                         animalType={pet1.animalType}

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { onAuthStateChanged, type User } from 'firebase/auth';
+import { Sparkles, User as UserIcon } from 'lucide-react';
 import { auth, signInWithGoogle } from './firebase';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { StorefrontHero } from './components/StorefrontHero';
@@ -7,6 +8,7 @@ import { PetConfigurator, type CheckoutSubmission } from './components/PetConfig
 import { OrdersTracker } from './components/OrdersTracker';
 import { LiveDesktopPet } from './components/LiveDesktopPet';
 import { HiddenAdminGate } from './components/admin/HiddenAdminGate';
+import type { DemoPetId, QuickStartDraft } from './data/demoPets';
 import {
   SECRET_ADMIN_PATH,
   createRapidClickDetector,
@@ -235,6 +237,8 @@ function PixelPetApp() {
   );
   const [view, setView] = useState<PublicView>('home');
   const [bannerDismissed, setBannerDismissed] = useState(false);
+  const [selectedDemoPetId, setSelectedDemoPetId] = useState<DemoPetId>('gato');
+  const [quickStartDraft, setQuickStartDraft] = useState<QuickStartDraft | null>(null);
 
   const [storeConfig, setStoreConfig] = useState<StoreConfig>(DEFAULT_STORE_CONFIG);
   const [user, setUser] = useState<User | null>(null);
@@ -1245,6 +1249,25 @@ function PixelPetApp() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
+  const handleStartConfiguratorFromHero = (draft?: QuickStartDraft) => {
+    if (draft) {
+      setQuickStartDraft(draft);
+    }
+    navigate('configurator');
+  };
+
+  const scrollToHomeSection = (sectionId: 'como-funciona' | 'galeria') => {
+    setCheckoutError(null);
+    if (view !== 'home') {
+      setView('home');
+      window.setTimeout(() => {
+        document.getElementById(sectionId)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }, 60);
+    } else {
+      document.getElementById(sectionId)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+  };
+
   // Exclusive hidden admin route (/mostardafofinho or #/mostardafofinho)
   if (isSecretRoute) {
     return (
@@ -1256,46 +1279,58 @@ function PixelPetApp() {
   }
 
   return (
-    <div className="min-h-screen flex flex-col bg-[#F8F9FA] text-[#111318]">
+    <div className="min-h-screen flex flex-col bg-[#FAF5EB] text-[#2A211C]">
       {/* Slim Dismissible Promotional Banner */}
       {storeConfig.announcementEnabled &&
         storeConfig.announcementText.trim().length > 0 &&
         !bannerDismissed && (
-          <div className="bg-[#111318] text-white text-xs px-4 py-2 flex items-center justify-center gap-4">
+          <div className="bg-[#2A211C] text-[#FAF5EB] text-xs px-4 py-2 flex items-center justify-center gap-4">
             <p className="truncate">{storeConfig.announcementText}</p>
             <button
               type="button"
               onClick={() => setBannerDismissed(true)}
               aria-label="Fechar aviso promocional"
-              className="text-white/70 hover:text-white whitespace-nowrap shrink-0"
+              className="text-[#E6D6BE] hover:text-white whitespace-nowrap shrink-0 cursor-pointer"
             >
               Fechar
             </button>
           </div>
         )}
 
-      {/* Public 3-Zone Top Bar — strictly no links to admin or login */}
-      <header className="sticky top-0 z-30 bg-white/95 backdrop-blur border-b border-[#E4E6EB]">
-        <div className="max-w-7xl mx-auto px-6 h-16 flex items-center justify-between gap-8">
+      {/* Cozy Editorial 3-Zone Top Header */}
+      <header className="sticky top-0 z-30 bg-[#FCF8F0]/95 backdrop-blur-md border-b border-[#ECE2D0]">
+        <div className="max-w-7xl mx-auto px-3 sm:px-6 h-16 flex items-center justify-between gap-2 sm:gap-6">
+          {/* Brand Emblem + Name */}
           <button
             type="button"
             onClick={() => navigate('home')}
-            className="font-display text-lg font-bold tracking-tight text-[#111318] whitespace-nowrap shrink-0 bg-transparent border-0 p-0 cursor-pointer"
+            className="flex items-center gap-2 bg-transparent border-0 p-0 cursor-pointer whitespace-nowrap shrink-0"
           >
-            {storeConfig.brandName}
+            <span className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl bg-[#F6EAD7] border border-[#E7D8BE] flex items-center justify-center overflow-hidden shadow-2xs shrink-0">
+              <img
+                src="/demo-pets/cao/idle1.png"
+                alt=""
+                aria-hidden="true"
+                className="pixel-art w-7 h-7 sm:w-8 sm:h-8 object-contain"
+              />
+            </span>
+            <span className="font-display text-sm sm:text-lg font-extrabold tracking-tight text-[#2A211C]">
+              {storeConfig.brandName}
+            </span>
           </button>
 
+          {/* Navigation Links */}
           <nav
             aria-label="Navegação principal"
-            className="flex items-center gap-5 sm:gap-7 text-sm font-medium overflow-x-auto"
+            className="flex items-center gap-3 sm:gap-5 lg:gap-6 text-xs sm:text-sm font-medium"
           >
             <button
               type="button"
               onClick={() => navigate('home')}
-              className={`whitespace-nowrap shrink-0 py-1 transition-colors ${
+              className={`whitespace-nowrap shrink-0 py-1.5 transition-colors cursor-pointer ${
                 view === 'home'
-                  ? 'text-[#111318] border-b-2 border-[#111318]'
-                  : 'text-[#525866] hover:text-[#111318]'
+                  ? 'text-[#2A211C] font-bold border-b-2 border-[#E06D4D]'
+                  : 'text-[#63564D] hover:text-[#2A211C]'
               }`}
             >
               Início
@@ -1303,34 +1338,73 @@ function PixelPetApp() {
             <button
               type="button"
               onClick={() => navigate('configurator')}
-              className={`whitespace-nowrap shrink-0 py-1 transition-colors ${
+              className={`whitespace-nowrap shrink-0 py-1.5 transition-colors cursor-pointer ${
                 view === 'configurator'
-                  ? 'text-[#111318] border-b-2 border-[#111318]'
-                  : 'text-[#525866] hover:text-[#111318]'
+                  ? 'text-[#2A211C] font-bold border-b-2 border-[#E06D4D]'
+                  : 'text-[#63564D] hover:text-[#2A211C]'
               }`}
             >
-              Criar Pet
+              Criar<span className="hidden sm:inline"> Meu Pet</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => scrollToHomeSection('como-funciona')}
+              className="hidden md:inline-block whitespace-nowrap shrink-0 py-1.5 text-[#63564D] hover:text-[#2A211C] transition-colors cursor-pointer"
+            >
+              Como Funciona
+            </button>
+            <button
+              type="button"
+              onClick={() => scrollToHomeSection('galeria')}
+              className="hidden lg:inline-block whitespace-nowrap shrink-0 py-1.5 text-[#63564D] hover:text-[#2A211C] transition-colors cursor-pointer"
+            >
+              Galeria de Bichinhos
             </button>
             <button
               type="button"
               onClick={() => navigate('orders')}
-              className={`whitespace-nowrap shrink-0 py-1 transition-colors ${
+              className={`whitespace-nowrap shrink-0 py-1.5 transition-colors cursor-pointer ${
                 view === 'orders'
-                  ? 'text-[#111318] border-b-2 border-[#111318]'
-                  : 'text-[#525866] hover:text-[#111318]'
+                  ? 'text-[#2A211C] font-bold border-b-2 border-[#E06D4D]'
+                  : 'text-[#63564D] hover:text-[#2A211C]'
               }`}
             >
-              Meus Pedidos{userOrders.length > 0 ? ` (${userOrders.length})` : ''}
+              <span className="hidden sm:inline">Meus </span>Pedidos{userOrders.length > 0 ? ` (${userOrders.length})` : ''}
             </button>
           </nav>
 
-          <div className="hidden md:flex items-center shrink-0">
+          {/* Right CTA + Account Icon */}
+          <div className="hidden sm:flex items-center gap-2.5 shrink-0">
             <button
               type="button"
               onClick={() => navigate('configurator')}
-              className="px-4 py-2 text-xs font-semibold text-white bg-[#2563EB] hover:bg-[#1D4ED8] rounded-lg transition-colors whitespace-nowrap shrink-0"
+              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-bold text-white bg-[#E06D4D] hover:bg-[#CC5B3C] rounded-xl transition-colors shadow-[0_4px_14px_rgba(224,109,77,0.28)] whitespace-nowrap shrink-0 cursor-pointer"
             >
               Personalizar Agora
+              <Sparkles className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                if (user) {
+                  navigate('orders');
+                } else {
+                  void handleSignIn();
+                }
+              }}
+              aria-label={user ? `Conta de ${user.displayName || user.email} — ver Meus Pedidos` : 'Entrar com Google'}
+              title={user ? `${user.displayName || user.email} (Meus Pedidos)` : 'Entrar com Google'}
+              className="w-9 h-9 rounded-full bg-[#F6EAD7] border border-[#E6D6BE] text-[#5A4636] hover:border-[#E06D4D] hover:text-[#2A211C] flex items-center justify-center overflow-hidden transition-colors cursor-pointer shrink-0"
+            >
+              {user?.photoURL ? (
+                <img
+                  src={user.photoURL}
+                  alt={user.displayName || 'Perfil'}
+                  className="w-full h-full object-cover"
+                />
+              ) : (
+                <UserIcon className="w-4 h-4" />
+              )}
             </button>
           </div>
         </div>
@@ -1341,7 +1415,9 @@ function PixelPetApp() {
         {view === 'home' && (
           <StorefrontHero
             config={storeConfig}
-            onStartConfigurator={() => navigate('configurator')}
+            selectedDemoPetId={selectedDemoPetId}
+            onSelectDemoPet={setSelectedDemoPetId}
+            onStartConfigurator={handleStartConfiguratorFromHero}
           />
         )}
 
@@ -1349,6 +1425,7 @@ function PixelPetApp() {
           <PetConfigurator
             config={storeConfig}
             user={user}
+            initialDraft={quickStartDraft}
             onSignIn={handleSignIn}
             onSubmitOrder={handleSubmitOrder}
             isSubmitting={isSubmitting}
@@ -1375,13 +1452,13 @@ function PixelPetApp() {
         )}
       </main>
 
-      {/* Quiet Editorial Footer — zero public admin links; discreet 5-click shortcut on logo */}
-      <footer className="border-t border-[#E4E6EB] bg-white">
-        <div className="max-w-7xl mx-auto px-6 py-8 pb-20 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 text-xs text-[#525866]">
+      {/* Quiet Editorial Cozy Footer — zero public admin links; discreet 5-click shortcut on logo */}
+      <footer className="border-t border-[#ECE2D0] bg-[#FFFDF9]">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 py-8 pb-24 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 text-xs text-[#63564D]">
           <div>
             <p
               onClick={handleFooterBrandClick}
-              className="font-semibold text-[#111318] select-none"
+              className="font-display font-bold text-sm text-[#2A211C] select-none"
             >
               {storeConfig.brandName}
             </p>
@@ -1399,8 +1476,11 @@ function PixelPetApp() {
         </div>
       </footer>
 
-      {/* Live Interactive Desktop Pet */}
-      <LiveDesktopPet />
+      {/* Synced Live Interactive Floating Pet */}
+      <LiveDesktopPet
+        selectedPetId={selectedDemoPetId}
+        onSelectPet={setSelectedDemoPetId}
+      />
     </div>
   );
 }
