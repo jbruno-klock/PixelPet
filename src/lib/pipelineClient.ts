@@ -25,12 +25,27 @@ export interface GeneratedRawSheetAsset {
   rawSheetMimeType: string;
 }
 
+export interface SheetColorStats {
+  meanR: number;
+  meanG: number;
+  meanB: number;
+  stdR: number;
+  stdG: number;
+  stdB: number;
+  sampleCount: number;
+}
+
 export interface CroppedSheetApiResponse {
   sheet: SpriteSheetKind;
   expectedCount?: number;
   rawSheetDataUrl?: string;
   sprites?: GeneratedSpriteAsset[];
   metrics?: SpritePipelineMetrics;
+  colorStats?: SheetColorStats;
+  neutralAnchorBase64?: string;
+  neutralAnchorMimeType?: string;
+  neutralAnchorWidth?: number;
+  neutralAnchorHeight?: number;
   error?: string;
 }
 
@@ -49,11 +64,13 @@ export interface AnalyzePipelineCache {
 
 export const ANCHOR_MAX_WIDTH = 768;
 export const ANCHOR_JPEG_QUALITY = 0.82;
+export const NEUTRAL_ANCHOR_HEX = '#EFEFEF';
 
 export interface PetPipelineSheetCache {
   rawSheets: Partial<Record<SpriteSheetKind, GeneratedRawSheetAsset>>;
   compressedPreviewAnchor?: CompressedAnchorImage;
   compressedAnchor?: CompressedAnchorImage;
+  primaryColorStats?: SheetColorStats;
   croppedSprites: Partial<Record<SpriteSheetKind, GeneratedSpriteAsset[]>>;
   rawPreviews: Partial<Record<SpriteSheetKind, RawSpriteSheetPreview>>;
   primaryMetrics?: SpritePipelineMetrics;
@@ -143,9 +160,31 @@ export async function compressAnchorSheetToJpeg(
           });
           return;
         }
-        ctx.fillStyle = '#00FF00';
+        // Composite onto neutral light-gray (#EFEFEF) so reference anchors never leak #00FF00 green spill into Gemini
+        ctx.fillStyle = NEUTRAL_ANCHOR_HEX;
         ctx.fillRect(0, 0, target.width, target.height);
         ctx.drawImage(img, 0, 0, target.width, target.height);
+
+        // If the source image still contains a #00FF00 chroma green background, replace chroma pixels with solid #EFEFEF
+        try {
+          const imgData = ctx.getImageData(0, 0, target.width, target.height);
+          const pixels = imgData.data;
+          for (let i = 0; i < pixels.length; i += 4) {
+            const r = pixels[i];
+            const g = pixels[i + 1];
+            const b = pixels[i + 2];
+            const maxRB = r > b ? r : b;
+            if (g >= 145 && g - maxRB >= 52) {
+              pixels[i] = 239;
+              pixels[i + 1] = 239;
+              pixels[i + 2] = 239;
+              pixels[i + 3] = 255;
+            }
+          }
+          ctx.putImageData(imgData, 0, 0);
+        } catch {
+          // Ignore canvas readback restriction if any
+        }
 
         const clampedQuality = Math.min(0.95, Math.max(0.5, quality));
         const jpegDataUrl = canvas.toDataURL('image/jpeg', clampedQuality);

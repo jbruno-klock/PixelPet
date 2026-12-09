@@ -99,10 +99,22 @@ function buildPrimaryPoses(speciesProfile?: SpeciesProfile): SheetPoseSpec[] {
     { name: 'idle2', promptHint: `resting/sitting calmly facing right, gentle blinking eyes closed${idleHint}` },
     { name: 'idle3', promptHint: `resting/sitting calmly facing right, cute slight head tilt${idleHint}` },
     { name: 'sit_front', promptHint: 'resting/sitting calmly facing slightly toward viewer, warm adorable smile' },
-    { name: 'walk1', promptHint: `moving side-profile facing right, frame 1 forward stride extended${walkHint}` },
-    { name: 'walk2', promptHint: `moving side-profile facing right, frame 2 mid-stride passing under body${walkHint}` },
-    { name: 'walk3', promptHint: `moving side-profile facing right, frame 3 opposite stride extended${walkHint}` },
-    { name: 'walk4', promptHint: `moving side-profile facing right, frame 4 mid-stride recoil${walkHint}` },
+    {
+      name: 'walk1',
+      promptHint: `continuous side-profile walking cycle facing right (NEVER standing still or sitting) — phase 1: left stride extended forward, right hind paw pushing off${walkHint}`,
+    },
+    {
+      name: 'walk2',
+      promptHint: `continuous side-profile walking cycle facing right (NEVER standing still or sitting) — phase 2: mid-stride passing weight with slight torso lift${walkHint}`,
+    },
+    {
+      name: 'walk3',
+      promptHint: `continuous side-profile walking cycle facing right (NEVER standing still or sitting) — phase 3: right stride extended forward, left hind paw pushing off${walkHint}`,
+    },
+    {
+      name: 'walk4',
+      promptHint: `continuous side-profile walking cycle facing right (NEVER standing still or sitting) — phase 4: fluid recovery transition with lifted paw preparing next stride${walkHint}`,
+    },
     { name: 'happy1', promptHint: `happy joyful pose facing right, cheerful squinted smiling eyes${happyHint}` },
     { name: 'happy2', promptHint: `excited happy bounce pose, beaming expression${happyHint}` },
     { name: 'happy3', promptHint: `affectionate content smiling pose${happyHint}` },
@@ -180,10 +192,22 @@ function buildSecondaryPoses(speciesProfile?: SpeciesProfile): SheetPoseSpec[] {
   const stretchHint = ov.stretch ? ` (${ov.stretch})` : '';
 
   return [
-    { name: 'run1', promptHint: `fast energetic movement facing right, frame 1 full horizontal stretch forward${runHint}` },
-    { name: 'run2', promptHint: `fast energetic movement facing right, frame 2 gathered limbs mid-stride${runHint}` },
-    { name: 'run3', promptHint: `fast energetic movement facing right, frame 3 landing forward${runHint}` },
-    { name: 'run4', promptHint: `fast energetic movement facing right, frame 4 powerful push-off${runHint}` },
+    {
+      name: 'run1',
+      promptHint: `continuous dynamic gallop/running cycle facing right (STRICTLY FORBIDDEN to sit or stand still) — phase 1: powerful rear push-off with body leaning forward${runHint}`,
+    },
+    {
+      name: 'run2',
+      promptHint: `continuous dynamic gallop/running cycle facing right (STRICTLY FORBIDDEN to sit or stand still) — phase 2: extended aerial gallop suspension phase with all 4 paws stretched out${runHint}`,
+    },
+    {
+      name: 'run3',
+      promptHint: `continuous dynamic gallop/running cycle facing right (STRICTLY FORBIDDEN to sit or stand still) — phase 3: front paws landing forward absorbing impact${runHint}`,
+    },
+    {
+      name: 'run4',
+      promptHint: `continuous dynamic gallop/running cycle facing right (STRICTLY FORBIDDEN to sit or stand still) — phase 4: gathered tucked body with hind paws brought under torso ready for next impulse${runHint}`,
+    },
     { name: 'crouch', promptHint: 'low crouched ready stance facing right, focused cute eyes' },
     { name: 'stalk', promptHint: 'stealthy low sneaking stride facing right, intense curious eyes' },
     { name: 'jump', promptHint: `energetic upward jump facing right${jumpHint}` },
@@ -515,15 +539,21 @@ export function buildPrimarySheetPrompt(params: {
   const previewAnchorBlock = hasPreviewAnchor
     ? `
 APPROVED PIXEL ART PREVIEW ANCHOR (CRITICAL — 100% VISUAL CONSISTENCY):
-- The FIRST attached reference image is the exact 16-bit pixel art preview ("idle1") that the customer already saw and approved before checkout.
+- The FIRST attached reference image is the exact 16-bit pixel art preview ("idle1") shown on a neutral light-gray (#EFEFEF) background that the customer already saw and approved before checkout.
 - You MUST treat that approved pixel art sprite as the STRICT VISUAL MASTER ANCHOR for all ${grid.poses.length} poses in this sheet: preserve its exact face, eye shape, colors, spots/stripes, ear/beak/fin proportions, 1px dark outline style, pixel density, shading style, and accessories 100% identically.
+- STRICT COLOR & PALETTE LOCK: Match the EXACT fur/coat RGB colors, warmth, and shading tones of the reference sprites. NEVER let the #00FF00 background tint or shift gray, white, or brown fur toward green/olive.
 - Use the accompanying real pet photo(s) strictly as supplementary references for side/back angles and anatomy details that are not visible from the front preview.
 `
     : '';
 
+  const walkCycleRule =
+    profile.locomotionType === 'quadruped' || profile.locomotionType === 'hopper'
+      ? '\n- STRICT LOCOMOTION CYCLE RULE: ALL four walk poses (walk1, walk2, walk3, walk4) MUST be distinct continuous side-profile walking phases in active motion — NEVER draw the pet standing still or sitting in any walk1..walk4 frame.'
+      : '';
+
   return `Create the ${grid.title} (exact ${grid.cols} columns x ${grid.rows} rows = ${grid.poses.length} widely separated sprites) for a custom Windows Desktop Pet based faithfully on the attached reference image(s).
 ${previewAnchorBlock}
-${CORE_STYLE_REQUIREMENTS}
+${CORE_STYLE_REQUIREMENTS}${walkCycleRule}
 
 PET IDENTITY, REAL ANATOMY & CHARACTER SHEET:
 - Name: ${pet.name}
@@ -561,13 +591,20 @@ export function buildAnchoredSheetPrompt(params: {
       : 'none';
   const mandatoryTraitsText = formatVisualTraitsBlock(pet, visualTraits);
 
-  return `Create the ${grid.title} (exact ${grid.cols} columns x ${grid.rows} rows = ${grid.poses.length} widely separated sprites) for the EXACT SAME pixel art character shown in the attached PRIMARY MASTER SPRITE SHEET reference image.
+  const runCycleRule =
+    grid.sheet === 'secondary' &&
+    (profile.locomotionType === 'quadruped' || profile.locomotionType === 'hopper')
+      ? '\n- STRICT RUN/GALLOP CYCLE RULE: ALL four run poses (run1, run2, run3, run4) MUST be distinct continuous dynamic gallop/running phases in full motion — STRICTLY FORBIDDEN to draw the pet sitting or standing still in ANY run1..run4 frame.'
+      : '';
+
+  return `Create the ${grid.title} (exact ${grid.cols} columns x ${grid.rows} rows = ${grid.poses.length} widely separated sprites) for the EXACT SAME pixel art character shown in the attached PRIMARY MASTER SPRITE SHEET reference image (presented on a neutral light-gray #EFEFEF background strictly for clean color reference; draw THIS NEW sheet on pure flat #00FF00 chroma green).
 
 VISUAL ANCHOR CONSISTENCY (CRITICAL):
 - Match the attached primary sprite sheet's exact art style, pixel density, 1px dark outline weight, head-to-body ratio, real species anatomy, appendages, eyes, facial expression style, colors, markings, and accessories 100% identically.
+- STRICT COLOR & PALETTE LOCK: Match the EXACT fur/coat RGB colors, warmth, and shading tones of the reference sprites. NEVER let the #00FF00 background tint or shift gray, white, or brown fur toward green/olive.
 - Do NOT redesign the character, do NOT change colors or proportions, and keep the exact same character scale across every pose.
 
-${CORE_STYLE_REQUIREMENTS}
+${CORE_STYLE_REQUIREMENTS}${runCycleRule}
 
 PET IDENTITY, REAL ANATOMY & CHARACTER SHEET:
 - Name: ${pet.name}
@@ -582,7 +619,7 @@ PET IDENTITY, REAL ANATOMY & CHARACTER SHEET:
 EXACT ${grid.cols}x${grid.rows} POSES (LEFT-TO-RIGHT, TOP-TO-BOTTOM, WIDE EMPTY #00FF00 GAPS, NO TEXT LABELS):
 ${formatGridInstructions(grid)}
 
-Remember: Draw ONLY the pet body isolated on solid #00FF00 background — NEVER draw a glass pane, aquarium tank, screen border, diagonal reflection stripes, or rectangular frame. Generous wide empty spacing between every sprite on pure flat #00FF00 so NO two poses ever touch or overlap.`;
+Remember: Draw ONLY the pet body isolated on solid #00FF00 background — NEVER draw a glass pane, aquarium tank, screen border, diagonal reflection stripes, or rectangular frame. Generous wide empty spacing between every sprite on pure flat #00FF00 so NO two poses ever touch or overlap. STRICT COLOR & PALETTE LOCK: NEVER tint fur/coat toward green or olive.`;
 }
 
 export function buildSecondarySheetPrompt(params: {

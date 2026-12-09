@@ -206,7 +206,12 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
     const imageBuffer = Buffer.from(generatedImageBase64, 'base64');
     const processed = await processSinglePreviewSprite(
       imageBuffer,
-      normalized.speciesProfile.locomotionType
+      normalized.speciesProfile.locomotionType,
+      {
+        speciesLabel: normalized.speciesProfile.speciesLabel,
+        speciesDescription: normalized.speciesDescription,
+        visualDetails: normalized.visualDetails,
+      }
     );
 
     const previewId = `prev_${crypto.randomUUID().replace(/-/g, '').slice(0, 14)}`;

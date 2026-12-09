@@ -1,5 +1,5 @@
 import { buildDefaultSpeciesProfile, sanitizeVisualTraits } from './defaults.js';
-import { sliceAndProcessSpriteSheet } from './spriteProcessor.js';
+import { isPetNaturallyGreen, sliceAndProcessSpriteSheet } from './spriteProcessor.js';
 import type {
   AnimalTypeId,
   LocomotionType,
@@ -629,9 +629,20 @@ export interface ProcessedPreviewSpriteResult {
 
 export async function processSinglePreviewSprite(
   imageBuffer: Buffer,
-  locomotionType: LocomotionType
+  locomotionType: LocomotionType,
+  speciesContext?: {
+    speciesLabel?: string;
+    speciesDescription?: string;
+    visualDetails?: string;
+  }
 ): Promise<ProcessedPreviewSpriteResult> {
   const alignmentMode = locomotionType === 'aquatic' ? 'center_base' : 'bottom';
+  const naturallyGreen = isPetNaturallyGreen({
+    speciesLabel: speciesContext?.speciesLabel,
+    description: [speciesContext?.speciesDescription, speciesContext?.visualDetails]
+      .filter(Boolean)
+      .join(' '),
+  });
   const result = await sliceAndProcessSpriteSheet({
     imageBuffer,
     poseNames: ['idle1'],
@@ -639,6 +650,7 @@ export async function processSinglePreviewSprite(
     rows: 1,
     sheet: 'primary',
     alignmentMode,
+    isNaturallyGreen: naturallyGreen,
   });
 
   const sprite = result.sprites[0];

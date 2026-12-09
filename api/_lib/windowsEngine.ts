@@ -1347,7 +1347,9 @@ ${speciesProfileInitCode}
         internal string State;
         internal float StateTimer;
         private float animClock;
-        private float stepDistAccum;
+        private float strideAccum = 0f;
+        private float stridePhase = 0f;
+        private float strideBobOffsetY = 0f;
         private int walkCycleIdx;
         private int runCycleIdx;
 
@@ -2195,18 +2197,45 @@ ${speciesProfileInitCode}
 
         private void AdvanceDistanceSteps(float movedPx, bool isRunning) {
             float absMove = Math.Abs(movedPx);
-            if (absMove < 0.01f) return;
-            stepDistAccum += absMove;
-            // ~21px por quadro na caminhada (18-24px) e ~31px na corrida (28-34px)
-            float threshold = (isRunning ? 31.0f : 21.0f) * scaleFactor;
-            if (threshold < 12.0f) threshold = 12.0f;
-            while (stepDistAccum >= threshold) {
-                stepDistAccum -= threshold;
+            if (absMove < 0.005f) return;
+            strideAccum += absMove;
+            // Sincronia real com distância percorrida: ~18px andando e ~26px correndo (proporcional à escala)
+            float threshold = (isRunning ? 26.0f : 18.0f) * scaleFactor;
+            if (threshold < 10.0f) threshold = 10.0f;
+            while (strideAccum >= threshold) {
+                strideAccum -= threshold;
                 if (isRunning) {
                     runCycleIdx = (runCycleIdx + 1) % 4;
                 } else {
                     walkCycleIdx = (walkCycleIdx + 1) % 4;
                 }
+            }
+            stridePhase += (absMove / threshold) * (float)(Math.PI * 0.5);
+            if (stridePhase > 628.0f) {
+                stridePhase -= 628.0f;
+            }
+            bool isGroundStride = (!IsAquatic() && !IsHopper() && Y >= GroundY - 2.0f &&
+                (State == "walk" || State == "run" || State == "sprint" || State == "zoomies" || State == "tag" || (State == "meet_nap" && !DuoNapReady)));
+            if (isGroundStride) {
+                strideBobOffsetY = (float)Math.Sin(stridePhase) * 1.5f;
+            } else {
+                strideBobOffsetY = 0f;
+            }
+        }
+
+        private void StepGroundVelocity(float targetVx, bool isRunning, float dt) {
+            // Aceleração e desaceleração horizontal suaves sem snaps bruscos
+            Vx += (targetVx - Vx) * Math.Min(1.0f, dt * 9.0f);
+            if (Math.Abs(targetVx) < 0.01f && Math.Abs(Vx) < 2.0f) {
+                Vx = 0f;
+            }
+            X += Vx * dt;
+            float frameDist = Math.Abs(Vx) * dt;
+            if (Math.Abs(Vx) > 8.0f) {
+                AdvanceDistanceSteps(frameDist, isRunning);
+            } else {
+                strideBobOffsetY *= (float)Math.Pow(0.02, dt);
+                if (Math.Abs(strideBobOffsetY) < 0.1f) strideBobOffsetY = 0f;
             }
         }
 
@@ -2867,6 +2896,7 @@ ${speciesProfileInitCode}
                 Vx = 0f;
                 Vy = 0f;
                 hopOffsetY = 0f;
+                strideBobOffsetY = 0f;
                 spriteRotationDeg = 0f;
                 if (IsAquatic()) {
                     swimPhase += dt * 1.1f;
@@ -2904,6 +2934,7 @@ ${speciesProfileInitCode}
 
             // MODO TRUQUE EXCLUSIVO (CUSTOM_ACTION): todos os 7 motionTypes
             if (State == "custom_action" && activeCustomAction != null) {
+                strideBobOffsetY = 0f;
                 StepCustomActionMotion(wa, floorY, dt);
                 RenderFrame(false);
                 return;
@@ -2938,6 +2969,7 @@ ${speciesProfileInitCode}
 
             // MODO AQUÁTICO 100% SEM GRAVIDADE
             if (IsAquatic()) {
+                strideBobOffsetY = 0f;
                 StepAquaticSimulation(ball, prey, wa, followMouse, autoEvents, controller.SwimFullScreen, dt);
                 if (X < wa.Left) { X = wa.Left; FacingLeft = false; }
                 if (X > wa.Right - petDrawW) { X = wa.Right - petDrawW; FacingLeft = true; }
@@ -2951,6 +2983,7 @@ ${speciesProfileInitCode}
                 // 1. Caçar brinquedo / presa voando sempre que estiver acima do chão
                 if (canInterruptAir && State != "meet_nap" && State != "nap_together") {
                     if (prey != null && prey.Visible && (prey.PreyKind == "butterfly" || prey.Y < wa.Bottom - 80.0f || Y < floorY - 5.0f)) {
+                        strideBobOffsetY = 0f;
                         StepFlyerChaseTarget(wa, floorY, prey.X + prey.PreyWidth * 0.5f, prey.Y + 20.0f, dt, false, null);
                         if (X < wa.Left) { X = wa.Left; FacingLeft = false; }
                         if (X > wa.Right - petDrawW) { X = wa.Right - petDrawW; FacingLeft = true; }
@@ -2958,6 +2991,7 @@ ${speciesProfileInitCode}
                         return;
                     }
                     if (ShouldChaseBall(ball) && (ball.Y < wa.Bottom - ball.BallSize - 32.0f || Y < floorY - 5.0f)) {
+                        strideBobOffsetY = 0f;
                         StepFlyerChaseTarget(wa, floorY, ball.X + ball.BallSize * 0.5f, ball.Y + ball.BallSize * 0.5f, dt, true, ball);
                         if (X < wa.Left) { X = wa.Left; FacingLeft = false; }
                         if (X > wa.Right - petDrawW) { X = wa.Right - petDrawW; FacingLeft = true; }
@@ -2970,6 +3004,7 @@ ${speciesProfileInitCode}
                 if (followMouse && canInterruptAir && State != "meet_nap" && State != "nap_together") {
                     Point cp = Cursor.Position;
                     if (cp.Y < floorY - 26.0f || Y < floorY - 5.0f) {
+                        strideBobOffsetY = 0f;
                         StepFlyerFollowMouse(wa, floorY, cp, dt);
                         if (X < wa.Left) { X = wa.Left; FacingLeft = false; }
                         if (X > wa.Right - petDrawW) { X = wa.Right - petDrawW; FacingLeft = true; }
@@ -2980,6 +3015,7 @@ ${speciesProfileInitCode}
 
                 // 3. Voo livre pela tela inteira e pouso suave diagonal
                 if (State == "fly_roam") {
+                    strideBobOffsetY = 0f;
                     StepFlyRoam(wa, floorY, dt);
                     if (X < wa.Left) { X = wa.Left; FacingLeft = false; }
                     if (X > wa.Right - petDrawW) { X = wa.Right - petDrawW; FacingLeft = true; }
@@ -2987,6 +3023,7 @@ ${speciesProfileInitCode}
                     return;
                 }
                 if (State == "fly_land") {
+                    strideBobOffsetY = 0f;
                     StepFlyLand(wa, floorY, dt);
                     if (X < wa.Left) { X = wa.Left; FacingLeft = false; }
                     if (X > wa.Right - petDrawW) { X = wa.Right - petDrawW; FacingLeft = true; }
@@ -2998,6 +3035,7 @@ ${speciesProfileInitCode}
             // Gravidade e queda (voadores descem flutuando com gravidade reduzida e deriva senoidal)
             if (State == "fall" || Y < floorY - 1.0f || Vy < 0) {
                 hopOffsetY = 0f;
+                strideBobOffsetY = 0f;
                 if (State == "fall" && IsFlyer()) {
                     fallDriftClock += dt;
                     Vy = Math.Min(140.0f, Vy + 240.0f * dt);
@@ -3060,11 +3098,14 @@ ${speciesProfileInitCode}
                     if (State == "lunge") {
                         X += Vx * dt;
                         Vx *= (float)Math.Pow(0.20, dt);
+                        strideBobOffsetY = 0f;
                     } else {
+                        StepGroundVelocity(0f, false, dt);
                         UpdateHopCurve(dt, false, false);
                     }
                     if (StateTimer <= 0f) {
                         Vx = 0f;
+                        strideBobOffsetY = 0f;
                         if (wakeToWalk) {
                             wakeToWalk = false;
                             State = "walk";
@@ -3076,6 +3117,7 @@ ${speciesProfileInitCode}
                         }
                     }
                 } else if (State == "tumble") {
+                    strideBobOffsetY = 0f;
                     StateTimer -= dt;
                     dustEmitTimer += dt;
                     if (dustEmitTimer >= 0.12f) { dustEmitTimer = 0f; SpawnMoveParticle(); }
@@ -3089,6 +3131,7 @@ ${speciesProfileInitCode}
                 } else if (State == "nap_together" && partner != null && partner.Visible) {
                     StepDuoNapTogether(partner, dt);
                 } else if (State == "screen_tap") {
+                    StepGroundVelocity(0f, false, dt);
                     UpdateHopCurve(dt, false, false);
                     StateTimer -= dt;
                     tapBubbleTimer -= dt;
@@ -3131,9 +3174,8 @@ ${speciesProfileInitCode}
 
         private void StepZoomies(Rectangle wa, float dt) {
             StateTimer -= dt;
-            float dx = (FacingLeft ? -EffectiveSprintSpeed : EffectiveSprintSpeed) * dt;
-            X += dx;
-            AdvanceDistanceSteps(dx, true);
+            float targetVx = FacingLeft ? -EffectiveSprintSpeed : EffectiveSprintSpeed;
+            StepGroundVelocity(targetVx, true, dt);
             UpdateHopCurve(dt, true, true);
 
             dustEmitTimer += dt;
@@ -3153,6 +3195,7 @@ ${speciesProfileInitCode}
             }
             if (StateTimer <= 0f) {
                 hopOffsetY = 0f;
+                strideBobOffsetY = 0f;
                 State = "happy";
                 StateTimer = 0.9f;
             }
@@ -3165,16 +3208,16 @@ ${speciesProfileInitCode}
                 FacingLeft = (dx < 0);
                 bool run = Math.Abs(dx) > 120.0f;
                 float spd = run ? EffectiveRunSpeed : EffectiveWalkSpeed;
-                float move = (dx < 0 ? -spd : spd) * dt;
-                X += move;
+                float targetVx = (dx < 0 ? -spd : spd);
                 State = run ? "run" : "walk";
-                AdvanceDistanceSteps(move, run);
+                StepGroundVelocity(targetVx, run, dt);
                 UpdateHopCurve(dt, true, run);
                 if (run) {
                     dustEmitTimer += dt;
                     if (dustEmitTimer >= 0.12f) { dustEmitTimer = 0f; SpawnMoveParticle(); }
                 }
             } else if (ball.Y >= Screen.PrimaryScreen.WorkingArea.Bottom - 120) {
+                StepGroundVelocity(0f, false, dt);
                 UpdateHopCurve(dt, false, false);
                 bool grumpyKick = (Profile.Personality == "brabo");
                 ball.KickByPet(CenterX, grumpyKick);
@@ -3188,6 +3231,9 @@ ${speciesProfileInitCode}
                     StateTimer = 0.48f;
                     SpawnFloatingParticle(GetSpeciesSoundAction(), Color.FromArgb(255, 37, 99, 235), 0.60f);
                 }
+            } else {
+                StepGroundVelocity(0f, false, dt);
+                UpdateHopCurve(dt, false, false);
             }
         }
 
@@ -3198,12 +3244,12 @@ ${speciesProfileInitCode}
             if (prey.PreyKind == "butterfly") {
                 if (Math.Abs(dx) > 48.0f) {
                     FacingLeft = (dx < 0);
-                    float move = (dx < 0 ? -EffectiveRunSpeed * 0.8f : EffectiveRunSpeed * 0.8f) * dt;
-                    X += move;
+                    float targetVx = (dx < 0 ? -EffectiveRunSpeed * 0.8f : EffectiveRunSpeed * 0.8f);
                     State = "run";
-                    AdvanceDistanceSteps(move, true);
+                    StepGroundVelocity(targetVx, true, dt);
                     UpdateHopCurve(dt, true, true);
                 } else {
+                    StepGroundVelocity(0f, false, dt);
                     UpdateHopCurve(dt, false, false);
                     if (State != "crouch" && State != "jump" && State != "spin_jump") {
                         State = "crouch";
@@ -3234,20 +3280,20 @@ ${speciesProfileInitCode}
                 }
                 if (State == "stalk" && StateTimer > 0f) {
                     StateTimer -= dt;
-                    float sneak = (dx < 0 ? -70.0f : 70.0f) * dt;
-                    X += sneak;
+                    float targetSneakVx = (dx < 0 ? -70.0f : 70.0f);
+                    StepGroundVelocity(targetSneakVx, false, dt);
                     return;
                 }
                 if (Math.Abs(dx) > 42.0f) {
                     FacingLeft = (dx < 0);
-                    float move = (dx < 0 ? -EffectiveRunSpeed : EffectiveRunSpeed) * dt;
-                    X += move;
+                    float targetVx = (dx < 0 ? -EffectiveRunSpeed : EffectiveRunSpeed);
                     State = "run";
-                    AdvanceDistanceSteps(move, true);
+                    StepGroundVelocity(targetVx, true, dt);
                     UpdateHopCurve(dt, true, true);
                     dustEmitTimer += dt;
                     if (dustEmitTimer >= 0.11f) { dustEmitTimer = 0f; SpawnMoveParticle(); }
                 } else {
+                    StepGroundVelocity(0f, false, dt);
                     if (SpeciesProfile != null && !SpeciesProfile.CanJumpHigh) {
                         TriggerJump();
                     } else {
@@ -3265,9 +3311,8 @@ ${speciesProfileInitCode}
             float dx = partner.CenterX - CenterX;
             if (IsTagChaser) {
                 FacingLeft = (dx < 0);
-                float move = (dx < 0 ? -EffectiveRunSpeed : EffectiveRunSpeed) * dt;
-                X += move;
-                AdvanceDistanceSteps(move, true);
+                float targetVx = (dx < 0 ? -EffectiveRunSpeed : EffectiveRunSpeed);
+                StepGroundVelocity(targetVx, true, dt);
                 UpdateHopCurve(dt, true, true);
                 dustEmitTimer += dt;
                 if (dustEmitTimer >= 0.11f) { dustEmitTimer = 0f; SpawnMoveParticle(); }
@@ -3277,10 +3322,12 @@ ${speciesProfileInitCode}
                     StateTimer = 0.56f;
                     Vx = 0f;
                     Vy = 0f;
+                    strideBobOffsetY = 0f;
                     partner.State = "tumble";
                     partner.StateTimer = 0.56f;
                     partner.Vx = 0f;
                     partner.Vy = 0f;
+                    partner.strideBobOffsetY = 0f;
                     SpawnMoveParticle();
                     SpawnFloatingParticle(rng.Next(2) == 0 ? GetSpeciesSoundAction() : "NHAC!", Color.FromArgb(255, 249, 115, 22), 0.78f);
                     partner.SpawnFloatingParticle("\u2726", Color.FromArgb(255, 250, 204, 21), 0.72f);
@@ -3290,9 +3337,8 @@ ${speciesProfileInitCode}
                 if (X < wa.Left + 110) fleeDir = 1.0f;
                 if (X > wa.Right - petDrawW - 110) fleeDir = -1.0f;
                 FacingLeft = (fleeDir < 0);
-                float move = fleeDir * (EffectiveRunSpeed * 0.92f) * dt;
-                X += move;
-                AdvanceDistanceSteps(move, true);
+                float targetVx = fleeDir * (EffectiveRunSpeed * 0.92f);
+                StepGroundVelocity(targetVx, true, dt);
                 UpdateHopCurve(dt, true, true);
                 dustEmitTimer += dt;
                 if (dustEmitTimer >= 0.13f) { dustEmitTimer = 0f; SpawnMoveParticle(); }
@@ -3314,13 +3360,13 @@ ${speciesProfileInitCode}
             if (Math.Abs(dx) > 8.0f) {
                 DuoNapReady = false;
                 FacingLeft = (dx < 0f);
-                float maxStep = EffectiveWalkSpeed * dt;
-                float move = (Math.Abs(dx) <= maxStep) ? dx : (dx < 0f ? -maxStep : maxStep);
-                X += move;
-                AdvanceDistanceSteps(move, false);
+                float targetVx = (dx < 0f ? -EffectiveWalkSpeed : EffectiveWalkSpeed);
+                StepGroundVelocity(targetVx, false, dt);
                 UpdateHopCurve(dt, true, false);
             } else {
                 X = targetX;
+                Vx = 0f;
+                strideBobOffsetY = 0f;
                 DuoNapReady = true;
                 FacingLeft = (partner.CenterX < CenterX);
                 UpdateHopCurve(dt, false, false);
@@ -3335,6 +3381,7 @@ ${speciesProfileInitCode}
             UpdateHopCurve(dt, false, false);
             Vx = 0f;
             Vy = 0f;
+            strideBobOffsetY = 0f;
             StateTimer -= dt;
             FacingLeft = (partner.CenterX < CenterX);
 
@@ -3363,16 +3410,16 @@ ${speciesProfileInitCode}
                 FacingLeft = (dx < 0);
                 bool run = Math.Abs(dx) > 180.0f;
                 float spd = run ? EffectiveRunSpeed : EffectiveWalkSpeed;
-                float move = (dx < 0 ? -spd : spd) * dt;
-                X += move;
+                float targetVx = (dx < 0 ? -spd : spd);
                 State = run ? "run" : "walk";
-                AdvanceDistanceSteps(move, run);
+                StepGroundVelocity(targetVx, run, dt);
                 UpdateHopCurve(dt, true, run);
                 if (run) {
                     dustEmitTimer += dt;
                     if (dustEmitTimer >= 0.12f) { dustEmitTimer = 0f; SpawnMoveParticle(); }
                 }
             } else {
+                StepGroundVelocity(0f, false, dt);
                 UpdateHopCurve(dt, false, false);
                 State = (Profile.Personality == "brabo") ? "hiss" : "happy";
                 StateTimer = 0f;
@@ -3390,23 +3437,23 @@ ${speciesProfileInitCode}
             if (StateTimer > 0f) {
                 StateTimer -= dt;
                 if (State == "walk") {
-                    float move = (FacingLeft ? -EffectiveWalkSpeed : EffectiveWalkSpeed) * dt;
-                    X += move;
-                    AdvanceDistanceSteps(move, false);
+                    float targetVx = FacingLeft ? -EffectiveWalkSpeed : EffectiveWalkSpeed;
+                    StepGroundVelocity(targetVx, false, dt);
                     UpdateHopCurve(dt, true, false);
                     if (X <= wa.Left + 8) FacingLeft = false;
                     if (X >= wa.Right - petDrawW - 8) FacingLeft = true;
                 } else if (State == "run" || State == "sprint") {
                     float spd = (State == "sprint") ? EffectiveSprintSpeed : EffectiveRunSpeed;
-                    float move = (FacingLeft ? -spd : spd) * dt;
-                    X += move;
-                    AdvanceDistanceSteps(move, true);
+                    float targetVx = FacingLeft ? -spd : spd;
+                    StepGroundVelocity(targetVx, true, dt);
                     UpdateHopCurve(dt, true, true);
                     dustEmitTimer += dt;
                     if (dustEmitTimer >= 0.11f) { dustEmitTimer = 0f; SpawnMoveParticle(); }
                     if (X <= wa.Left + 8) FacingLeft = false;
                     if (X >= wa.Right - petDrawW - 8) FacingLeft = true;
                 } else {
+                    // Desaceleração suave até parar ao sentar ou descansar
+                    StepGroundVelocity(0f, false, dt);
                     UpdateHopCurve(dt, false, false);
                 }
                 return;
@@ -3527,7 +3574,7 @@ ${speciesProfileInitCode}
             if (!this.Visible || !this.IsHandleCreated || frameBuffer == null) return;
 
             int rx = (int)Math.Round(X);
-            int ry = (int)Math.Round(Y + hopOffsetY);
+            int ry = (int)Math.Round(Y + hopOffsetY + strideBobOffsetY);
             string desiredPose = ResolvePoseKey();
             string resolvedKey = SpriteBankHelper.ResolveKey(rawSprites, desiredPose);
             bool hasOverlays = (particles.Count > 0 || scratches.Count > 0);

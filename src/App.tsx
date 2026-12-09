@@ -548,9 +548,11 @@ function PixelPetApp() {
         sheet: SpriteSheetKind;
         pet: PetConfigInput;
         petLabel: string;
+        palette?: PetPalette;
         speciesProfile?: SpeciesProfile;
         customActions?: CustomActionDef[];
         rawAsset: GeneratedRawSheetAsset;
+        referenceColorStats?: PetPipelineSheetCache['primaryColorStats'];
         isFinalSheet?: boolean;
         sheetCache: PetPipelineSheetCache;
       }): Promise<GeneratedSpriteAsset[]> => {
@@ -567,9 +569,12 @@ function PixelPetApp() {
             sheet: params.sheet,
             isFinalSheet: Boolean(params.isFinalSheet),
             pet: params.pet,
+            palette: params.palette,
             speciesProfile: params.speciesProfile,
             customActions: params.sheet === 'tertiary' ? params.customActions : undefined,
             imageBase64: params.rawAsset.rawSheetBase64,
+            referenceColorStats:
+              params.sheet !== 'primary' ? params.referenceColorStats : undefined,
           },
           fallbackError: `Falha ao recortar ${sheetNumberLabel(params.sheet)} de ${params.petLabel}.`,
           maxAutoRetries: 1,
@@ -589,8 +594,23 @@ function PixelPetApp() {
         }
 
         params.sheetCache.croppedSprites[params.sheet] = cropRes.sprites;
-        if (params.sheet === 'primary' && cropRes.metrics) {
-          params.sheetCache.primaryMetrics = cropRes.metrics;
+        if (params.sheet === 'primary') {
+          if (cropRes.metrics) {
+            params.sheetCache.primaryMetrics = cropRes.metrics;
+          }
+          if (cropRes.colorStats) {
+            params.sheetCache.primaryColorStats = cropRes.colorStats;
+          }
+          if (cropRes.neutralAnchorBase64) {
+            const neutralMime = cropRes.neutralAnchorMimeType || 'image/jpeg';
+            params.sheetCache.compressedAnchor = {
+              base64: cropRes.neutralAnchorBase64,
+              mimeType: neutralMime,
+              dataUrl: `data:${neutralMime};base64,${cropRes.neutralAnchorBase64}`,
+              width: cropRes.neutralAnchorWidth || ANCHOR_MAX_WIDTH,
+              height: cropRes.neutralAnchorHeight || 0,
+            };
+          }
         }
         const preview = buildPreviewFromCrop(params.sheet, params.rawAsset.model, cropRes);
         if (preview) {
@@ -613,6 +633,29 @@ function PixelPetApp() {
       }) => {
         const petLabel =
           params.petIndex === 1 ? params.pet.name : `${params.pet.name} (Pet 2)`;
+
+        const syncCroppedProgress = () => {
+          const pet1SoFar = collectOrderedSprites(checkpoint.pet1);
+          const pet2SoFar = collectOrderedSprites(checkpoint.pet2);
+          patchLocal({
+            generatedSprites: {
+              pet1: pet1SoFar,
+              ...(pet2SoFar.length > 0 ? { pet2: pet2SoFar } : {}),
+            },
+            rawSheets: {
+              pet1: collectOrderedPreviews(checkpoint.pet1),
+              ...(collectOrderedPreviews(checkpoint.pet2).length > 0
+                ? { pet2: collectOrderedPreviews(checkpoint.pet2) }
+                : {}),
+            },
+            spriteMetrics: checkpoint.pet1.primaryMetrics
+              ? {
+                  ...checkpoint.pet1.primaryMetrics,
+                  spriteCount: pet1SoFar.length + pet2SoFar.length,
+                }
+              : undefined,
+          });
+        };
 
         // 2) Gerar SOMENTE a Folha 1 (âncora visual)
         patchLocal({
@@ -643,7 +686,7 @@ function PixelPetApp() {
         const approvedPreviewForPet =
           params.petIndex === 1 ? savedPreviews?.pet1 : savedPreviews?.pet2;
 
-        // Comprimir cópia de referência da prévia idle1 para <= 768px JPEG (0.82) antes de enviar ao Gemini
+        // Comprimir cópia de referência da prévia idle1 sobre fundo neutro #EFEFEF (<= 768px JPEG 0.82) antes de enviar ao Gemini
         if (approvedPreviewForPet?.anchorBase64 && !params.sheetCache.compressedPreviewAnchor) {
           params.sheetCache.compressedPreviewAnchor = await compressAnchorSheetToJpeg(
             approvedPreviewForPet.anchorBase64,
@@ -667,8 +710,28 @@ function PixelPetApp() {
           sheetCache: params.sheetCache,
         });
 
-        // Comprimir cópia de referência da Folha 1 no navegador para <= 768px JPEG (0.82)
-        // mantendo o PNG original em alta definição intacto em rawPrimary.rawSheetBase64 para o recorte final
+        // 2b) Recortar a Folha 1 imediatamente (zero chamadas de IA) para obter:
+        //     - âncora visual limpa sobre fundo neutro cinza-claro #EFEFEF (zero fundo verde #00FF00)
+        //     - estatísticas RGB de referência (colorStats) para equalização das Folhas 2 e 3
+        patchLocal({
+          status: 'cleaning',
+          pipelineStep: params.petIndex === 1 ? 2 : 4,
+          pipelineStatusMessage: `Recortando Folha 1/3 de ${petLabel} e preparando âncora neutra sem fundo verde...`,
+        });
+        await cropSingleSheet({
+          sheet: 'primary',
+          pet: params.pet,
+          petLabel,
+          palette: params.palette,
+          speciesProfile: params.speciesProfile,
+          customActions: params.customActions,
+          rawAsset: rawPrimary,
+          isFinalSheet: false,
+          sheetCache: params.sheetCache,
+        });
+        syncCroppedProgress();
+
+        // Fallback seguro no navegador caso neutralAnchorBase64 não esteja em cache (também remove #00FF00 para #EFEFEF)
         if (!params.sheetCache.compressedAnchor) {
           params.sheetCache.compressedAnchor = await compressAnchorSheetToJpeg(
             rawPrimary.rawSheetBase64,
@@ -679,7 +742,7 @@ function PixelPetApp() {
         }
         const anchorRef = params.sheetCache.compressedAnchor;
 
-        // 3) Gerar SOMENTE a Folha 2 usando a Folha 1 compactada como âncora
+        // 3) Gerar SOMENTE a Folha 2 usando a Folha 1 limpa sobre fundo neutro #EFEFEF como âncora
         patchLocal({
           status: 'cleaning',
           pipelineStep: params.petIndex === 1 ? 3 : 4,
@@ -702,7 +765,7 @@ function PixelPetApp() {
           sheetCache: params.sheetCache,
         });
 
-        // 4) Gerar SOMENTE a Folha 3 usando a Folha 1 compactada como âncora
+        // 4) Gerar SOMENTE a Folha 3 usando a Folha 1 limpa sobre fundo neutro #EFEFEF como âncora
         patchLocal({
           status: 'packaging',
           pipelineStep: 4,
@@ -729,9 +792,8 @@ function PixelPetApp() {
           sheetCache: params.sheetCache,
         });
 
-        // 5) Recorte isolado por detecção de ilhas, anti-halo 1px e alinhamento (zero chamadas de IA)
+        // 5) Recorte isolado por detecção de ilhas, despill anti-verde e equalização RGB com a Folha 1
         const sheetsToCrop: Array<{ sheet: SpriteSheetKind; raw: GeneratedRawSheetAsset }> = [
-          { sheet: 'primary', raw: rawPrimary },
           { sheet: 'secondary', raw: rawSecondary },
           { sheet: 'tertiary', raw: rawTertiary },
         ];
@@ -742,40 +804,22 @@ function PixelPetApp() {
           patchLocal({
             status: 'packaging',
             pipelineStep: 4,
-            pipelineStatusMessage: `Recortando ${sheetNumberLabel(item.sheet)} de ${petLabel} por detecção de ilhas e limpeza anti-halo 1px...`,
+            pipelineStatusMessage: `Recortando ${sheetNumberLabel(item.sheet)} de ${petLabel} com despill anti-verde e equalização de cor...`,
           });
 
           await cropSingleSheet({
             sheet: item.sheet,
             pet: params.pet,
             petLabel,
+            palette: params.palette,
             speciesProfile: params.speciesProfile,
             customActions: params.customActions,
             rawAsset: item.raw,
+            referenceColorStats: params.sheetCache.primaryColorStats,
             isFinalSheet: isFinalOrderSheet,
             sheetCache: params.sheetCache,
           });
-
-          const pet1SoFar = collectOrderedSprites(checkpoint.pet1);
-          const pet2SoFar = collectOrderedSprites(checkpoint.pet2);
-          patchLocal({
-            generatedSprites: {
-              pet1: pet1SoFar,
-              ...(pet2SoFar.length > 0 ? { pet2: pet2SoFar } : {}),
-            },
-            rawSheets: {
-              pet1: collectOrderedPreviews(checkpoint.pet1),
-              ...(collectOrderedPreviews(checkpoint.pet2).length > 0
-                ? { pet2: collectOrderedPreviews(checkpoint.pet2) }
-                : {}),
-            },
-            spriteMetrics: checkpoint.pet1.primaryMetrics
-              ? {
-                  ...checkpoint.pet1.primaryMetrics,
-                  spriteCount: pet1SoFar.length + pet2SoFar.length,
-                }
-              : undefined,
-          });
+          syncCroppedProgress();
         }
       };
 

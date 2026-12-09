@@ -1268,6 +1268,409 @@ export function computeMedianSheetScale(
   return Math.min(desiredW / medW, desiredH / medH);
 }
 
+export const NEUTRAL_ANCHOR_BG: RgbColor = { r: 239, g: 239, b: 239 }; // #EFEFEF
+
+export interface SheetColorStats {
+  meanR: number;
+  meanG: number;
+  meanB: number;
+  stdR: number;
+  stdG: number;
+  stdB: number;
+  sampleCount: number;
+}
+
+const GREEN_SPECIES_KEYWORDS = [
+  'sapo',
+  'perereca',
+  'iguana',
+  'camaleao',
+  'papagaio',
+  'periquito',
+  'louro',
+  'lagarto',
+  'jacare',
+  'crocodilo',
+  'tartaruga',
+  'cagado',
+  'frog',
+  'toad',
+  'parrot',
+  'parakeet',
+  'budgie',
+  'chameleon',
+  'lizard',
+  'gecko',
+  'turtle',
+  'tortoise',
+  'crocodile',
+  'alligator',
+  'dinossauro',
+  'dino',
+  'verde',
+  'green',
+];
+
+function stripAccentsLower(value: string): string {
+  return value
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase();
+}
+
+function parseHexColor(hex?: string): RgbColor | null {
+  if (typeof hex !== 'string') return null;
+  const match = /^#?([0-9a-f]{6})$/i.exec(hex.trim());
+  if (!match) return null;
+  const num = parseInt(match[1], 16);
+  return {
+    r: (num >> 16) & 255,
+    g: (num >> 8) & 255,
+    b: num & 255,
+  };
+}
+
+/**
+ * Determines whether the pet is genuinely green (e.g. frog, parrot, iguana, green budgie, turtle)
+ * so the green-despill filter preserves intentional green coloration instead of muting it.
+ */
+export function isPetNaturallyGreen(params: {
+  palettePrimaryHex?: string;
+  speciesLabel?: string;
+  customAnimalLabel?: string;
+  description?: string;
+}): boolean {
+  const primaryRgb = parseHexColor(params.palettePrimaryHex);
+  if (primaryRgb) {
+    const maxRB = Math.max(primaryRgb.r, primaryRgb.b);
+    if (primaryRgb.g > maxRB + 18 && primaryRgb.g >= 65) {
+      return true;
+    }
+  }
+
+  const combinedText = [
+    params.speciesLabel || '',
+    params.customAnimalLabel || '',
+    params.description || '',
+  ]
+    .join(' ')
+    .trim();
+
+  if (!combinedText) return false;
+  const normalized = stripAccentsLower(combinedText);
+  if (/\bra\b/.test(normalized)) return true;
+
+  for (const kw of GREEN_SPECIES_KEYWORDS) {
+    const pattern = new RegExp(`\\b${kw}\\b`, 'i');
+    if (pattern.test(normalized)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Removes subtle green spill / bounce reflection caused by #00FF00 chroma backgrounds
+ * on gray, white, brown, cream, or dark fur by clamping G <= Math.max(R, B) + 3 on opaque pixels.
+ */
+export function applyGreenDespill(
+  rgba: Uint8Array,
+  width: number,
+  height: number
+): Uint8Array {
+  const out = new Uint8Array(rgba);
+  const total = width * height;
+  for (let p = 0; p < total; p++) {
+    const idx = p << 2;
+    if (out[idx + 3] === 0) continue;
+    const r = out[idx];
+    const g = out[idx + 1];
+    const b = out[idx + 2];
+    const maxRB = r > b ? r : b;
+    if (g > maxRB) {
+      out[idx + 1] = Math.min(g, maxRB + 3);
+    }
+  }
+  return out;
+}
+
+/**
+ * Computes mean and standard deviation of R, G, and B channels across opaque non-outline pixels
+ * of a sheet's cleaned sprites so Sheet 2 and Sheet 3 can be equalized to Sheet 1.
+ */
+export function computeSheetColorStats(
+  islands: Array<{ rgba: Uint8Array; width: number; height: number }>
+): SheetColorStats {
+  const collectStats = (minMaxChannel: number): SheetColorStats => {
+    let sumR = 0;
+    let sumG = 0;
+    let sumB = 0;
+    let count = 0;
+
+    for (const item of islands) {
+      const total = item.width * item.height;
+      for (let p = 0; p < total; p++) {
+        const idx = p << 2;
+        if (item.rgba[idx + 3] === 0) continue;
+        const r = item.rgba[idx];
+        const g = item.rgba[idx + 1];
+        const b = item.rgba[idx + 2];
+        const maxC = r > g ? (r > b ? r : b) : g > b ? g : b;
+        if (maxC < minMaxChannel) continue;
+        sumR += r;
+        sumG += g;
+        sumB += b;
+        count++;
+      }
+    }
+
+    if (count === 0) {
+      return { meanR: 0, meanG: 0, meanB: 0, stdR: 0, stdG: 0, stdB: 0, sampleCount: 0 };
+    }
+
+    const meanR = sumR / count;
+    const meanG = sumG / count;
+    const meanB = sumB / count;
+
+    let varR = 0;
+    let varG = 0;
+    let varB = 0;
+
+    for (const item of islands) {
+      const total = item.width * item.height;
+      for (let p = 0; p < total; p++) {
+        const idx = p << 2;
+        if (item.rgba[idx + 3] === 0) continue;
+        const r = item.rgba[idx];
+        const g = item.rgba[idx + 1];
+        const b = item.rgba[idx + 2];
+        const maxC = r > g ? (r > b ? r : b) : g > b ? g : b;
+        if (maxC < minMaxChannel) continue;
+        const dr = r - meanR;
+        const dg = g - meanG;
+        const db = b - meanB;
+        varR += dr * dr;
+        varG += dg * dg;
+        varB += db * db;
+      }
+    }
+
+    return {
+      meanR: Number(meanR.toFixed(3)),
+      meanG: Number(meanG.toFixed(3)),
+      meanB: Number(meanB.toFixed(3)),
+      stdR: Number(Math.sqrt(varR / count).toFixed(3)),
+      stdG: Number(Math.sqrt(varG / count).toFixed(3)),
+      stdB: Number(Math.sqrt(varB / count).toFixed(3)),
+      sampleCount: count,
+    };
+  };
+
+  // Exclude near-black 1px outlines so coat/fur statistics drive the color equalization
+  const interior = collectStats(38);
+  if (interior.sampleCount >= 64) {
+    return interior;
+  }
+  return collectStats(0);
+}
+
+export function isValidSheetColorStats(stats: unknown): stats is SheetColorStats {
+  if (!stats || typeof stats !== 'object') return false;
+  const s = stats as Partial<SheetColorStats>;
+  return (
+    typeof s.meanR === 'number' &&
+    Number.isFinite(s.meanR) &&
+    typeof s.meanG === 'number' &&
+    Number.isFinite(s.meanG) &&
+    typeof s.meanB === 'number' &&
+    Number.isFinite(s.meanB) &&
+    typeof s.stdR === 'number' &&
+    Number.isFinite(s.stdR) &&
+    typeof s.stdG === 'number' &&
+    Number.isFinite(s.stdG) &&
+    typeof s.stdB === 'number' &&
+    Number.isFinite(s.stdB) &&
+    typeof s.sampleCount === 'number' &&
+    Number.isFinite(s.sampleCount) &&
+    s.sampleCount >= 32
+  );
+}
+
+/**
+ * Smoothly adjusts R, G, and B channel gain and offset of a sprite so Sheet 2 and Sheet 3
+ * match Sheet 1's color temperature, brightness, and saturation without altering crisp dark 1px outlines.
+ */
+export function equalizeRgbaToReferenceStats(
+  rgba: Uint8Array,
+  width: number,
+  height: number,
+  srcStats: SheetColorStats,
+  refStats: SheetColorStats,
+  applyDespillAfter = true
+): Uint8Array {
+  if (srcStats.sampleCount < 32 || refStats.sampleCount < 32) {
+    return new Uint8Array(rgba);
+  }
+
+  const clampRange = (v: number, lo: number, hi: number) =>
+    v < lo ? lo : v > hi ? hi : v;
+
+  const computeChannelTransform = (
+    srcMean: number,
+    srcStd: number,
+    refMean: number,
+    refStd: number
+  ) => {
+    const safeRefStd = Math.max(10, refStd);
+    const safeSrcStd = Math.max(10, srcStd);
+    const rawGain = safeRefStd / safeSrcStd;
+    const clampedGain = clampRange(rawGain, 0.84, 1.18);
+    const gain = 1 + (clampedGain - 1) * 0.72;
+    const meanDelta = clampRange(refMean - srcMean, -36, 36) * 0.9;
+    const targetMean = srcMean + meanDelta;
+    return { srcMean, gain, targetMean };
+  };
+
+  const tR = computeChannelTransform(srcStats.meanR, srcStats.stdR, refStats.meanR, refStats.stdR);
+  const tG = computeChannelTransform(srcStats.meanG, srcStats.stdG, refStats.meanG, refStats.stdG);
+  const tB = computeChannelTransform(srcStats.meanB, srcStats.stdB, refStats.meanB, refStats.stdB);
+
+  const out = new Uint8Array(rgba);
+  const total = width * height;
+
+  for (let p = 0; p < total; p++) {
+    const idx = p << 2;
+    if (out[idx + 3] === 0) continue;
+
+    const r = out[idx];
+    const g = out[idx + 1];
+    const b = out[idx + 2];
+    const maxC = r > g ? (r > b ? r : b) : g > b ? g : b;
+
+    // Keep dark 1px outlines untouched; smoothly ramp full transfer between luminance 34..58
+    if (maxC <= 34) continue;
+    const weight = maxC >= 58 ? 1 : (maxC - 34) / 24;
+
+    const targetR = (r - tR.srcMean) * tR.gain + tR.targetMean;
+    const targetG = (g - tG.srcMean) * tG.gain + tG.targetMean;
+    const targetB = (b - tB.srcMean) * tB.gain + tB.targetMean;
+
+    const adjR = clampByte(r + (targetR - r) * weight);
+    let adjG = clampByte(g + (targetG - g) * weight);
+    const adjB = clampByte(b + (targetB - b) * weight);
+
+    if (applyDespillAfter) {
+      const maxRB = adjR > adjB ? adjR : adjB;
+      if (adjG > maxRB) {
+        adjG = Math.min(adjG, maxRB + 3);
+      }
+    }
+
+    out[idx] = adjR;
+    out[idx + 1] = adjG;
+    out[idx + 2] = adjB;
+  }
+
+  return out;
+}
+
+/**
+ * Composites cleaned transparent sprites onto a solid neutral light-gray (#EFEFEF) canvas
+ * and JPEG-encodes at <= maxWidth (default 768px) so Sheet 2 and Sheet 3 receive a zero-green
+ * visual reference anchor that prevents chroma green spill across sheets.
+ */
+export function createNeutralAnchorJpegFromFrames(
+  frames: RgbaImage[],
+  cols: number,
+  rows: number,
+  maxWidth = 768,
+  quality = 82
+): {
+  base64: string;
+  mimeType: 'image/jpeg';
+  width: number;
+  height: number;
+} {
+  const safeCols = Math.max(1, cols);
+  const safeRows = Math.max(1, rows);
+  const cellW = frames[0]?.width || TARGET_FRAME_WIDTH;
+  const cellH = frames[0]?.height || TARGET_FRAME_HEIGHT;
+  const pad = 16;
+
+  const fullW = safeCols * cellW + (safeCols + 1) * pad;
+  const fullH = safeRows * cellH + (safeRows + 1) * pad;
+  const fullRgba = new Uint8Array(fullW * fullH * 4);
+
+  // Fill entire anchor canvas with solid neutral light-gray (#EFEFEF)
+  for (let i = 0; i < fullW * fullH; i++) {
+    const idx = i << 2;
+    fullRgba[idx] = NEUTRAL_ANCHOR_BG.r;
+    fullRgba[idx + 1] = NEUTRAL_ANCHOR_BG.g;
+    fullRgba[idx + 2] = NEUTRAL_ANCHOR_BG.b;
+    fullRgba[idx + 3] = 255;
+  }
+
+  for (let i = 0; i < frames.length && i < safeCols * safeRows; i++) {
+    const frame = frames[i];
+    const col = i % safeCols;
+    const row = Math.floor(i / safeCols);
+    const dstOriginX = pad + col * (cellW + pad);
+    const dstOriginY = pad + row * (cellH + pad);
+
+    for (let y = 0; y < frame.height; y++) {
+      const outY = dstOriginY + y;
+      if (outY < 0 || outY >= fullH) continue;
+      for (let x = 0; x < frame.width; x++) {
+        const outX = dstOriginX + x;
+        if (outX < 0 || outX >= fullW) continue;
+        const si = (y * frame.width + x) << 2;
+        const a = frame.data[si + 3];
+        if (a === 0) continue;
+        const di = (outY * fullW + outX) << 2;
+        if (a >= 250) {
+          fullRgba[di] = frame.data[si];
+          fullRgba[di + 1] = frame.data[si + 1];
+          fullRgba[di + 2] = frame.data[si + 2];
+          fullRgba[di + 3] = 255;
+        } else {
+          const alpha = a / 255;
+          const inv = 1 - alpha;
+          fullRgba[di] = clampByte(frame.data[si] * alpha + NEUTRAL_ANCHOR_BG.r * inv);
+          fullRgba[di + 1] = clampByte(frame.data[si + 1] * alpha + NEUTRAL_ANCHOR_BG.g * inv);
+          fullRgba[di + 2] = clampByte(frame.data[si + 2] * alpha + NEUTRAL_ANCHOR_BG.b * inv);
+          fullRgba[di + 3] = 255;
+        }
+      }
+    }
+  }
+
+  const scale = fullW > maxWidth ? maxWidth / fullW : 1;
+  const dstW = Math.max(1, Math.round(fullW * scale));
+  const dstH = Math.max(1, Math.round(fullH * scale));
+  const dst = new Uint8Array(dstW * dstH * 4);
+
+  for (let y = 0; y < dstH; y++) {
+    const sy = Math.min(fullH - 1, Math.floor((y / dstH) * fullH));
+    for (let x = 0; x < dstW; x++) {
+      const sx = Math.min(fullW - 1, Math.floor((x / dstW) * fullW));
+      const si = (sy * fullW + sx) << 2;
+      const di = (y * dstW + x) << 2;
+      dst[di] = fullRgba[si];
+      dst[di + 1] = fullRgba[si + 1];
+      dst[di + 2] = fullRgba[si + 2];
+      dst[di + 3] = 255;
+    }
+  }
+
+  const encoded = jpeg.encode({ data: Buffer.from(dst), width: dstW, height: dstH }, quality);
+  return {
+    base64: Buffer.from(encoded.data).toString('base64'),
+    mimeType: 'image/jpeg',
+    width: dstW,
+    height: dstH,
+  };
+}
+
 /**
  * Slices a generated sprite sheet into individual high-definition 220x180px transparent PNGs
  * using full-sheet chroma-key removal + connected-components island detection (NOT rigid grid division):
@@ -1275,7 +1678,7 @@ export function computeMedianSheetScale(
  * 2. Connected components with ~5px morphological dilation on detection mask -> exact bounding boxes.
  * 3. Nearby fragment merging + <2% noise removal + valley-projection split for touching double-islands.
  * 4. Row clustering (centerY tolerance = 0.5 * avgHeight) + left-to-right ordering -> poseNames mapping.
- * 5. Per-island interior pocket removal + 1px anti-halo cleanup + consistent median-based scaling to 220x180px.
+ * 5. Per-island interior pocket removal + 1px anti-halo cleanup + green despill + optional RGB equalization + consistent median-based scaling to 220x180px.
  */
 export function sliceAndProcessSpriteSheet(params: {
   imageBuffer: Buffer;
@@ -1289,14 +1692,26 @@ export function sliceAndProcessSpriteSheet(params: {
   bottomY?: number;
   dilationRadius?: number;
   alignmentMode?: 'bottom' | 'center_base';
+  isNaturallyGreen?: boolean;
+  referenceColorStats?: SheetColorStats;
+  generateNeutralAnchor?: boolean;
+  neutralAnchorMaxWidth?: number;
 }): {
   sprites: GeneratedSpriteAsset[];
   metrics: SheetProcessingMetrics;
+  colorStats: SheetColorStats;
+  neutralAnchor?: {
+    base64: string;
+    mimeType: 'image/jpeg';
+    width: number;
+    height: number;
+  };
 } {
   const targetWidth = params.targetWidth ?? TARGET_FRAME_WIDTH;
   const targetHeight = params.targetHeight ?? TARGET_FRAME_HEIGHT;
   const bottomY = params.bottomY ?? TARGET_BOTTOM_Y;
   const alignmentMode = params.alignmentMode ?? 'bottom';
+  const shouldDespill = !params.isNaturallyGreen;
 
   const fullSheet = decodeImageRgba(params.imageBuffer);
   const sheetBg = detectCellBackground(fullSheet);
@@ -1313,7 +1728,7 @@ export function sliceAndProcessSpriteSheet(params: {
     dilationRadius: params.dilationRadius,
   });
 
-  // 3. Extract each isolated island, remove interior chroma pockets, and apply 1px anti-halo cleanup
+  // 3. Extract each isolated island, remove interior chroma pockets, apply 1px anti-halo cleanup & green despill
   const cleanedIslands: Array<{
     name: string;
     rgba: Uint8Array;
@@ -1335,7 +1750,10 @@ export function sliceAndProcessSpriteSheet(params: {
     );
     const noPockets = removeChromaBackgroundAndPockets(rawCrop, sheetBg);
     const antiHalo = applyAntiHaloAndCleanAlpha(noPockets, rawCrop.width, rawCrop.height, sheetBg);
-    const clean = removeStraySpeckles(antiHalo, rawCrop.width, rawCrop.height);
+    const unspeckled = removeStraySpeckles(antiHalo, rawCrop.width, rawCrop.height);
+    const clean = shouldDespill
+      ? applyGreenDespill(unspeckled, rawCrop.width, rawCrop.height)
+      : unspeckled;
     const bbox = extractOpaqueBoundingBox(clean, rawCrop.width, rawCrop.height);
 
     cleanedIslands.push({
@@ -1345,6 +1763,22 @@ export function sliceAndProcessSpriteSheet(params: {
       height: rawCrop.height,
       bbox,
     });
+  }
+
+  // 3b. Compute per-sheet opaque RGB statistics and equalize Sheet 2 / Sheet 3 toward Sheet 1 when provided
+  let colorStats = computeSheetColorStats(cleanedIslands);
+  if (isValidSheetColorStats(params.referenceColorStats) && colorStats.sampleCount >= 32) {
+    for (let i = 0; i < cleanedIslands.length; i++) {
+      cleanedIslands[i].rgba = equalizeRgbaToReferenceStats(
+        cleanedIslands[i].rgba,
+        cleanedIslands[i].width,
+        cleanedIslands[i].height,
+        colorStats,
+        params.referenceColorStats,
+        shouldDespill
+      );
+    }
+    colorStats = computeSheetColorStats(cleanedIslands);
   }
 
   // 4. Consistent per-sheet scale factor based on median island width/height
@@ -1358,6 +1792,7 @@ export function sliceAndProcessSpriteSheet(params: {
   //    - Ground poses align to fixed bottomY (feet/paws on the taskbar)
   //    - Aerial poses (run1..4, fall1..2, grab) center vertically for balanced flight & 360° loops
   //    - Aquatic sheets keep center_base alignment across all frames
+  const alignedFrames: RgbaImage[] = [];
   const sprites: GeneratedSpriteAsset[] = cleanedIslands.map((item) => {
     const poseAlignment: 'bottom' | 'center_base' | 'center' =
       alignmentMode === 'center_base'
@@ -1376,6 +1811,7 @@ export function sliceAndProcessSpriteSheet(params: {
       bottomY,
       alignmentMode: poseAlignment,
     });
+    alignedFrames.push(aligned);
     const pngBuffer = encodeRgbaToPngBuffer(aligned);
     return {
       name: item.name,
@@ -1386,6 +1822,17 @@ export function sliceAndProcessSpriteSheet(params: {
       dataUrl: `data:image/png;base64,${pngBuffer.toString('base64')}`,
     };
   });
+
+  const neutralAnchor =
+    params.generateNeutralAnchor && alignedFrames.length > 0
+      ? createNeutralAnchorJpegFromFrames(
+          alignedFrames,
+          params.cols,
+          params.rows,
+          params.neutralAnchorMaxWidth ?? 768,
+          82
+        )
+      : undefined;
 
   return {
     sprites,
@@ -1399,6 +1846,8 @@ export function sliceAndProcessSpriteSheet(params: {
       detectedIslands: islands.length,
       splitCount,
     },
+    colorStats,
+    neutralAnchor,
   };
 }
 

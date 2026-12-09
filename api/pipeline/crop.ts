@@ -12,7 +12,10 @@ import {
   TARGET_FRAME_HEIGHT,
   TARGET_FRAME_WIDTH,
   createCompactAnchorJpeg,
+  isPetNaturallyGreen,
+  isValidSheetColorStats,
   sliceAndProcessSpriteSheet,
+  type SheetColorStats,
 } from '../_lib/spriteProcessor.js';
 import { getSheetGridSpec } from '../_lib/spritePrompts.js';
 import type {
@@ -20,6 +23,7 @@ import type {
   ApiResponse,
   BackendPetInput,
   CustomActionDef,
+  PetPalette,
   SpeciesProfile,
   SpriteSheetKind,
 } from '../_lib/types.js';
@@ -58,18 +62,22 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
       isFinalSheet,
       sheet,
       pet,
+      palette,
       speciesProfile,
       customActions,
       imageBase64,
+      referenceColorStats,
     } = parsedBody as {
       orderId?: string;
       accessToken?: string;
       isFinalSheet?: boolean;
       sheet?: SpriteSheetKind;
       pet?: BackendPetInput;
+      palette?: Partial<PetPalette>;
       speciesProfile?: Partial<SpeciesProfile>;
       customActions?: CustomActionDef[];
       imageBase64?: string;
+      referenceColorStats?: SheetColorStats;
     };
 
     if (!sheet || !VALID_SHEETS.has(sheet)) {
@@ -129,6 +137,18 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
         ? 'center_base'
         : 'bottom';
 
+    const naturallyGreen = isPetNaturallyGreen({
+      palettePrimaryHex: palette?.primary,
+      speciesLabel: safeSpeciesProfile.speciesLabel,
+      customAnimalLabel: pet.customAnimalLabel,
+      description: pet.customDescription,
+    });
+
+    const validRefStats =
+      sheet !== 'primary' && isValidSheetColorStats(referenceColorStats)
+        ? referenceColorStats
+        : undefined;
+
     const processed = sliceAndProcessSpriteSheet({
       imageBuffer: rawSheetBuffer,
       poseNames: grid.poses.map((p) => p.name),
@@ -139,6 +159,10 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
       targetHeight: TARGET_FRAME_HEIGHT,
       bottomY: TARGET_BOTTOM_Y,
       alignmentMode,
+      isNaturallyGreen: naturallyGreen,
+      referenceColorStats: validRefStats,
+      generateNeutralAnchor: sheet === 'primary',
+      neutralAnchorMaxWidth: 768,
     });
 
     const compactPreview = createCompactAnchorJpeg(rawSheetBuffer, 1024);
@@ -155,6 +179,11 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
       rawSheetDataUrl,
       sprites: processed.sprites,
       metrics: processed.metrics,
+      colorStats: processed.colorStats,
+      neutralAnchorBase64: processed.neutralAnchor?.base64,
+      neutralAnchorMimeType: processed.neutralAnchor?.mimeType,
+      neutralAnchorWidth: processed.neutralAnchor?.width,
+      neutralAnchorHeight: processed.neutralAnchor?.height,
     });
   } catch (error) {
     console.error('Sprite sheet crop error:', error);
