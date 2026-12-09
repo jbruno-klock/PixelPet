@@ -92,6 +92,7 @@ function getGeminiClient(): GoogleGenAI | null {
 }
 
 export default async function handler(req: ApiRequest, res: ApiResponse) {
+  const invocationStartedAt = Date.now();
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
 
   if (req.method === 'OPTIONS') {
@@ -459,11 +460,12 @@ Retorne estritamente JSON no schema especificado.`,
 
     const candidates = modelChain.map((modelName) => ({
       model: modelName,
-      execute: (model: string) =>
+      execute: (model: string, signal?: AbortSignal) =>
         ai.models.generateContent({
           model,
           contents: { parts: safeParts },
           config: {
+            abortSignal: signal,
             responseMimeType: 'application/json',
             responseSchema,
           },
@@ -473,8 +475,14 @@ Retorne estritamente JSON no schema especificado.`,
     const { result: response, modelUsed, usedFallback } =
       await callGeminiWithRetryAndFallback(candidates, {
         stage: ANALYZE_STAGE,
-        maxAttemptsPerModel: 3,
-        backoffMs: [2000, 4000],
+        maxAttemptsPerModel: 2,
+        backoffMs: [1200],
+        startedAtMs: invocationStartedAt,
+        totalBudgetMs: 45_000,
+        attemptTimeoutMs: 45_000,
+        maxElapsedForRetryMs: 20_000,
+        minRemainingForRetryMs: 18_000,
+        timeoutErrorMessage: 'A IA demorou mais que o esperado na análise. Reprocessando...',
       });
 
     const rawText = (response.text || '{}').trim();

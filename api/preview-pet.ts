@@ -20,9 +20,10 @@ export const maxDuration = 60;
 const DEFAULT_IMAGE_MODEL_CHAIN = ['gemini-2.5-flash-image'] as const;
 const ALLOWED_IMAGE_MIMES = new Set(['image/jpeg', 'image/png', 'image/webp']);
 
-const PREVIEW_TOTAL_BUDGET_MS = 48_000;
-const PREVIEW_ATTEMPT_TIMEOUT_MS = 40_000;
-const PREVIEW_MIN_REMAINING_FOR_RETRY_MS = 16_000;
+const PREVIEW_TOTAL_BUDGET_MS = 45_000;
+const PREVIEW_ATTEMPT_TIMEOUT_MS = 45_000;
+const PREVIEW_MAX_ELAPSED_FOR_RETRY_MS = 20_000;
+const PREVIEW_MIN_REMAINING_FOR_RETRY_MS = 22_000;
 
 const globalRateLimiter = new PreviewRateLimiter({
   ipWindowMs: 15 * 60 * 1000,
@@ -55,6 +56,7 @@ function getGeminiClient(): GoogleGenAI | null {
 }
 
 export default async function handler(req: ApiRequest, res: ApiResponse) {
+  const invocationStartedAt = Date.now();
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
   res.setHeader('Cache-Control', 'no-store');
 
@@ -170,11 +172,13 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
         stage: stageLabel,
         maxAttemptsPerModel: 2,
         backoffMs: [1200],
+        startedAtMs: invocationStartedAt,
         totalBudgetMs: PREVIEW_TOTAL_BUDGET_MS,
         attemptTimeoutMs: PREVIEW_ATTEMPT_TIMEOUT_MS,
+        maxElapsedForRetryMs: PREVIEW_MAX_ELAPSED_FOR_RETRY_MS,
         minRemainingForRetryMs: PREVIEW_MIN_REMAINING_FOR_RETRY_MS,
         timeoutErrorMessage:
-          'A prévia demorou um pouco mais que o esperado. Tente novamente em instantes.',
+          'A IA demorou mais que o esperado na prévia. Tente novamente em instantes.',
       });
 
     let generatedImageBase64: string | null = null;

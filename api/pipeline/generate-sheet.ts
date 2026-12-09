@@ -36,9 +36,12 @@ const ALLOWED_IMAGE_MIMES = new Set(['image/jpeg', 'image/png', 'image/webp']);
 const VALID_SHEETS = new Set<SpriteSheetKind>(['primary', 'secondary', 'tertiary']);
 const DEFAULT_IMAGE_MODEL_CHAIN = ['gemini-2.5-flash-image'] as const;
 
-export const IMAGE_SHEET_TOTAL_BUDGET_MS = 50_000;
-export const IMAGE_SHEET_ATTEMPT_TIMEOUT_MS = 42_000;
-export const IMAGE_SHEET_MIN_REMAINING_FOR_RETRY_MS = 18_000;
+export const IMAGE_SHEET_TOTAL_BUDGET_MS = 45_000;
+export const IMAGE_SHEET_ATTEMPT_TIMEOUT_MS = 45_000;
+export const IMAGE_SHEET_MAX_ELAPSED_FOR_RETRY_MS = 20_000;
+export const IMAGE_SHEET_MIN_REMAINING_FOR_RETRY_MS = 22_000;
+export const IMAGE_SHEET_TIMEOUT_ERROR_MESSAGE =
+  'A IA demorou mais que o esperado nesta folha. Reprocessando...';
 
 export function getImageModelFallbackChain(): string[] {
   const custom = (process.env.GEMINI_IMAGE_MODEL || '').trim();
@@ -74,6 +77,7 @@ function getStageLabel(sheet: SpriteSheetKind): string {
 }
 
 export default async function handler(req: ApiRequest, res: ApiResponse) {
+  const invocationStartedAt = Date.now();
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
 
   if (req.method === 'OPTIONS') {
@@ -313,12 +317,13 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
       await callGeminiWithRetryAndFallback(candidates, {
         stage: stageLabel,
         maxAttemptsPerModel: 2,
-        backoffMs: [1500],
+        backoffMs: [1200],
+        startedAtMs: invocationStartedAt,
         totalBudgetMs: IMAGE_SHEET_TOTAL_BUDGET_MS,
         attemptTimeoutMs: IMAGE_SHEET_ATTEMPT_TIMEOUT_MS,
+        maxElapsedForRetryMs: IMAGE_SHEET_MAX_ELAPSED_FOR_RETRY_MS,
         minRemainingForRetryMs: IMAGE_SHEET_MIN_REMAINING_FOR_RETRY_MS,
-        timeoutErrorMessage:
-          'A IA demorou mais que o esperado nesta folha. Tente reprocessar.',
+        timeoutErrorMessage: IMAGE_SHEET_TIMEOUT_ERROR_MESSAGE,
       });
 
     let generatedImageBase64: string | null = null;

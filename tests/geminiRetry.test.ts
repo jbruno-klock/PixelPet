@@ -11,7 +11,9 @@ import {
 } from '../api/_lib/geminiRetry.js';
 import {
   IMAGE_SHEET_ATTEMPT_TIMEOUT_MS,
+  IMAGE_SHEET_MAX_ELAPSED_FOR_RETRY_MS,
   IMAGE_SHEET_MIN_REMAINING_FOR_RETRY_MS,
+  IMAGE_SHEET_TIMEOUT_ERROR_MESSAGE,
   IMAGE_SHEET_TOTAL_BUDGET_MS,
   getImageModelFallbackChain,
   maxDuration as generateSheetMaxDuration,
@@ -23,6 +25,7 @@ import {
 } from '../api/pipeline/analyze.js';
 import { maxDuration as cropMaxDuration } from '../api/pipeline/crop.js';
 import { maxDuration as packageMaxDuration } from '../api/pipeline/package.js';
+import { maxDuration as previewPetMaxDuration } from '../api/preview-pet.js';
 
 test('getImageModelFallbackChain uses only gemini-2.5-flash-image (no dead preview/pro models) and honors GEMINI_IMAGE_MODEL', () => {
   const previous = process.env.GEMINI_IMAGE_MODEL;
@@ -51,14 +54,20 @@ test('getImageModelFallbackChain uses only gemini-2.5-flash-image (no dead previ
   }
 });
 
-test('all api/pipeline routes export maxDuration=60 and vercel.json matches only existing api/**/*.ts functions', () => {
+test('all api/pipeline and preview-pet routes export maxDuration=60 and vercel.json matches only existing api/**/*.ts functions', () => {
   assert.equal(analyzeMaxDuration, 60);
   assert.equal(generateSheetMaxDuration, 60);
   assert.equal(cropMaxDuration, 60);
   assert.equal(packageMaxDuration, 60);
-  assert.equal(IMAGE_SHEET_TOTAL_BUDGET_MS, 50_000);
-  assert.equal(IMAGE_SHEET_ATTEMPT_TIMEOUT_MS, 42_000);
-  assert.equal(IMAGE_SHEET_MIN_REMAINING_FOR_RETRY_MS, 18_000);
+  assert.equal(previewPetMaxDuration, 60);
+  assert.equal(IMAGE_SHEET_TOTAL_BUDGET_MS, 45_000);
+  assert.equal(IMAGE_SHEET_ATTEMPT_TIMEOUT_MS, 45_000);
+  assert.equal(IMAGE_SHEET_MAX_ELAPSED_FOR_RETRY_MS, 20_000);
+  assert.equal(IMAGE_SHEET_MIN_REMAINING_FOR_RETRY_MS, 22_000);
+  assert.equal(
+    IMAGE_SHEET_TIMEOUT_ERROR_MESSAGE,
+    'A IA demorou mais que o esperado nesta folha. Reprocessando...'
+  );
 
   const vercelJson = JSON.parse(fs.readFileSync('vercel.json', 'utf8'));
   assert.deepEqual(Object.keys(vercelJson.functions), ['api/**/*.ts']);
@@ -528,8 +537,12 @@ test('aborts stalled image call via AbortController timeout and returns friendly
   );
 });
 
-test('skips server retry immediately when remaining time budget is below 18s (prevents Vercel 504)', async () => {
-  let fakeNow = 0;
+test('skips server retry immediately when more than 20s elapsed (prevents Vercel 504)', async () => {
+  let fakeNow = 10_000;
+  const invocationStartedAt = fakeNow;
+  // Simulate 2s spent in orderGuard before Gemini call starts
+  fakeNow += 2_000;
+
   let calls = 0;
   const sleeps: number[] = [];
   let caught: unknown = null;
@@ -541,8 +554,8 @@ test('skips server retry immediately when remaining time budget is below 18s (pr
           model: 'gemini-2.5-flash-image',
           execute: async () => {
             calls++;
-            // Simulate a slow 35-second Gemini call that ends with 503 -> only 15s left (< 18s)
-            fakeNow += 35_000;
+            // 19s in Gemini + 2s in orderGuard = 21s elapsed (> 20s ceiling) even though 24s remain in 45s budget
+            fakeNow += 19_000;
             throw Object.assign(new Error('503 UNAVAILABLE'), { status: 503 });
           },
         },
@@ -550,11 +563,13 @@ test('skips server retry immediately when remaining time budget is below 18s (pr
       {
         stage: 'Fábrica de Sprites — Folha 1',
         maxAttemptsPerModel: 2,
-        backoffMs: [1500],
-        totalBudgetMs: 50_000,
-        attemptTimeoutMs: 42_000,
-        minRemainingForRetryMs: 18_000,
-        timeoutErrorMessage: 'A IA demorou mais que o esperado nesta folha. Tente reprocessar.',
+        backoffMs: [1200],
+        startedAtMs: invocationStartedAt,
+        totalBudgetMs: 45_000,
+        attemptTimeoutMs: 45_000,
+        maxElapsedForRetryMs: 20_000,
+        minRemainingForRetryMs: 22_000,
+        timeoutErrorMessage: 'A IA demorou mais que o esperado nesta folha. Reprocessando...',
         nowFn: () => fakeNow,
         sleepFn: async (ms) => {
           sleeps.push(ms);
@@ -577,6 +592,10 @@ test('skips server retry immediately when remaining time budget is below 18s (pr
   assert.equal(formatted.statusCode, 503);
   assert.equal(formatted.payload.code, 'TIMEOUT_BUDGET_EXCEEDED');
   assert.equal(formatted.payload.retryable, true);
+  assert.equal(
+    formatted.payload.error,
+    'A IA demorou mais que o esperado nesta folha. Reprocessando...'
+  );
 });
 
 

@@ -1,16 +1,21 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  ANCHOR_JPEG_QUALITY,
+  ANCHOR_MAX_WIDTH,
   computeConstrainedDimensions,
   fetchPipelineJsonWithAutoRetry,
   isRetryableSheetStatus,
 } from './pipelineClient';
 
-test('computeConstrainedDimensions caps longest edge at 1024px preserving aspect ratio without upscaling', () => {
-  assert.deepEqual(computeConstrainedDimensions(2048, 1536, 1024), { width: 1024, height: 768 });
-  assert.deepEqual(computeConstrainedDimensions(1200, 1600, 1024), { width: 768, height: 1024 });
-  assert.deepEqual(computeConstrainedDimensions(1024, 1024, 1024), { width: 1024, height: 1024 });
-  assert.deepEqual(computeConstrainedDimensions(800, 600, 1024), { width: 800, height: 600 });
+test('computeConstrainedDimensions defaults to 768px max anchor width and preserves aspect ratio without upscaling', () => {
+  assert.equal(ANCHOR_MAX_WIDTH, 768);
+  assert.equal(ANCHOR_JPEG_QUALITY, 0.82);
+  assert.deepEqual(computeConstrainedDimensions(1536, 1152), { width: 768, height: 576 });
+  assert.deepEqual(computeConstrainedDimensions(2048, 1536), { width: 768, height: 576 });
+  assert.deepEqual(computeConstrainedDimensions(1200, 1600), { width: 576, height: 768 });
+  assert.deepEqual(computeConstrainedDimensions(768, 768), { width: 768, height: 768 });
+  assert.deepEqual(computeConstrainedDimensions(600, 450), { width: 600, height: 450 });
 });
 
 test('isRetryableSheetStatus matches only HTTP 503 and HTTP 504', () => {

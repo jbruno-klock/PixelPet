@@ -9,7 +9,9 @@ export interface GeminiRetryOptions {
   backoffMs?: number[];
   totalBudgetMs?: number;
   attemptTimeoutMs?: number;
+  maxElapsedForRetryMs?: number;
   minRemainingForRetryMs?: number;
+  startedAtMs?: number;
   timeoutErrorMessage?: string;
   nowFn?: () => number;
   sleepFn?: (ms: number) => Promise<void>;
@@ -315,7 +317,10 @@ export async function callGeminiWithRetryAndFallback<T>(
   const sleep = options.sleepFn ?? defaultSleep;
   const log = options.logger ?? ((msg: string) => console.warn(msg));
   const now = options.nowFn ?? (() => Date.now());
-  const startedAt = now();
+  const startedAt =
+    typeof options.startedAtMs === 'number' && Number.isFinite(options.startedAtMs)
+      ? options.startedAtMs
+      : now();
   const totalBudgetMs =
     typeof options.totalBudgetMs === 'number' && options.totalBudgetMs > 0
       ? options.totalBudgetMs
@@ -324,16 +329,21 @@ export async function callGeminiWithRetryAndFallback<T>(
     typeof options.attemptTimeoutMs === 'number' && options.attemptTimeoutMs > 0
       ? options.attemptTimeoutMs
       : undefined;
+  const maxElapsedForRetryMs =
+    typeof options.maxElapsedForRetryMs === 'number' && options.maxElapsedForRetryMs > 0
+      ? options.maxElapsedForRetryMs
+      : undefined;
   const minRemainingForRetryMs =
     typeof options.minRemainingForRetryMs === 'number' && options.minRemainingForRetryMs > 0
       ? options.minRemainingForRetryMs
       : 0;
   const timeoutMessage =
     options.timeoutErrorMessage ||
-    'A IA demorou mais que o esperado nesta folha. Tente reprocessar.';
+    'A IA demorou mais que o esperado nesta folha. Reprocessando...';
 
+  const getElapsedMs = (): number => Math.max(0, now() - startedAt);
   const getRemainingMs = (): number | undefined =>
-    totalBudgetMs === undefined ? undefined : totalBudgetMs - (now() - startedAt);
+    totalBudgetMs === undefined ? undefined : totalBudgetMs - getElapsedMs();
 
   const attemptedModels: string[] = [];
   const modelErrors: GeminiModelAttemptError[] = [];
@@ -356,15 +366,17 @@ export async function callGeminiWithRetryAndFallback<T>(
   for (let candidateIdx = 0; candidateIdx < candidates.length; candidateIdx++) {
     const candidate = candidates[candidateIdx];
 
-    // Before trying a fallback model, ensure enough time remains in the server budget
+    // Before trying a fallback model, ensure elapsed time <= 20s ceiling and remaining budget is sufficient
     if (candidateIdx > 0) {
+      const elapsedBeforeCandidate = getElapsedMs();
       const remBeforeCandidate = getRemainingMs();
       if (
-        remBeforeCandidate !== undefined &&
-        (remBeforeCandidate <= 0 || remBeforeCandidate < minRemainingForRetryMs)
+        (maxElapsedForRetryMs !== undefined && elapsedBeforeCandidate >= maxElapsedForRetryMs) ||
+        (remBeforeCandidate !== undefined &&
+          (remBeforeCandidate <= 0 || remBeforeCandidate < minRemainingForRetryMs))
       ) {
         log(
-          `[GeminiRetry] Etapa "${options.stage}" | orçamento restante (${Math.max(0, Math.round(remBeforeCandidate))}ms) insuficiente para tentar fallback "${candidate.model}". Retornando HTTP 503.`
+          `[GeminiRetry] Etapa "${options.stage}" | decorridos ${Math.round(elapsedBeforeCandidate)}ms (restante: ${Math.max(0, Math.round(remBeforeCandidate ?? 0))}ms) — abortando fallback "${candidate.model}" e retornando HTTP 503.`
         );
         throwBudgetExceeded(attemptedModels.join(' -> ') || candidate.model);
       }
@@ -380,27 +392,31 @@ export async function callGeminiWithRetryAndFallback<T>(
     let lastWasTransient = false;
 
     for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+      const elapsedBeforeAttempt = getElapsedMs();
       const remBeforeAttempt = getRemainingMs();
-      if (remBeforeAttempt !== undefined) {
-        if (
-          remBeforeAttempt <= 0 ||
-          (attempt > 1 && remBeforeAttempt < minRemainingForRetryMs)
-        ) {
-          log(
-            `[GeminiRetry] Etapa "${options.stage}" | orçamento restante (${Math.max(0, Math.round(remBeforeAttempt))}ms) abaixo de ${minRemainingForRetryMs}ms. Abortando retry antes do timeout 504.`
-          );
-          if (lastModelError !== null) {
-            modelErrors.push({
-              model: candidate.model,
-              statusCode: lastStatusCode ?? 503,
-              errorCode: lastErrorCode || 'TIMEOUT_BUDGET_EXCEEDED',
-              message: lastRawMessage,
-              attempts: attemptsForModel,
-              isTransient: true,
-            });
-          }
-          throwBudgetExceeded(candidate.model);
+      const retryElapsedBlocked =
+        attempt > 1 &&
+        maxElapsedForRetryMs !== undefined &&
+        elapsedBeforeAttempt >= maxElapsedForRetryMs;
+      if (
+        retryElapsedBlocked ||
+        (remBeforeAttempt !== undefined &&
+          (remBeforeAttempt <= 0 || (attempt > 1 && remBeforeAttempt < minRemainingForRetryMs)))
+      ) {
+        log(
+          `[GeminiRetry] Etapa "${options.stage}" | decorridos ${Math.round(elapsedBeforeAttempt)}ms (restante: ${Math.max(0, Math.round(remBeforeAttempt ?? 0))}ms). Abortando retry antes do timeout 504.`
+        );
+        if (lastModelError !== null) {
+          modelErrors.push({
+            model: candidate.model,
+            statusCode: lastStatusCode ?? 503,
+            errorCode: lastErrorCode || 'TIMEOUT_BUDGET_EXCEEDED',
+            message: lastRawMessage,
+            attempts: attemptsForModel,
+            isTransient: true,
+          });
         }
+        throwBudgetExceeded(candidate.model);
       }
 
       const effectiveTimeoutMs =
@@ -467,7 +483,8 @@ export async function callGeminiWithRetryAndFallback<T>(
           });
         }
 
-        // Check remaining time budget BEFORE sleeping or retrying on transient/timeout errors
+        // Check elapsed time (> 20s) and remaining time budget BEFORE sleeping or retrying
+        const elapsedAfterError = getElapsedMs();
         const remAfterError = getRemainingMs();
         if (isBudgetTimeout) {
           modelErrors.push({
@@ -479,6 +496,7 @@ export async function callGeminiWithRetryAndFallback<T>(
             isTransient: true,
           });
           if (
+            (maxElapsedForRetryMs !== undefined && elapsedAfterError >= maxElapsedForRetryMs) ||
             remAfterError === undefined ||
             remAfterError < minRemainingForRetryMs ||
             attempt >= maxAttempts
@@ -490,15 +508,15 @@ export async function callGeminiWithRetryAndFallback<T>(
           }
         }
 
-        // Transient error (503 / 429 / UNAVAILABLE / OVERLOADED / RESOURCE_EXHAUSTED): retry with backoff ONLY if budget allows
+        // Transient error (503 / 429 / UNAVAILABLE / OVERLOADED / RESOURCE_EXHAUSTED): retry ONLY if elapsed < 20s and budget allows
         if (attempt < maxAttempts) {
           const waitMs = backoffMs[Math.min(attempt - 1, backoffMs.length - 1)];
           if (
-            remAfterError !== undefined &&
-            remAfterError - waitMs < minRemainingForRetryMs
+            (maxElapsedForRetryMs !== undefined && elapsedAfterError >= maxElapsedForRetryMs) ||
+            (remAfterError !== undefined && remAfterError - waitMs < minRemainingForRetryMs)
           ) {
             log(
-              `[GeminiRetry] Etapa "${options.stage}" | tempo restante (${Math.max(0, Math.round(remAfterError))}ms) insuficiente para retry (< ${minRemainingForRetryMs}ms). Retornando HTTP 503 imediatamente.`
+              `[GeminiRetry] Etapa "${options.stage}" | decorridos ${Math.round(elapsedAfterError)}ms (restante: ${Math.max(0, Math.round(remAfterError ?? 0))}ms) — pulando retry longo e retornando HTTP 503 imediatamente.`
             );
             modelErrors.push({
               model: candidate.model,
@@ -588,7 +606,7 @@ export function formatPipelineErrorResponse(
         payload: {
           error:
             error.causeMessage ||
-            'A IA demorou mais que o esperado nesta folha. Tente reprocessar.',
+            'A IA demorou mais que o esperado nesta folha. Reprocessando...',
           code: 'TIMEOUT_BUDGET_EXCEEDED',
           stage: error.stage,
           model: error.failedModel,

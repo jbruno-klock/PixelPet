@@ -24,6 +24,8 @@ import {
 import { calculateOrderPricing } from './lib/pricing';
 import { parseApiJsonResponse } from './lib/httpResponse';
 import {
+  ANCHOR_JPEG_QUALITY,
+  ANCHOR_MAX_WIDTH,
   compressAnchorSheetToJpeg,
   createEmptyOrderCheckpoint,
   fetchPipelineJsonWithAutoRetry,
@@ -641,6 +643,17 @@ function PixelPetApp() {
         const approvedPreviewForPet =
           params.petIndex === 1 ? savedPreviews?.pet1 : savedPreviews?.pet2;
 
+        // Comprimir cópia de referência da prévia idle1 para <= 768px JPEG (0.82) antes de enviar ao Gemini
+        if (approvedPreviewForPet?.anchorBase64 && !params.sheetCache.compressedPreviewAnchor) {
+          params.sheetCache.compressedPreviewAnchor = await compressAnchorSheetToJpeg(
+            approvedPreviewForPet.anchorBase64,
+            approvedPreviewForPet.anchorMimeType,
+            ANCHOR_MAX_WIDTH,
+            ANCHOR_JPEG_QUALITY
+          );
+        }
+        const previewAnchorRef = params.sheetCache.compressedPreviewAnchor;
+
         const rawPrimary = await generateSingleSheet({
           sheet: 'primary',
           pet: params.pet,
@@ -649,19 +662,19 @@ function PixelPetApp() {
           palette: params.palette,
           visualTraits: params.visualTraits,
           speciesProfile: params.speciesProfile,
-          previewAnchorBase64: approvedPreviewForPet?.anchorBase64,
-          previewAnchorMimeType: approvedPreviewForPet?.anchorMimeType,
+          previewAnchorBase64: previewAnchorRef?.base64,
+          previewAnchorMimeType: previewAnchorRef?.mimeType,
           sheetCache: params.sheetCache,
         });
 
-        // Comprimir cópia de referência da Folha 1 no navegador para <= 1024px JPEG (0.85)
-        // mantendo o PNG original intacto em rawPrimary.rawSheetBase64 para o recorte final
+        // Comprimir cópia de referência da Folha 1 no navegador para <= 768px JPEG (0.82)
+        // mantendo o PNG original em alta definição intacto em rawPrimary.rawSheetBase64 para o recorte final
         if (!params.sheetCache.compressedAnchor) {
           params.sheetCache.compressedAnchor = await compressAnchorSheetToJpeg(
             rawPrimary.rawSheetBase64,
             rawPrimary.rawSheetMimeType,
-            1024,
-            0.85
+            ANCHOR_MAX_WIDTH,
+            ANCHOR_JPEG_QUALITY
           );
         }
         const anchorRef = params.sheetCache.compressedAnchor;

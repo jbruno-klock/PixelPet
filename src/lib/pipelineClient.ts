@@ -47,8 +47,12 @@ export interface AnalyzePipelineCache {
   speciesProfile2?: SpeciesProfile;
 }
 
+export const ANCHOR_MAX_WIDTH = 768;
+export const ANCHOR_JPEG_QUALITY = 0.82;
+
 export interface PetPipelineSheetCache {
   rawSheets: Partial<Record<SpriteSheetKind, GeneratedRawSheetAsset>>;
+  compressedPreviewAnchor?: CompressedAnchorImage;
   compressedAnchor?: CompressedAnchorImage;
   croppedSprites: Partial<Record<SpriteSheetKind, GeneratedSpriteAsset[]>>;
   rawPreviews: Partial<Record<SpriteSheetKind, RawSpriteSheetPreview>>;
@@ -69,13 +73,13 @@ export function createEmptyOrderCheckpoint(): PipelineOrderCheckpoint {
 }
 
 /**
- * Computes aspect-ratio-preserving dimensions constrained so max(width, height) <= maxDimension.
- * Never upscales images that are already within the target limit.
+ * Computes aspect-ratio-preserving dimensions constrained so width <= maxDimension
+ * (and longest edge <= maxDimension). Never upscales images already within the limit.
  */
 export function computeConstrainedDimensions(
   width: number,
   height: number,
-  maxDimension = 1024
+  maxDimension = ANCHOR_MAX_WIDTH
 ): { width: number; height: number } {
   const safeW = Math.max(1, Math.round(width));
   const safeH = Math.max(1, Math.round(height));
@@ -92,15 +96,15 @@ export function computeConstrainedDimensions(
 }
 
 /**
- * Compresses a Sheet 1 PNG/WebP/JPEG copy in the browser using HTML5 Canvas to <= 1024px JPEG (quality 0.85)
- * before sending it back to /api/pipeline/generate-sheet as the visual anchor for Sheet 2 & Sheet 3.
- * Keeps the original lossless PNG untouched for the final connected-components crop step.
+ * Compresses a reference/anchor PNG/WebP/JPEG copy (such as the approved idle1 preview or Sheet 1)
+ * in the browser using HTML5 Canvas to <= 768px width in JPEG quality 0.82 before sending to Gemini.
+ * Keeps the original lossless PNG untouched in state for the final connected-components crop step.
  */
 export async function compressAnchorSheetToJpeg(
   rawBase64: string,
   rawMimeType = 'image/png',
-  maxDimension = 1024,
-  quality = 0.85
+  maxDimension = ANCHOR_MAX_WIDTH,
+  quality = ANCHOR_JPEG_QUALITY
 ): Promise<CompressedAnchorImage> {
   const cleanBase64 = rawBase64.replace(/^data:image\/[a-zA-Z0-9.+-]+;base64,/, '').trim();
   const safeMime = rawMimeType || 'image/png';
