@@ -16,7 +16,7 @@ import { Windows11HeroSimulator } from './Windows11HeroSimulator';
 import {
   type DemoPetId,
   type QuickStartDraft,
-} from '../data/demoPets';
+} from '../config/demoPets';
 import { formatBRL } from '../lib/pricing';
 import type { AnimalTypeId, PersonalityId, StoreConfig } from '../types';
 
@@ -37,7 +37,7 @@ type QuickSpeciesOption = {
 };
 
 const QUICK_SPECIES: readonly QuickSpeciesOption[] = [
-  { id: 'gato', label: 'Gato', animalType: 'gato', demoPetId: 'gato', iconSrc: '/demo-pets/gato/idle1.png' },
+  { id: 'gato', label: 'Gato', animalType: 'gato', demoPetId: 'mostarda', iconSrc: '/demo-pets/mostarda/idle1.png' },
   { id: 'cao', label: 'Cão', animalType: 'cachorro', demoPetId: 'cao', iconSrc: '/demo-pets/cao/idle1.png' },
   { id: 'ave', label: 'Ave', animalType: 'passaro', demoPetId: 'calopsita', iconSrc: '/demo-pets/calopsita/idle1.png' },
   { id: 'coelho', label: 'Coelho', animalType: 'coelho', demoPetId: 'coelho', iconSrc: '/demo-pets/coelho/idle1.png' },
@@ -166,7 +166,20 @@ export function StorefrontHero({
   };
 
   const activeSpeciesObj = QUICK_SPECIES.find((s) => s.id === quickSpecies) || QUICK_SPECIES[0];
-  const previewSpriteSrc = activeSpeciesObj.iconSrc || '/demo-pets/gato/idle1.png';
+  const previewSpriteSrc = activeSpeciesObj.iconSrc || '/demo-pets/mostarda/idle1.png';
+
+  const pixDiscountPercent = Math.max(0, Number(config.pricing.pixDiscountPercent || 0));
+  const pixMultiplier = Math.max(0, 1 - pixDiscountPercent / 100);
+  const individualPixPrice = Math.round(config.pricing.individualPrice * pixMultiplier * 100) / 100;
+  const duoPixPrice = Math.round(config.pricing.duoPrice * pixMultiplier * 100) / 100;
+  const duoSavings = Math.max(
+    0,
+    Math.round((config.pricing.individualPrice * 2 - config.pricing.duoPrice) * 100) / 100
+  );
+  const enabledToys = (config.toys || []).filter((t) => t.enabled);
+  const enabledPaidAccessories = (config.accessories || []).filter(
+    (a) => a.enabled && !a.isNone
+  );
 
   return (
     <div className="space-y-16 sm:space-y-20">
@@ -498,17 +511,17 @@ export function StorefrontHero({
               </span>
 
               {/* Two real 16-bit pets playing & napping together */}
-              <div className="px-4 pb-1 flex items-end justify-center gap-2">
+              <div className="px-4 pb-0 flex items-end justify-center gap-2">
                 <img
-                  src="/demo-pets/gato/run1.png"
+                  src="/demo-pets/mostarda/run1.png"
                   alt="Gato em pixel art correndo e brincando no modo dupla"
-                  className="pixel-art w-32 h-32 object-contain"
+                  className="pixel-art w-32 h-32 object-contain object-bottom"
                 />
                 <img
-                  src="/demo-pets/gato/sleep1.png"
+                  src="/demo-pets/mostarda/sleep1.png"
                   alt="Segundo pet em pixel art tirando soneca no modo dupla"
                   style={{ transform: 'scaleX(-1)' }}
-                  className="pixel-art w-28 h-28 object-contain"
+                  className="pixel-art w-28 h-28 object-contain object-bottom"
                 />
               </div>
 
@@ -538,18 +551,18 @@ export function StorefrontHero({
             </div>
           </article>
 
-          {/* Card 2: Faithful colors & markings across 3 poses on warm cream / cool light split */}
+          {/* Card 2: Faithful colors & 4-paw diagonal cycle on warm cream / cool light split */}
           <article className="bg-[#FFFDF9] border border-[#ECE2D0] rounded-[20px] overflow-hidden shadow-[0_6px_22px_rgba(90,70,54,0.06)] flex flex-col transition-transform duration-200 hover:-translate-y-0.5">
             <div className="relative aspect-[16/10] bg-[linear-gradient(90deg,#F5E6CD_50%,#EFF3F8_50%)] flex items-end justify-around px-2 pb-4 overflow-hidden">
               <img
-                src="/demo-pets/gato/idle1.png"
-                alt="Pose sentado fiel às manchas da foto"
-                className="pixel-art w-[104px] h-[104px] object-contain"
+                src="/demo-pets/mostarda/walk1.png"
+                alt="Ciclo de caminhada 16-bit — passada diagonal das 4 patas (quadro 1)"
+                className="pixel-art w-[108px] h-[108px] object-contain object-bottom"
               />
               <img
-                src="/demo-pets/gato/walk1.png"
-                alt="Pose caminhando com sombreamento suave 16-bit"
-                className="pixel-art w-[112px] h-[112px] object-contain"
+                src="/demo-pets/mostarda/walk3.png"
+                alt="Ciclo de caminhada 16-bit — passada diagonal oposta das 4 patas (quadro 3)"
+                className="pixel-art w-[108px] h-[108px] object-contain object-bottom"
               />
               <div className="relative">
                 <span
@@ -559,18 +572,18 @@ export function StorefrontHero({
                   z Z
                 </span>
                 <img
-                  src="/demo-pets/gato/sleep1.png"
+                  src="/demo-pets/mostarda/sleep1.png"
                   alt="Pose dormindo enroladinho em pixel art"
-                  className="pixel-art w-[106px] h-[106px] object-contain"
+                  className="pixel-art w-[104px] h-[104px] object-contain object-bottom"
                 />
               </div>
             </div>
             <div className="p-5 flex-1 flex flex-col justify-between">
               <h3 className="font-display text-base font-bold text-[#2A211C] leading-snug">
-                Cores e manchas fiéis à foto
+                Cores fiéis e movimento real das 4 patas
               </h3>
               <p className="text-xs text-[#63564D] mt-1.5 leading-relaxed">
-                Sombreamento em camadas, orelhas, cauda e expressões preservadas em 35+ sprites alinhados pela base.
+                Sombreamento 16-bit HD, manchas, orelhas e cauda preservadas em 35+ sprites com ciclo completo de caminhada, corrida rente ao chão e voo suave.
               </p>
             </div>
           </article>
@@ -589,7 +602,7 @@ export function StorefrontHero({
                 <img
                   src="/demo-pets/cao/idle1.png"
                   alt="Sprite 16-bit de cachorro caramelo nítido sobre fundo claro"
-                  className="pixel-art w-[112px] h-[112px] object-contain"
+                  className="pixel-art w-[112px] h-[112px] object-contain object-bottom"
                 />
               </div>
             </div>
@@ -602,6 +615,185 @@ export function StorefrontHero({
               </p>
             </div>
           </article>
+        </div>
+      </section>
+
+      {/* Dynamic Store Settings Pricing Comparison (Individual vs. Dupla + Pix + Extras) */}
+      <section id="planos" className="max-w-7xl mx-auto px-4 sm:px-6 scroll-mt-20">
+        <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-7">
+          <div>
+            <h2 className="font-display text-2xl sm:text-3xl font-extrabold text-[#2A211C] tracking-tight">
+              Pacotes e valores transparentes
+            </h2>
+            <p className="text-sm text-[#63564D] mt-1.5 max-w-2xl">
+              Pagamento único com download vitalício para Windows e acesso imediato ao Web App para Celular e Tablet.
+            </p>
+          </div>
+          {pixDiscountPercent > 0 && (
+            <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#E4F4EA] border border-[#C6E8D3] text-xs font-semibold text-[#1E7E48] self-start sm:self-auto whitespace-nowrap">
+              <span className="w-1.5 h-1.5 rounded-full bg-[#1E7E48]" aria-hidden="true" />
+              {pixDiscountPercent}% de desconto pagando no Pix
+            </span>
+          )}
+        </div>
+
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
+          {/* Individual Plan */}
+          <div className="lg:col-span-4 bg-[#FFFDF9] border border-[#ECE2D0] rounded-[22px] p-6 shadow-[0_6px_22px_rgba(90,70,54,0.06)] flex flex-col justify-between">
+            <div>
+              <div className="flex items-center justify-between gap-2 mb-3">
+                <h3 className="font-display text-lg font-extrabold text-[#2A211C]">
+                  Pacote Individual
+                </h3>
+                <span className="text-[11px] font-semibold text-[#5A4636] bg-[#F6EAD7] px-2.5 py-1 rounded-lg">
+                  1 pet
+                </span>
+              </div>
+              <div className="flex items-baseline gap-2">
+                <span className="font-display text-3xl font-extrabold text-[#2A211C] tabular-nums">
+                  {formatBRL(config.pricing.individualPrice)}
+                </span>
+                <span className="text-xs text-[#7A6655]">pagamento único</span>
+              </div>
+              {pixDiscountPercent > 0 && (
+                <p className="text-xs font-semibold text-[#1E7E48] mt-1.5 tabular-nums">
+                  ou {formatBRL(individualPixPrice)} no Pix ({pixDiscountPercent}% OFF)
+                </p>
+              )}
+              <ul className="mt-5 space-y-2.5 text-xs sm:text-sm text-[#63564D]">
+                <li className="flex items-start gap-2">
+                  <Check className="w-4 h-4 text-[#1E7E48] shrink-0 mt-0.5" />
+                  <span>1 pet exclusivo em pixel art 16-bit HD fiel às fotos</span>
+                </li>
+                <li className="flex items-start gap-2">
+                  <Check className="w-4 h-4 text-[#1E7E48] shrink-0 mt-0.5" />
+                  <span>35+ poses com ciclo completo das 4 patas, corrida e soneca</span>
+                </li>
+                <li className="flex items-start gap-2">
+                  <Check className="w-4 h-4 text-[#1E7E48] shrink-0 mt-0.5" />
+                  <span>Pacote Windows nativo 60 FPS + Web App / PWA (Android e iOS)</span>
+                </li>
+              </ul>
+            </div>
+            <button
+              type="button"
+              onClick={() => onStartConfigurator()}
+              className="mt-6 w-full inline-flex items-center justify-center gap-2 px-4 py-3 text-sm font-bold text-[#2A211C] bg-[#F6EAD7] hover:bg-[#EEDBC0] border border-[#E4CFAF] rounded-xl transition-colors cursor-pointer"
+            >
+              Escolher Individual
+              <ArrowRight className="w-4 h-4" />
+            </button>
+          </div>
+
+          {/* Duo Plan (Highlighted) */}
+          <div className="lg:col-span-4 bg-[#FFFDF9] border-2 border-[#E06D4D] rounded-[22px] p-6 shadow-[0_12px_30px_rgba(224,109,77,0.12)] flex flex-col justify-between relative">
+            <div>
+              <div className="flex items-center justify-between gap-2 mb-3">
+                <h3 className="font-display text-lg font-extrabold text-[#2A211C]">
+                  Pacote Dupla
+                </h3>
+                <span className="text-[11px] font-bold text-white bg-[#E06D4D] px-2.5 py-1 rounded-lg">
+                  2 pets juntos
+                </span>
+              </div>
+              <div className="flex items-baseline gap-2">
+                <span className="font-display text-3xl font-extrabold text-[#2A211C] tabular-nums">
+                  {formatBRL(config.pricing.duoPrice)}
+                </span>
+                <span className="text-xs text-[#7A6655]">pagamento único</span>
+              </div>
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-1 mt-1.5">
+                {pixDiscountPercent > 0 && (
+                  <span className="text-xs font-semibold text-[#1E7E48] tabular-nums">
+                    ou {formatBRL(duoPixPrice)} no Pix ({pixDiscountPercent}% OFF)
+                  </span>
+                )}
+                {duoSavings > 0 && (
+                  <span className="text-[11px] font-semibold text-[#B45309] tabular-nums">
+                    · Economia de {formatBRL(duoSavings)}
+                  </span>
+                )}
+              </div>
+              <ul className="mt-5 space-y-2.5 text-xs sm:text-sm text-[#63564D]">
+                <li className="flex items-start gap-2">
+                  <Check className="w-4 h-4 text-[#E06D4D] shrink-0 mt-0.5" />
+                  <span>2 pets personalizados convivendo juntos na barra de tarefas</span>
+                </li>
+                <li className="flex items-start gap-2">
+                  <Check className="w-4 h-4 text-[#E06D4D] shrink-0 mt-0.5" />
+                  <span>Interações exclusivas em dupla: pega-pega, corações e soneca lado a lado</span>
+                </li>
+                <li className="flex items-start gap-2">
+                  <Check className="w-4 h-4 text-[#E06D4D] shrink-0 mt-0.5" />
+                  <span>70+ sprites 16-bit HD + pacote Windows e PWA com os 2 pets</span>
+                </li>
+              </ul>
+            </div>
+            <button
+              type="button"
+              onClick={() => onStartConfigurator()}
+              className="mt-6 w-full inline-flex items-center justify-center gap-2 px-4 py-3 text-sm font-bold text-white bg-[#E06D4D] hover:bg-[#CC5B3C] rounded-xl transition-colors shadow-[0_6px_18px_rgba(224,109,77,0.24)] cursor-pointer"
+            >
+              Criar minha Dupla
+              <ArrowRight className="w-4 h-4" />
+            </button>
+          </div>
+
+          {/* Dynamic Toys & Optional Accessories Extras */}
+          <div className="lg:col-span-4 bg-[#FFFDF9] border border-[#ECE2D0] rounded-[22px] p-6 shadow-[0_6px_22px_rgba(90,70,54,0.06)] flex flex-col justify-between">
+            <div>
+              <h3 className="font-display text-lg font-extrabold text-[#2A211C] mb-1">
+                Brinquedos e Extras
+              </h3>
+              <p className="text-xs text-[#63564D] mb-4">
+                Personalize as brincadeiras e acessórios do seu pet diretamente no configurador.
+              </p>
+
+              <ul className="space-y-2.5">
+                {enabledToys.map((toy) => (
+                  <li
+                    key={toy.id}
+                    className="flex items-center justify-between gap-3 py-1.5 border-b border-[#F2E9DA] last:border-b-0 text-xs"
+                  >
+                    <span className="font-semibold text-[#2A211C] truncate">
+                      {toy.label}
+                    </span>
+                    <span className="font-mono font-bold tabular-nums shrink-0 text-[#5A4636]">
+                      {toy.includedByDefault || toy.price <= 0
+                        ? 'Incluso'
+                        : `+ ${formatBRL(toy.price)}`}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+
+              {enabledPaidAccessories.length > 0 && (
+                <div className="mt-4 pt-3 border-t border-[#ECE2D0]">
+                  <p className="text-[11px] font-bold text-[#7A6655] uppercase tracking-wider mb-1.5">
+                    Acessórios opcionais
+                  </p>
+                  <p className="text-xs text-[#63564D] leading-relaxed">
+                    {enabledPaidAccessories
+                      .map((acc) => {
+                        const accPrice = Number(acc.price ?? 0);
+                        return accPrice > 0
+                          ? `${acc.label} (+ ${formatBRL(accPrice)})`
+                          : `${acc.label} (grátis)`;
+                      })
+                      .join(' · ')}
+                  </p>
+                </div>
+              )}
+            </div>
+
+            <button
+              type="button"
+              onClick={() => onStartConfigurator()}
+              className="mt-6 w-full inline-flex items-center justify-center gap-2 px-4 py-3 text-sm font-bold text-[#5A4636] bg-[#FAF5EB] hover:bg-[#F3E8D4] border border-[#E5D7C0] rounded-xl transition-colors cursor-pointer"
+            >
+              Montar pedido personalizado
+            </button>
+          </div>
         </div>
       </section>
 

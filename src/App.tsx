@@ -282,7 +282,7 @@ function PixelPetApp() {
   );
   const [view, setView] = useState<PublicView>('home');
   const [bannerDismissed, setBannerDismissed] = useState(false);
-  const [selectedDemoPetId, setSelectedDemoPetId] = useState<DemoPetId>('gato');
+  const [selectedDemoPetId, setSelectedDemoPetId] = useState<DemoPetId>('mostarda');
   const [quickStartDraft, setQuickStartDraft] = useState<QuickStartDraft | null>(null);
 
   const [storeConfig, setStoreConfig] = useState<StoreConfig>(DEFAULT_STORE_CONFIG);

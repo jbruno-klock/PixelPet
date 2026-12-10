@@ -1,12 +1,18 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { Hand, Moon, Play, Sparkles, Volume2, Wifi } from 'lucide-react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Hand, Moon, Play, Sparkles, Sun, Volume2, Wifi } from 'lucide-react';
 import {
   DEMO_PETS,
   WIN11_BLOOM_WALLPAPER_URL,
   getDemoPet,
+  getDemoPetFrameSet,
+  loadDemoPetsManifest,
+  normalizeDemoPetId,
+  preloadDemoPetFrames,
+  resolveDemoPetIconSrc,
+  resolveDemoPetSpriteSrc,
   type DemoPetId,
   type DemoToyKind,
-} from '../data/demoPets';
+} from '../config/demoPets';
 import {
   createInitialSimPet,
   resolveSimPose,
@@ -55,6 +61,22 @@ function ToySprite({ kind, rotation }: { kind: DemoToyKind; rotation: number }) 
       </div>
     );
   }
+  if (kind === 'flower') {
+    return (
+      <div
+        style={{ transform: `rotate(${rotation * 0.5}deg)` }}
+        className="w-7 h-7 flex items-center justify-center"
+      >
+        <svg viewBox="0 0 28 28" className="w-7 h-7 drop-shadow-xs">
+          <circle cx="14" cy="7" r="4.2" fill="#F472B6" stroke="#831843" strokeWidth="1.4" />
+          <circle cx="21" cy="14" r="4.2" fill="#F472B6" stroke="#831843" strokeWidth="1.4" />
+          <circle cx="14" cy="21" r="4.2" fill="#F472B6" stroke="#831843" strokeWidth="1.4" />
+          <circle cx="7" cy="14" r="4.2" fill="#F472B6" stroke="#831843" strokeWidth="1.4" />
+          <circle cx="14" cy="14" r="4" fill="#FACC15" stroke="#854D0E" strokeWidth="1.4" />
+        </svg>
+      </div>
+    );
+  }
   if (kind === 'tangerine') {
     return (
       <div
@@ -84,18 +106,44 @@ export function Windows11HeroSimulator({
   selectedPetId,
   onSelectPet,
 }: Windows11HeroSimulatorProps) {
-  const petProfile = getDemoPet(selectedPetId);
+  const canonicalPetId = normalizeDemoPetId(selectedPetId);
+  const petProfile = getDemoPet(canonicalPetId);
+
+  const [manifest, setManifest] = useState<Record<string, string[]> | undefined>(undefined);
+  const [darkDesktop, setDarkDesktop] = useState(false);
+
   const stageRef = useRef<HTMLDivElement | null>(null);
   const petProfileRef = useRef(petProfile);
   petProfileRef.current = petProfile;
+
+  // Auto-detect all PNG frames in public/demo-pets/<petId>/ once (zero 404 probes)
+  useEffect(() => {
+    let mounted = true;
+    void loadDemoPetsManifest().then((loaded) => {
+      if (mounted) setManifest(loaded);
+    });
+    return () => {
+      mounted = false;
+    };
+  }, []);
+
+  const activeFrameSet = useMemo(
+    () => getDemoPetFrameSet(canonicalPetId, manifest),
+    [canonicalPetId, manifest]
+  );
+
+  // Preload every frame of the active pet so switching walk1..8 / run1..8 has ZERO flicker
+  useEffect(() => {
+    preloadDemoPetFrames(canonicalPetId, activeFrameSet);
+  }, [canonicalPetId, activeFrameSet]);
 
   const getBounds = (): SimBounds => {
     const w = stageRef.current?.clientWidth || 500;
     const h = stageRef.current?.clientHeight || 280;
     return {
-      minX: 52,
+      minX: 54,
       maxX: Math.max(140, w - 76),
-      maxAirY: Math.max(100, h - 135),
+      maxAirY: Math.max(105, h - 135),
     };
   };
 
@@ -107,7 +155,7 @@ export function Windows11HeroSimulator({
     dragOffsetY: number;
     movedDuringDrag: boolean;
   }>({
-    pet: createInitialSimPet(petProfile, { minX: 52, maxX: 430, maxAirY: 165 }),
+    pet: createInitialSimPet(petProfile, { minX: 54, maxX: 430, maxAirY: 165 }),
     toy: null,
     dragging: false,
     dragOffsetX: 0,
@@ -140,7 +188,7 @@ export function Windows11HeroSimulator({
 
   // Reset simulator smoothly whenever user switches the selected animal
   useEffect(() => {
-    const profile = getDemoPet(selectedPetId);
+    const profile = getDemoPet(canonicalPetId);
     const bounds = getBounds();
     const fresh = createInitialSimPet(profile, bounds);
     simRef.current.pet = fresh;
@@ -148,16 +196,15 @@ export function Windows11HeroSimulator({
     simRef.current.dragging = false;
     setRenderPet(fresh);
     setRenderToy(null);
-    showSpeech(profile.defaultSpeech, 2800);
+    showSpeech(profile.defaultSpeech, 2600);
     spawnParticle(fresh.x, fresh.y + 84, '♥', '#E06D4D');
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedPetId]);
+  }, [canonicalPetId]);
 
-  // 60 FPS requestAnimationFrame loop (updates DOM state cleanly at ~30fps for crisp pixel motion)
+  // True 60 FPS requestAnimationFrame loop with real clamped deltaTime
   useEffect(() => {
     let rafId = 0;
     let lastTime = performance.now();
-    let emitAccum = 0;
     let sleepZzzAccum = 0;
 
     const loop = (now: number) => {
@@ -190,11 +237,7 @@ export function Windows11HeroSimulator({
         } else {
           sleepZzzAccum = 0;
         }
-      }
 
-      emitAccum += dt;
-      if (emitAccum >= 0.032) {
-        emitAccum = 0;
         setRenderPet({ ...s.pet });
         setRenderToy(s.toy ? { ...s.toy } : null);
       }
@@ -230,6 +273,9 @@ export function Windows11HeroSimulator({
       ...simRef.current.pet,
       x: nextX,
       y: nextY,
+      vx: 0,
+      vy: 0,
+      rotationDeg: 0,
       mode: 'grab',
     };
     setRenderPet({ ...simRef.current.pet });
@@ -341,21 +387,30 @@ export function Windows11HeroSimulator({
     }
     setRenderToy(newToy);
     showSpeech(
-      petProfileRef.current.locomotion === 'flyer' ? 'Sementinhas! ♪' : petProfileRef.current.defaultSpeech,
+      petProfileRef.current.locomotion === 'flyer'
+        ? petProfileRef.current.toyKind === 'flower'
+          ? 'Florzinha! ♪'
+          : 'Sementinhas! ♪'
+        : petProfileRef.current.defaultSpeech,
       1900
     );
   };
 
-  const activePose = resolveSimPose(
-    petProfile.locomotion,
-    renderPet.mode,
-    renderPet.animTime,
-    renderPet.y
-  );
-  const spriteSrc = petProfile.sprites[activePose];
+  const activePose = resolveSimPose(petProfile.locomotion, renderPet, activeFrameSet);
+  const spriteSrc = resolveDemoPetSpriteSrc(canonicalPetId, activePose, activeFrameSet);
+  const isAerial = petProfile.locomotion === 'flyer' && renderPet.y > 4;
+  const spriteTransform = [
+    renderPet.facingLeft ? 'scaleX(-1)' : '',
+    isAerial && Math.abs(renderPet.rotationDeg) > 0.25
+      ? `rotate(${renderPet.rotationDeg.toFixed(1)}deg)`
+      : '',
+  ]
+    .filter(Boolean)
+    .join(' ');
 
   const isWalkingOrFlying =
     renderPet.mode === 'walk' ||
+    renderPet.mode === 'run' ||
     renderPet.mode === 'fly' ||
     renderPet.mode === 'hop';
 
@@ -366,14 +421,15 @@ export function Windows11HeroSimulator({
         Experimente trocar o animal na tela! <span aria-hidden="true">👇</span>
       </p>
 
-      {/* 5-Animal Selector Bar */}
+      {/* Reference Pets Selector Grid (Mostarda, Lily, Cão, Joaninha, Abelha + espécies extras) */}
       <div
         role="tablist"
         aria-label="Escolher animal para testar no simulador"
-        className="bg-[#F4E8D4] border border-[#E7D8BE] rounded-2xl p-1.5 grid grid-cols-5 gap-1 mb-4 shadow-[0_2px_10px_rgba(90,70,54,0.06)]"
+        className="bg-[#F4E8D4] border border-[#E7D8BE] rounded-2xl p-1.5 grid grid-cols-4 gap-1 mb-4 shadow-[0_2px_10px_rgba(90,70,54,0.06)]"
       >
         {DEMO_PETS.map((pet) => {
-          const active = pet.id === selectedPetId;
+          const active = pet.id === canonicalPetId;
+          const iconUrl = resolveDemoPetIconSrc(pet.id, manifest);
           return (
             <button
               key={pet.id}
@@ -381,24 +437,26 @@ export function Windows11HeroSimulator({
               role="tab"
               aria-selected={active}
               onClick={() => onSelectPet(pet.id)}
-              className={`flex flex-col sm:flex-row items-center justify-center gap-1 sm:gap-1.5 px-1.5 py-2 rounded-xl text-left transition-all cursor-pointer ${
+              className={`flex items-center justify-center sm:justify-start gap-1.5 px-2 py-1.5 rounded-xl text-left transition-all cursor-pointer ${
                 active
-                  ? 'bg-[#FFFDF9] border border-[#E2CFAF] text-[#2A211C] shadow-[0_2px_8px_rgba(90,70,54,0.10)]'
-                  : 'border border-transparent text-[#5A4636] hover:bg-[#FFFDF9]/60'
+                  ? 'bg-[#FFFDF9] border border-[#E06D4D]/75 text-[#2A211C] shadow-[0_2px_8px_rgba(90,70,54,0.10)]'
+                  : 'border border-transparent text-[#5A4636] hover:bg-[#FFFDF9]/65'
               }`}
             >
               <img
-                src={pet.iconSrc}
+                src={iconUrl}
                 alt=""
                 aria-hidden="true"
-                className="pixel-art w-7 h-7 object-contain shrink-0"
+                className="pixel-art w-7 h-7 object-contain object-bottom shrink-0"
               />
-              <span className="leading-tight min-w-0 text-center sm:text-left">
-                <span className="block text-[11px] sm:text-xs font-bold truncate">
-                  {pet.speciesLabel}
+              <span className="leading-tight min-w-0">
+                <span className="block text-[11px] font-bold truncate">
+                  {pet.petName}
                 </span>
                 <span className="hidden sm:block text-[10px] text-[#7A6655] truncate">
-                  {pet.selectorSubtitle}
+                  {pet.speciesLabel === pet.petName
+                    ? pet.selectorSubtitle.replace(/[()]/g, '')
+                    : pet.speciesLabel}
                 </span>
               </span>
             </button>
@@ -412,20 +470,49 @@ export function Windows11HeroSimulator({
           <div
             ref={stageRef}
             data-testid="win11-hero-simulator"
-            data-active-pet={selectedPetId}
+            data-active-pet={canonicalPetId}
             data-pet-mode={renderPet.mode}
+            data-pet-pose={activePose}
             onPointerMove={handleStagePointerMove}
             onPointerUp={handleStagePointerUp}
             onPointerLeave={handleStagePointerUp}
-            className="relative aspect-[16/10] w-full rounded-[14px] overflow-hidden select-none bg-[#C7E0FB]"
+            className={`relative aspect-[16/10] w-full rounded-[14px] overflow-hidden select-none transition-colors duration-300 ${
+              darkDesktop ? 'bg-[#0D1117]' : 'bg-[#C7E0FB]'
+            }`}
           >
-            {/* Windows 11 Bloom Wallpaper */}
+            {/* Windows 11 Bloom Wallpaper (Light or Dark Theme Preview) */}
             <img
               src={WIN11_BLOOM_WALLPAPER_URL}
               alt="Papel de parede Windows 11 do simulador interativo"
               draggable={false}
-              className="absolute inset-0 w-full h-full object-cover pointer-events-none"
+              className={`absolute inset-0 w-full h-full object-cover pointer-events-none transition-all duration-300 ${
+                darkDesktop ? 'brightness-[0.34] saturate-125 contrast-110' : ''
+              }`}
             />
+
+            {/* Top-Left Light/Dark Theme Switcher to inspect clean sprite cutout */}
+            <button
+              type="button"
+              onClick={() => setDarkDesktop((v) => !v)}
+              aria-label={darkDesktop ? 'Mudar simulador para tema claro' : 'Mudar simulador para tema escuro'}
+              className={`absolute top-3 left-3 z-20 inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-[11px] font-semibold border backdrop-blur-md transition-all cursor-pointer shadow-xs whitespace-nowrap ${
+                darkDesktop
+                  ? 'bg-[#161B22]/85 border-white/15 text-[#F8FAFC] hover:bg-[#1E2530]'
+                  : 'bg-[#FFFDF9]/90 border-white/80 text-[#2A211C] hover:bg-[#FFFDF9]'
+              }`}
+            >
+              {darkDesktop ? (
+                <>
+                  <Sun className="w-3.5 h-3.5 text-[#FACC15]" />
+                  Tema Claro
+                </>
+              ) : (
+                <>
+                  <Moon className="w-3.5 h-3.5 text-[#475569]" />
+                  Tema Escuro
+                </>
+              )}
+            </button>
 
             {/* Floating Interactive Controls (Top-Right inside Screen) */}
             <div className="absolute top-3 right-3 z-20 flex flex-col gap-1.5">
@@ -510,7 +597,7 @@ export function Windows11HeroSimulator({
               </div>
             )}
 
-            {/* Animated Interactive 16-bit Pixel Pet */}
+            {/* Animated Interactive 16-bit HD Pixel Pet */}
             <button
               type="button"
               aria-label={`Fazer carinho ou arrastar ${petProfile.petName} (${petProfile.speciesLabel}) no simulador`}
@@ -526,7 +613,7 @@ export function Windows11HeroSimulator({
               }}
               style={{
                 left: `${renderPet.x}px`,
-                bottom: `${36 + renderPet.y}px`,
+                bottom: `${38 + renderPet.y}px`,
               }}
               className="absolute z-10 -translate-x-1/2 bg-transparent border-0 p-0 cursor-grab active:cursor-grabbing focus-visible:outline-2 focus-visible:outline-[#E06D4D] rounded-lg"
             >
@@ -537,54 +624,64 @@ export function Windows11HeroSimulator({
                 </span>
               )}
 
-              {/* Subtle Ground Contact Shadow */}
+              {/* Subtle Ground Contact Shadow (scales down softly as flyers climb) */}
               <span
                 style={{
-                  transform: `scale(${Math.max(0.42, 1 - renderPet.y / 210)})`,
-                  opacity: Math.max(0.14, 0.34 - renderPet.y / 320),
+                  transform: `translate(-50%, ${Math.round(renderPet.y)}px) scale(${Math.max(0.38, 1 - renderPet.y / 210)})`,
+                  opacity: Math.max(0.12, 0.32 - renderPet.y / 320),
                 }}
-                className="pointer-events-none absolute bottom-0.5 left-1/2 -translate-x-1/2 w-16 h-2.5 rounded-full bg-[#0F172A] blur-[2px]"
+                className="pointer-events-none absolute bottom-0 left-1/2 w-16 h-2 rounded-full bg-[#0F172A] blur-[2px]"
               />
 
               <img
                 src={spriteSrc}
-                alt={`${petProfile.petName} (${petProfile.speciesLabel}) em pixel art 16-bit`}
+                alt={`${petProfile.petName} (${petProfile.speciesLabel}) em pixel art 16-bit HD`}
                 draggable={false}
                 style={{
-                  transform: renderPet.facingLeft ? 'scaleX(-1)' : undefined,
+                  transform: spriteTransform || undefined,
                 }}
-                className="pixel-art w-[112px] h-[112px] sm:w-[126px] sm:h-[126px] object-contain block drop-shadow-[0_2px_4px_rgba(15,23,42,0.16)]"
+                className={`pixel-art w-[112px] h-[112px] sm:w-[126px] sm:h-[126px] object-contain block drop-shadow-[0_2px_4px_rgba(15,23,42,0.18)] ${
+                  isAerial ? 'object-center' : 'object-bottom'
+                }`}
               />
             </button>
 
-            {/* Realistic Translucent Light Windows 11 Taskbar */}
-            <div className="absolute inset-x-0 bottom-0 h-[38px] bg-[#E8F0FA]/88 backdrop-blur-md border-t border-white/75 px-3 flex items-center justify-between z-20">
+            {/* Realistic Translucent Windows 11 Taskbar (Light or Dark) */}
+            <div
+              className={`absolute inset-x-0 bottom-0 h-[38px] backdrop-blur-md border-t px-3 flex items-center justify-between z-20 transition-colors duration-300 ${
+                darkDesktop
+                  ? 'bg-[#1A1F29]/90 border-white/12 text-[#E2E8F0]'
+                  : 'bg-[#E8F0FA]/88 border-white/75 text-[#334155]'
+              }`}
+            >
               <div className="w-16 hidden sm:block" />
 
               {/* Centered Win11 Icons */}
               <div className="flex items-center gap-3 mx-auto">
-                {/* Windows 11 Logo */}
                 <span className="grid grid-cols-2 gap-[1.5px] w-4 h-4 p-0.5" aria-hidden="true">
                   <span className="bg-[#0078D4] rounded-[1px]" />
                   <span className="bg-[#00A4EF] rounded-[1px]" />
                   <span className="bg-[#0078D4] rounded-[1px]" />
                   <span className="bg-[#00A4EF] rounded-[1px]" />
                 </span>
-                {/* Search Icon */}
                 <span
                   aria-hidden="true"
-                  className="w-4 h-4 rounded-full border-2 border-[#475569] relative"
+                  className={`w-4 h-4 rounded-full border-2 relative ${
+                    darkDesktop ? 'border-[#CBD5E1]' : 'border-[#475569]'
+                  }`}
                 >
-                  <span className="absolute -right-1 -bottom-1 w-1.5 h-0.5 bg-[#475569] rotate-45 rounded-full" />
+                  <span
+                    className={`absolute -right-1 -bottom-1 w-1.5 h-0.5 rotate-45 rounded-full ${
+                      darkDesktop ? 'bg-[#CBD5E1]' : 'bg-[#475569]'
+                    }`}
+                  />
                 </span>
-                {/* File Explorer */}
                 <span
                   aria-hidden="true"
                   className="w-4 h-3.5 rounded-[3px] bg-[#F59E0B] border border-[#D97706] relative"
                 >
                   <span className="absolute -top-1 left-0.5 w-2 h-1 rounded-t-[2px] bg-[#FBBF24]" />
                 </span>
-                {/* Browser */}
                 <span
                   aria-hidden="true"
                   className="w-4 h-4 rounded-full bg-gradient-to-br from-[#38BDF8] via-[#2563EB] to-[#22C55E]"
@@ -592,12 +689,18 @@ export function Windows11HeroSimulator({
               </div>
 
               {/* System Tray */}
-              <div className="flex items-center gap-2 text-[10px] text-[#334155] font-medium tabular-nums">
-                <Wifi className="w-3 h-3 text-[#334155]" />
-                <Volume2 className="w-3 h-3 text-[#334155]" />
+              <div className="flex items-center gap-2 text-[10px] font-medium tabular-nums">
+                <Wifi className="w-3 h-3" />
+                <Volume2 className="w-3 h-3" />
                 <div className="leading-none text-right">
                   <div className="font-semibold">14:30</div>
-                  <div className="text-[8px] text-[#64748B] hidden sm:block">12/09/2025</div>
+                  <div
+                    className={`text-[8px] hidden sm:block ${
+                      darkDesktop ? 'text-[#94A3B8]' : 'text-[#64748B]'
+                    }`}
+                  >
+                    12/09/2025
+                  </div>
                 </div>
               </div>
             </div>
@@ -610,7 +713,7 @@ export function Windows11HeroSimulator({
 
       {/* Caption */}
       <p className="text-center text-xs sm:text-sm text-[#63564D] mt-3">
-        Mude o pet acima para ver cada bichinho em ação no simulador!
+        Troque o pet ou alterne entre tema claro e escuro para ver a caminhada completa e o voo em 60 FPS!
       </p>
     </div>
   );

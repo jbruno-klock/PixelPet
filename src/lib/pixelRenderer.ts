@@ -187,40 +187,51 @@ export function buildPetSpriteFrame(
   const bodyH = isStretch ? 5 : animalType === 'hamster' ? 7 : 6;
   const bodyX = isStretch ? 6 : 8;
 
-  // Tail (varies by animal)
-  const tailLift = isHiss || isHappy || isRun ? -3 : isWalk && stepNum % 2 === 0 ? -1 : 0;
+  // Tail with rhythmic walk/run sway
+  const walkPhase = (stepNum - 1) % 8;
+  const tailLift =
+    isHiss || isHappy
+      ? -3
+      : isRun
+        ? [-2, -3, -2, -1, -2, -3, -2, -1][walkPhase]
+        : isWalk
+          ? [0, -1, -1, 0, 0, -1, -1, 0][walkPhase]
+          : 0;
+  const tailSwayX = isWalk ? [-1, 0, 1, 0, -1, 0, 1, 0][walkPhase] : isRun ? -1 : 0;
   if (animalType === 'coelho' || animalType === 'hamster') {
-    g.rect(bodyX - 2, baseY + 2, 2, 2, palette.belly);
+    g.rect(bodyX - 2, baseY + 2 + (isWalk && stepNum % 2 === 0 ? -1 : 0), 2, 2, palette.belly);
   } else if (animalType === 'passaro') {
     g.rect(bodyX - 4, baseY + 2, 4, 2, palette.secondary);
-    g.rect(bodyX - 5, baseY + 1, 2, 1, palette.accent);
+    g.rect(bodyX - 5, baseY + 1 + tailLift, 2, 1, palette.accent);
   } else {
     g.rect(bodyX - 3, baseY + 1 + tailLift, 3, 2, palette.primary);
-    g.rect(bodyX - 4, baseY - 2 + tailLift, 2, 4, palette.secondary);
+    g.rect(bodyX - 4 + tailSwayX, baseY - 2 + tailLift, 2, 4, palette.secondary);
     if (palette.pattern === 'tuxedo') {
-      g.set(bodyX - 4, baseY - 2 + tailLift, palette.belly);
+      g.set(bodyX - 4 + tailSwayX, baseY - 2 + tailLift, palette.belly);
     }
   }
 
-  // Body
-  g.rect(bodyX, baseY, bodyLen, bodyH, palette.primary);
+  // Body (subtle hip sway on walk/run)
+  const hipOffset = isWalk ? [0, 0, -1, 0, 0, 0, -1, 0][walkPhase] : 0;
+  g.rect(bodyX, baseY + hipOffset, bodyLen, bodyH, palette.primary);
   // Belly / chest highlight
-  g.rect(bodyX + 2, baseY + bodyH - 2, Math.max(4, bodyLen - 4), 2, palette.belly);
+  g.rect(bodyX + 2, baseY + hipOffset + bodyH - 2, Math.max(4, bodyLen - 4), 2, palette.belly);
 
   // Coat markings
   if (palette.pattern === 'tabby') {
-    g.rect(bodyX + 2, baseY, 2, 3, palette.secondary);
-    g.rect(bodyX + 6, baseY, 2, 3, palette.secondary);
+    g.rect(bodyX + 2, baseY + hipOffset, 2, 3, palette.secondary);
+    g.rect(bodyX + 6, baseY + hipOffset, 2, 3, palette.secondary);
   } else if (palette.pattern === 'spotted' || palette.pattern === 'calico') {
-    g.rect(bodyX + 2, baseY + 1, 3, 2, palette.secondary);
-    g.rect(bodyX + 7, baseY + 2, 2, 2, palette.accent);
+    g.rect(bodyX + 2, baseY + hipOffset + 1, 3, 2, palette.secondary);
+    g.rect(bodyX + 7, baseY + hipOffset + 2, 2, 2, palette.accent);
   } else if (palette.pattern === 'tuxedo') {
-    g.rect(bodyX + bodyLen - 3, baseY + 2, 3, bodyH - 2, palette.belly);
+    g.rect(bodyX + bodyLen - 3, baseY + hipOffset + 2, 3, bodyH - 2, palette.belly);
   }
 
-  // Bird wing
+  // Bird wing (4-phase organic flap on run/jump)
   if (animalType === 'passaro') {
-    const wingY = isJump || isRun ? baseY - 1 : baseY + 1;
+    const wingBeat = isRun || isJump ? [-3, -1, 1, -1][(stepNum - 1) % 4] : isWalk ? (stepNum % 2 === 0 ? 0 : 1) : 1;
+    const wingY = baseY + wingBeat;
     g.rect(bodyX + 2, wingY, 5, 3, palette.secondary);
     g.rect(bodyX + 3, wingY + 1, 3, 1, palette.accent);
   }
@@ -278,26 +289,54 @@ export function buildPetSpriteFrame(
     g.set(headX + 7, headY + 4, palette.nose);
   }
 
-  // Legs with 8-frame walk/run synchronization
+  // Full 4-paw alternating diagonal articulation (BOTH hind legs + BOTH front legs move clearly!)
   const legY = baseY + bodyH;
-  const stride = isWalk
-    ? [0, 1, 2, 1, 0, -1, -2, -1][(stepNum - 1) % 8]
-    : isRun
-      ? [-2, -1, 1, 2, 3, 1, -1, -2][(stepNum - 1) % 8]
-      : 0;
+  const gaitIdx = (stepNum - 1) % 4;
+
+  // Diagonal pairs: (hindNear + frontFar) vs (hindFar + frontNear)
+  const walkHindNearX = [-2, 0, 2, 0][gaitIdx];
+  const walkHindNearLift = [0, -1, 0, 0][gaitIdx];
+  const walkHindFarX = [2, 0, -2, 0][gaitIdx];
+  const walkHindFarLift = [0, 0, 0, -1][gaitIdx];
+  const walkFrontNearX = [2, 0, -2, 0][gaitIdx];
+  const walkFrontNearLift = [0, 0, 0, -1][gaitIdx];
+  const walkFrontFarX = [-2, 0, 2, 0][gaitIdx];
+  const walkFrontFarLift = [0, -1, 0, 0][gaitIdx];
+
+  // Grounded gallop run cycle (all 4 paws push off & tuck dynamically)
+  const runHindNearX = [-3, 1, 2, -2][gaitIdx];
+  const runHindFarX = [-2, 2, 1, -3][gaitIdx];
+  const runFrontNearX = [3, -1, -2, 2][gaitIdx];
+  const runFrontFarX = [2, -2, -1, 3][gaitIdx];
+  const runLiftHind = [0, -1, 0, -1][gaitIdx];
+  const runLiftFront = [-1, 0, -1, 0][gaitIdx];
 
   if (isGrab || isFall) {
     // Dangling legs
     g.rect(bodyX + 1, legY, 2, 4, palette.primary);
     g.rect(bodyX + bodyLen - 3, legY, 2, 4, palette.primary);
   } else if (isJump) {
-    g.rect(bodyX, legY - 1, 2, 2, palette.belly);
-    g.rect(bodyX + bodyLen - 2, legY - 1, 2, 2, palette.belly);
+    g.rect(bodyX - 1, legY - 1, 2, 2, palette.belly);
+    g.rect(bodyX + bodyLen - 1, legY - 1, 2, 2, palette.belly);
+  } else if (isWalk) {
+    // Far legs drawn first (darker secondary tone)
+    g.rect(bodyX + 3 + walkHindFarX, legY + walkHindFarLift, 2, 3, palette.secondary);
+    g.rect(bodyX + bodyLen - 4 + walkFrontFarX, legY + walkFrontFarLift, 2, 3, palette.secondary);
+    // Near legs drawn on top (primary + belly paw tip)
+    g.rect(bodyX + 1 + walkHindNearX, legY + walkHindNearLift, 2, 3, palette.primary);
+    g.set(bodyX + 1 + walkHindNearX, legY + 2 + walkHindNearLift, palette.belly);
+    g.rect(bodyX + bodyLen - 2 + walkFrontNearX, legY + walkFrontNearLift, 2, 3, palette.primary);
+    g.set(bodyX + bodyLen - 1 + walkFrontNearX, legY + 2 + walkFrontNearLift, palette.belly);
+  } else if (isRun) {
+    g.rect(bodyX + 3 + runHindFarX, legY + runLiftHind, 2, 3, palette.secondary);
+    g.rect(bodyX + bodyLen - 4 + runFrontFarX, legY + runLiftFront, 2, 3, palette.secondary);
+    g.rect(bodyX + 1 + runHindNearX, legY + runLiftHind, 2, 3, palette.primary);
+    g.rect(bodyX + bodyLen - 2 + runFrontNearX, legY + runLiftFront, 2, 3, palette.belly);
   } else {
-    g.rect(bodyX + 1 + Math.round(stride * 0.5), legY, 2, 3, palette.secondary);
-    g.rect(bodyX + 4 - Math.round(stride * 0.5), legY, 2, 3, palette.primary);
-    g.rect(bodyX + bodyLen - 4 - Math.round(stride * 0.6), legY, 2, 3, palette.primary);
-    g.rect(bodyX + bodyLen - 2 + Math.round(stride * 0.6), legY, 2, 3, palette.belly);
+    g.rect(bodyX + 1, legY, 2, 3, palette.primary);
+    g.rect(bodyX + 3, legY, 2, 3, palette.secondary);
+    g.rect(bodyX + bodyLen - 4, legY, 2, 3, palette.secondary);
+    g.rect(bodyX + bodyLen - 2, legY, 2, 3, palette.belly);
   }
 
   // Accessories
