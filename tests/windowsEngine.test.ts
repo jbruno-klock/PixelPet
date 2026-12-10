@@ -1000,6 +1000,63 @@ test('Duo order with combined "Ab & Bc" splits cleanly into pet1 ("Ab") & pet2 (
   assert.ok(readme.includes('PixelPet-Ab-e-Bc-PP-2026-9995'));
 });
 
+test('Fluidity v9.4 upgrade: 60 FPS pre-scaled 1:1 blit, HideToy() anti-CS0108, dynamic RunFrames, CrouchCooldown + >=24px deadzone, anti-corner-trap, organic flyer glide, and calm sleep', () => {
+  const ps1 = buildWindowsEnginePs1();
+  const cs = extractEmbeddedCSharp(ps1);
+  const codeNoComments = cs.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\r\n]*/g, '');
+
+  // 1. 60 FPS Stopwatch dt + Format32bppPArgb pre-scaled 1:1 blit + HighSpeed compositing
+  assert.ok(cs.includes('loopTimer.Interval = 16;'));
+  assert.ok(cs.includes('if (dt > 0.05f) dt = 0.05f;'));
+  assert.ok(cs.includes('PixelFormat.Format32bppPArgb'));
+  assert.ok(cs.includes('g.CompositingQuality = CompositingQuality.HighSpeed;'));
+  assert.ok(cs.includes('g.DrawImageUnscaled(cachedSprite, ROT_PAD, OverlayMarginTop);'));
+  assert.ok(cs.includes('if (!contextMenuOpen && tickCount % 120 == 0)'));
+
+  // 2. HideToy() on BallForm and PreyForm (avoids CS0108 Deactivate/Hide hiding Form members)
+  const hideToyDecls = cs.match(/internal void HideToy\(\)/g) || [];
+  assert.equal(hideToyDecls.length, 2, 'Both BallForm and PreyForm must expose HideToy()');
+  assert.ok(cs.includes('ballForm.HideToy();'));
+  assert.ok(cs.includes('preyForm.HideToy();'));
+  assert.equal(/\bvoid\s+Deactivate\s*\(/.test(codeNoComments), false, 'Must never declare Deactivate() (CS0108)');
+
+  // 3. Dynamic RunFrames + distance-synced walk/run + CrouchCooldown + >=24px horizontal deadzone anti-jitter
+  for (const snippet of [
+    'private string[] RunFrames;',
+    'private string GetCurrentRunFrameKey()',
+    'private float CrouchCooldown = 0f;',
+    'private float targetFlipCooldown = 0f;',
+    'private void UpdateFacingWithDeadzone(float dx, float deadzonePx, float cooldownSec)',
+    'UpdateFacingWithDeadzone(dx, 28.0f, 0.22f);',
+    'UpdateFacingWithDeadzone(dx, 24.0f, 0.20f);',
+    'UpdateFacingWithDeadzone(Vx, 28.0f, 0.24f);',
+    'CrouchCooldown = 1.65f;',
+    'CrouchCooldown = 1.35f;',
+    'State = "curious";',
+    'if (Vx < 0f) Vx = 0f;',
+    'if (Vx > 0f) Vx = 0f;',
+  ]) {
+    assert.ok(cs.includes(snippet), `Missing fluidity C# snippet: ${snippet}`);
+  }
+
+  // 4. Anti-corner-trap for BallForm & PreyForm (always bounce/flee toward center near walls)
+  assert.ok(cs.includes('if (Vx < 140.0f) Vx = 140.0f;'));
+  assert.ok(cs.includes('if (Vx > -140.0f) Vx = -140.0f;'));
+  assert.ok(cs.includes('else if (nearLeftEdge && Vx < 0f && nearestDist < 220.0f)'));
+  assert.ok(cs.includes('else if (nearRightEdge && Vx > 0f && nearestDist < 220.0f)'));
+
+  // 5. Organic winged pet flight: gentler airborne glide + wing flap + smooth level landing
+  assert.ok(cs.includes('if (IsFlyer() && State != "jump" && State != "flip" && State != "spin_jump")'));
+  assert.ok(cs.includes('if (IsFlyer()) return GetCurrentRunFrameKey();'));
+  assert.ok(cs.includes('float nearFloorFactor = cursorNearFloor ? Math.Min(1.0f, Math.Max(0f, (floorY - Y) / 64.0f)) : 1.0f;'));
+
+  // 6. Calm & protected sleep: zero Vx/Vy/bob, strict sleep1 <-> sleep2, double-click wakes via stretch
+  assert.ok(cs.includes('if (State == "sleep") {\r\n                wakeToWalk = true;\r\n                State = "stretch";'));
+  assert.ok(cs.includes('map["sleep2"] = new string[] { "sleep1" };'));
+  assert.ok(cs.includes('if (sleepBreathTimer >= 0.85f)'));
+});
+
+
 
 
 
