@@ -5,6 +5,8 @@ import { PNG } from 'pngjs';
 import {
   MEGA_ISLAND_MAX_RATIO,
   TARGET_BOTTOM_Y,
+  TARGET_FRAME_HEIGHT,
+  TARGET_FRAME_WIDTH,
   assignIslandsToGridSlots,
   clearOuterBorderMargin,
   decodeImageRgba,
@@ -208,10 +210,10 @@ test('Fix 1B: Anti-mega-island lock splits a fused full-sheet island (>45% W/H) 
   const run1Img = decodeImageRgba(
     Buffer.from(run1.dataUrl.replace('data:image/png;base64,', ''), 'base64')
   );
-  const run1Box = extractOpaqueBoundingBox(run1Img.data, 220, 180)!;
+  const run1Box = extractOpaqueBoundingBox(run1Img.data, TARGET_FRAME_WIDTH, TARGET_FRAME_HEIGHT)!;
   const cx = Math.floor((run1Box.minX + run1Box.maxX) / 2);
   const cy = Math.floor((run1Box.minY + run1Box.maxY) / 2);
-  const pIdx = (cy * 220 + cx) << 2;
+  const pIdx = (cy * TARGET_FRAME_WIDTH + cx) << 2;
   // Reddish color of sprite 0 (210, 60, 60) -> R must clearly dominate B
   assert.ok(run1Img.data[pIdx] > 170 && run1Img.data[pIdx + 2] < 100);
 });
@@ -254,10 +256,10 @@ test('Fix 1C: Slot-anchored (row, col) mapping prevents missing pose from shifti
   const sleepImg = decodeImageRgba(
     Buffer.from(sleep1.dataUrl.replace('data:image/png;base64,', ''), 'base64')
   );
-  const sleepBox = extractOpaqueBoundingBox(sleepImg.data, 220, 180)!;
+  const sleepBox = extractOpaqueBoundingBox(sleepImg.data, TARGET_FRAME_WIDTH, TARGET_FRAME_HEIGHT)!;
   const scx = Math.floor((sleepBox.minX + sleepBox.maxX) / 2);
   const scy = Math.floor((sleepBox.minY + sleepBox.maxY) / 2);
-  const sIdx = (scy * 220 + scx) << 2;
+  const sIdx = (scy * TARGET_FRAME_WIDTH + scx) << 2;
   assert.deepEqual(
     [sleepImg.data[sIdx], sleepImg.data[sIdx + 1], sleepImg.data[sIdx + 2]],
     DISTINCT_COLORS[8]
@@ -356,11 +358,10 @@ test('Fix 2: Quadruped Sheet 2 prompt enforces grounded low gallop (3/4 grounded
   const runPoses = grid.poses.filter((p) => p.name.startsWith('run'));
   assert.equal(runPoses.length, 4);
 
-  assert.ok(runPoses[0].promptHint.includes('hind paws firmly planted on the ground line'));
-  assert.ok(runPoses[1].promptHint.includes('ONLY frame without ground contact'));
-  assert.ok(runPoses[1].promptHint.includes('STRICTLY FORBIDDEN to draw 3 consecutive airborne'));
-  assert.ok(runPoses[2].promptHint.includes('front paws landing firmly planted on the ground line'));
-  assert.ok(runPoses[3].promptHint.includes('touching the ground line'));
+  assert.ok(runPoses[0].promptHint.includes('run1 (push-off)') && runPoses[0].promptHint.includes('hind legs pushing hard off the ground'));
+  assert.ok(runPoses[1].promptHint.includes('run2 (low stretch)') && runPoses[1].promptHint.includes('NOT floating high up, NOT standing still'));
+  assert.ok(runPoses[2].promptHint.includes('run3 (front catch)') && runPoses[2].promptHint.includes('front paws landing/planting on the ground'));
+  assert.ok(runPoses[3].promptHint.includes('run4 (gathered)') && runPoses[3].promptHint.includes('NEVER sitting upright!'));
 
   const secondaryPrompt = buildAnchoredSheetPrompt({
     pet: { name: 'Rex', animalType: 'cachorro', personality: 'eletrico', accessories: [] },
@@ -369,17 +370,17 @@ test('Fix 2: Quadruped Sheet 2 prompt enforces grounded low gallop (3/4 grounded
     grid,
     speciesProfile: dogProfile,
   });
-  assert.ok(secondaryPrompt.includes('STRICT GROUNDED LOW GALLOP RULE'));
-  assert.ok(secondaryPrompt.includes('at least 3 of the 4 frames (run1, run3, run4) MUST have paws firmly planted'));
+  assert.ok(secondaryPrompt.includes('STRICT GROUNDED 4-PHASE GALLOP RULE'));
+  assert.ok(secondaryPrompt.includes('NEVER sitting upright!'));
 
-  // Hopper & flyer prompts remain untouched
+  // Flyer uses explicit 4-beat wing cycle & hopper uses grounded 4-phase bounding gallop
   const flyerProfile = buildDefaultSpeciesProfile('passaro');
   const flyerGrid = getSecondarySheetGrid('carinhoso', flyerProfile);
-  assert.ok(flyerGrid.poses[0].promptHint.includes('wings raised high'));
+  assert.ok(flyerGrid.poses[0].promptHint.includes('upstroke: solid opaque outlined wings spread wide upward'));
 
   const hopperProfile = buildDefaultSpeciesProfile('coelho');
   const hopperGrid = getSecondarySheetGrid('carinhoso', hopperProfile);
-  assert.ok(hopperGrid.poses[1].promptHint.includes('extended aerial gallop suspension'));
+  assert.ok(hopperGrid.poses[1].promptHint.includes('run2 (low stretch)'));
 
   // Cropper grounds quadruped run1..4 on TARGET_BOTTOM_Y - 1 instead of floating mid-canvas
   const sheet = makeSolidImage(600, 240, 0, 255, 0, 255);
@@ -400,7 +401,7 @@ test('Fix 2: Quadruped Sheet 2 prompt enforces grounded low gallop (3/4 grounded
     const decoded = decodeImageRgba(
       Buffer.from(sp.dataUrl.replace('data:image/png;base64,', ''), 'base64')
     );
-    const box = extractOpaqueBoundingBox(decoded.data, 220, 180)!;
+    const box = extractOpaqueBoundingBox(decoded.data, TARGET_FRAME_WIDTH, TARGET_FRAME_HEIGHT)!;
     assert.equal(box.maxY, TARGET_BOTTOM_Y - 1, `quadruped ${sp.name} must anchor to floor baseline`);
   }
 });

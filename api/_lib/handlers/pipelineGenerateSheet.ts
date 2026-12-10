@@ -15,6 +15,7 @@ import {
   assertOrderAuthorizedForPipeline,
   downloadOrderPhotosFromStorage,
 } from '../orderGuard.js';
+import { ensureNeutralAnchorJpeg } from '../spriteProcessor.js';
 import {
   buildAnchoredSheetPrompt,
   buildPrimarySheetPrompt,
@@ -243,29 +244,32 @@ export default async function pipelineGenerateSheetHandler(req: ApiRequest, res:
     > = [];
 
     // Sheet 1 uses customer-approved live preview as visual anchor when available
+    // Always pass through server-side neutral anchor guard so any raw #00FF00/#FF00FF bg is replaced by #E6E6E6
     if (hasValidPreviewAnchor && previewAnchorBase64) {
       const safePreviewMime =
         typeof previewAnchorMimeType === 'string' && ALLOWED_IMAGE_MIMES.has(previewAnchorMimeType)
           ? previewAnchorMimeType
           : 'image/png';
+      const sanitizedPreview = ensureNeutralAnchorJpeg(previewAnchorBase64, safePreviewMime);
       parts.push({
         inlineData: {
-          mimeType: safePreviewMime,
-          data: previewAnchorBase64,
+          mimeType: sanitizedPreview.mimeType,
+          data: sanitizedPreview.base64,
         },
       });
     }
 
-    // Sheet 2 and Sheet 3 always use Sheet 1 as visual anchor reference image
+    // Sheet 2 and Sheet 3 always use Sheet 1 as visual anchor reference image (composited on neutral #E6E6E6)
     if (isAnchoredSheet && anchorSheetBase64) {
       const safeAnchorMime =
         typeof anchorSheetMimeType === 'string' && ALLOWED_IMAGE_MIMES.has(anchorSheetMimeType)
           ? anchorSheetMimeType
           : 'image/jpeg';
+      const sanitizedAnchor = ensureNeutralAnchorJpeg(anchorSheetBase64, safeAnchorMime);
       parts.push({
         inlineData: {
-          mimeType: safeAnchorMime,
-          data: anchorSheetBase64,
+          mimeType: sanitizedAnchor.mimeType,
+          data: sanitizedAnchor.base64,
         },
       });
     }

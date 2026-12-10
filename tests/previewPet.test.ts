@@ -182,7 +182,7 @@ test('validateAndNormalizePreviewPayload rejects spoofed base64, oversized image
 
   const prompt = buildSinglePetPreviewPrompt(valid.data);
   assert.match(prompt, /idle1/);
-  assert.match(prompt, /#00FF00/);
+  assert.match(prompt, /#FF00FF/);
   assert.match(prompt, /16-bit/);
   assert.match(prompt, /mancha caramelo/);
 });
@@ -191,15 +191,15 @@ test('processSinglePreviewSprite crops single centered sprite with island detect
   const greenScreenPng = createSyntheticGreenScreenPetPng();
   const processed = await processSinglePreviewSprite(greenScreenPng, 'quadruped');
 
-  assert.equal(processed.width, 220);
-  assert.equal(processed.height, 180);
+  assert.equal(processed.width, 268);
+  assert.equal(processed.height, 198);
   assert.ok(processed.spriteDataUrl.startsWith('data:image/png;base64,'));
   assert.ok(processed.anchorBase64.length > 100);
 
   const decoded = await decodeImageRgba(Buffer.from(processed.anchorBase64, 'base64'));
 
-  assert.equal(decoded.width, 220);
-  assert.equal(decoded.height, 180);
+  assert.equal(decoded.width, 268);
+  assert.equal(decoded.height, 198);
 
   // Top-left corner must be completely transparent
   assert.equal(decoded.data[3], 0);
@@ -227,7 +227,7 @@ test('processSinglePreviewSprite crops single centered sprite with island detect
 
   assert.ok(opaqueCount > 500, `Expected visible pet pixels, got ${opaqueCount}`);
   assert.equal(pureGreenCount, 0, 'Pure chroma green pixels must be completely removed');
-  assert.ok(maxOpaqueY >= 170 && maxOpaqueY <= 178, `Expected bottom alignment near 176, got ${maxOpaqueY}`);
+  assert.ok(maxOpaqueY >= 188 && maxOpaqueY <= 196, `Expected bottom alignment near 194, got ${maxOpaqueY}`);
 });
 
 test('buildPrimarySheetPrompt injects approved preview visual anchor instructions when hasPreviewAnchor is true', () => {

@@ -299,7 +299,7 @@ INSTRUÇÕES OBRIGATÓRIAS:
    Cada item DEVE conter:
    - "id": "custom1", "custom2" ou "custom3"
    - "label": nome curto em português para o menu (ex.: "Cantar levantando a crista", "Entrar no casco", "Soltar bolhas girando", "Rolar no chão")
-   - "frame1Prompt" e "frame2Prompt": descrições visuais precisas em INGLÊS respeitando a anatomia real do animal para 2 quadros em pixel art 16-bit sobre fundo #00FF00 puro (sem texto/moldura/vidro).
+   - "frame1Prompt" e "frame2Prompt": descrições visuais precisas em INGLÊS respeitando a anatomia real do animal para 2 quadros em pixel art 16-bit sobre fundo #FF00FF puro (sem texto/moldura/vidro).
    - "motionType": escolha o mais adequado entre os 7 tipos:
      * "stationary" (parado alternando 2 quadros — cantar, entrar no casco, barriga para cima, dar patinha)
      * "roll" (rolando/deslizando na horizontal)

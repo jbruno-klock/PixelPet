@@ -140,8 +140,8 @@ export function buildPetRuntimeConfig(order: BackendOrderInput): WindowsPetRunti
 
   const hasHdSprites =
     Array.isArray(order.generatedSprites?.pet1) && order.generatedSprites.pet1.length > 0;
-  const frameW = hasHdSprites ? order.generatedSprites!.pet1![0].width || 220 : 128;
-  const frameH = hasHdSprites ? order.generatedSprites!.pet1![0].height || 180 : 96;
+  const frameW = hasHdSprites ? order.generatedSprites!.pet1![0].width || 268 : 128;
+  const frameH = hasHdSprites ? order.generatedSprites!.pet1![0].height || 198 : 96;
 
   return {
     version: '9.4-HD-Native-60FPS-UniversalSpecies',
@@ -3978,8 +3978,8 @@ ${speciesProfileInitCode}
             JavaScriptSerializer serializer = new JavaScriptSerializer();
             Dictionary<string, object> cfg = serializer.Deserialize<Dictionary<string, object>>(File.ReadAllText(configPath));
 
-            int canvasW = 220;
-            int canvasH = 180;
+            int canvasW = 268;
+            int canvasH = 198;
             if (cfg.ContainsKey("canvasSize") && cfg["canvasSize"] is Dictionary<string, object>) {
                 Dictionary<string, object> cs = (Dictionary<string, object>)cfg["canvasSize"];
                 if (cs.ContainsKey("width")) canvasW = Convert.ToInt32(cs["width"]);
@@ -4775,7 +4775,7 @@ def remove_dark_wallpaper_halo(rgba: np.ndarray) -> np.ndarray:
     return rgba
 
 
-def align_bottom_canvas(img: Image.Image, canvas_w=220, canvas_h=180) -> Image.Image:
+def align_bottom_canvas(img: Image.Image, canvas_w=268, canvas_h=198) -> Image.Image:
     bbox = img.getbbox()
     if not bbox:
         return Image.new("RGBA", (canvas_w, canvas_h), (0, 0, 0, 0))

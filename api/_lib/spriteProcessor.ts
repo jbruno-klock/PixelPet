@@ -7,13 +7,15 @@ import type {
   SpriteSheetKind,
 } from './types.js';
 
-export const TARGET_FRAME_WIDTH = 220;
-export const TARGET_FRAME_HEIGHT = 180;
-export const TARGET_BOTTOM_Y = 176;
-export const MIN_SPRITE_FILL_WIDTH = 160;
-export const MAX_SPRITE_FILL_WIDTH = 188;
-export const MAX_SPRITE_FILL_HEIGHT = 152;
+export const TARGET_FRAME_WIDTH = 268;
+export const TARGET_FRAME_HEIGHT = 198;
+export const TARGET_BOTTOM_Y = TARGET_FRAME_HEIGHT - 2; // 196px (bottom_y = canvasHeight - 2)
+export const MIN_SPRITE_FILL_WIDTH = 192;
+export const MAX_SPRITE_FILL_WIDTH = 228;
+export const MAX_SPRITE_FILL_HEIGHT = 172;
 export const DEFAULT_ISLAND_DILATION_PX = 5;
+export const MAX_ISLAND_CELL_MULTIPLIER = 1.45;
+export const MIN_VALID_SPRITE_PIXELS = 22;
 
 export interface RgbaImage {
   width: number;
@@ -192,20 +194,55 @@ export function detectCellBackground(img: RgbaImage): DetectedBackground {
 }
 
 /**
- * Strict vivid chroma green predicate:
- * Only bright, saturated chroma green passes — dark, black, charcoal, or brown fur (g <= 115)
- * is NEVER classified as background even if G is slightly higher than R or B.
+ * Wing & light-neutral protection guard (Rule 2):
+ * Crisp white, light gray, dark neutral shading (spread < 45), and pale sky-blue/cyan wing pixels
+ * (B > G and non-magenta R <= G + 15) must NEVER be classified as chroma background or erased as pockets.
  */
-export function isChromaGreen(r: number, g: number, b: number): boolean {
-  return g > 115 && g - r > 42 && g - b > 42;
+export function isProtectedWingPixel(r: number, g: number, b: number): boolean {
+  const maxC = r > g ? (r > b ? r : b) : g > b ? g : b;
+  const minC = r < g ? (r < b ? r : b) : g < b ? g : b;
+  const spread = maxC - minC;
+  if (spread < 45) return true;
+  if (b > g && r <= g + 15) return true;
+  return false;
 }
 
 /**
- * Even stricter predicate for closed interior pockets (e.g. gaps between crossed legs):
- * Verified against the pocket's median RGB so dark/gray/brown/cream body shading is NEVER punched out.
+ * Strict vivid chroma green predicate (Rule 2):
+ * Only bright, saturated chroma green passes (G > 115 && G - max(R, B) > 42, spread >= 45).
+ * Dark/black/charcoal/brown fur and white/light-gray/sky-blue wings are NEVER classified as background.
+ */
+export function isChromaGreen(r: number, g: number, b: number): boolean {
+  if (isProtectedWingPixel(r, g, b)) return false;
+  return g > 115 && g - Math.max(r, b) > 42;
+}
+
+/**
+ * Even stricter predicate for closed interior green pockets (e.g. gaps between crossed legs):
+ * Verified against the pocket's median RGB so dark/gray/brown/cream body shading and white/sky-blue wings are NEVER punched out.
  */
 export function isInteriorChromaGreenPocket(medR: number, medG: number, medB: number): boolean {
-  return medG > 125 && medG - medR > 45 && medG - medB > 45;
+  if (isProtectedWingPixel(medR, medG, medB)) return false;
+  return medG > 125 && medG - Math.max(medR, medB) > 45;
+}
+
+/**
+ * Strict vivid chroma magenta (#FF00FF) predicate (Rule 2):
+ * Only bright, saturated pure magenta passes (R > 120 && B > 120 && min(R, B) - G > 45).
+ * Dark/black/brown fur, pastel pink noses/ears/tongues, and crisp white or pale sky-blue wings are NEVER classified as background.
+ */
+export function isChromaMagenta(r: number, g: number, b: number): boolean {
+  if (isProtectedWingPixel(r, g, b)) return false;
+  return r > 120 && b > 120 && Math.min(r, b) - g > 45;
+}
+
+/**
+ * Even stricter predicate for closed interior magenta pockets (e.g. gaps between crossed legs or wings):
+ * Verified against the pocket's median RGB so pastel pink/purple accents, white/sky-blue wings, or dark fur are NEVER punched out.
+ */
+export function isInteriorChromaMagentaPocket(medR: number, medG: number, medB: number): boolean {
+  if (isProtectedWingPixel(medR, medG, medB)) return false;
+  return medR > 125 && medB > 125 && Math.min(medR, medB) - medG > 48;
 }
 
 function isBackgroundMatch(
@@ -228,7 +265,8 @@ function isBackgroundMatch(
   if (bg.mode === 'green') {
     if (strict) {
       if (isNaturallyGreen) {
-        return g >= 180 && g - r >= 85 && g - b >= 85;
+        if (isProtectedWingPixel(r, g, b)) return false;
+        return g >= 180 && g - Math.max(r, b) >= 85;
       }
       return isInteriorChromaGreenPocket(r, g, b);
     }
@@ -236,13 +274,10 @@ function isBackgroundMatch(
   }
 
   if (bg.mode === 'magenta') {
-    const magentaExcess = Math.min(r, b) - g;
     if (strict) {
-      return (
-        (r >= 145 && b >= 145 && magentaExcess >= 58) || (maxDiff <= 36 && magentaExcess >= 35)
-      );
+      return isInteriorChromaMagentaPocket(r, g, b);
     }
-    return (r >= 118 && b >= 118 && magentaExcess >= 36) || maxDiff <= 48 || euclidSq <= 4200;
+    return isChromaMagenta(r, g, b);
   }
 
   if (strict) {
@@ -663,6 +698,92 @@ function splitOversizedIslandByValley(
   }
 }
 
+export interface ValleyGridSeams {
+  xSeams: number[];
+  ySeams: number[];
+}
+
+/**
+ * Rule 1 — Valley projection seam finder:
+ * Computes horizontal & vertical foreground density profiles across the full sheet and locates the
+ * deepest empty background valleys between columns and rows (searching ±28% around each expected
+ * boundary, with smooth fallback to the nominal grid seam if a valley is tight).
+ */
+export function findValleyGridSeams(
+  fgMask: Uint8Array,
+  width: number,
+  height: number,
+  cols: number,
+  rows: number
+): ValleyGridSeams {
+  const safeCols = Math.max(1, cols);
+  const safeRows = Math.max(1, rows);
+  const cellW = width / safeCols;
+  const cellH = height / safeRows;
+
+  const colCounts = new Int32Array(width);
+  const rowCounts = new Int32Array(height);
+  for (let y = 0; y < height; y++) {
+    const rowOff = y * width;
+    let rSum = 0;
+    for (let x = 0; x < width; x++) {
+      if (fgMask[rowOff + x]) {
+        colCounts[x]++;
+        rSum++;
+      }
+    }
+    rowCounts[y] = rSum;
+  }
+
+  const xSeams: number[] = [0];
+  if (safeCols > 1) {
+    const bandX = Math.max(6, Math.floor(cellW * 0.28));
+    for (let c = 1; c < safeCols; c++) {
+      const nomX = Math.round(c * cellW);
+      const startX = Math.max(xSeams[xSeams.length - 1] + 12, nomX - bandX);
+      const endX = Math.min(width - 12, nomX + bandX);
+      let bestX = nomX;
+      let bestScore = Number.POSITIVE_INFINITY;
+      for (let x = startX; x <= endX; x++) {
+        const density =
+          (colCounts[x - 1] ?? colCounts[x]) + colCounts[x] * 2 + (colCounts[x + 1] ?? colCounts[x]);
+        const bias = (Math.abs(x - nomX) / Math.max(1, bandX)) * 0.6;
+        if (density + bias < bestScore) {
+          bestScore = density + bias;
+          bestX = x;
+        }
+      }
+      xSeams.push(bestX);
+    }
+  }
+  xSeams.push(width);
+
+  const ySeams: number[] = [0];
+  if (safeRows > 1) {
+    const bandY = Math.max(6, Math.floor(cellH * 0.28));
+    for (let r = 1; r < safeRows; r++) {
+      const nomY = Math.round(r * cellH);
+      const startY = Math.max(ySeams[ySeams.length - 1] + 12, nomY - bandY);
+      const endY = Math.min(height - 12, nomY + bandY);
+      let bestY = nomY;
+      let bestScore = Number.POSITIVE_INFINITY;
+      for (let y = startY; y <= endY; y++) {
+        const density =
+          (rowCounts[y - 1] ?? rowCounts[y]) + rowCounts[y] * 2 + (rowCounts[y + 1] ?? rowCounts[y]);
+        const bias = (Math.abs(y - nomY) / Math.max(1, bandY)) * 0.6;
+        if (density + bias < bestScore) {
+          bestScore = density + bias;
+          bestY = y;
+        }
+      }
+      ySeams.push(bestY);
+    }
+  }
+  ySeams.push(height);
+
+  return { xSeams, ySeams };
+}
+
 /**
  * Hard anti-mega-island fallback: splits an oversized island (e.g., whole sheet fused together)
  * along lowest-density projection seams near the expected cols x rows cell boundaries.
@@ -1024,7 +1145,7 @@ export function detectSpriteIslands(params: {
   const mainIslands = nonDust.filter((isl) => isl.fgPixels >= mainThreshold);
   const fragments = nonDust.filter((isl) => isl.fgPixels < mainThreshold);
 
-  const mergeMaxDist = Math.max(14, Math.min(48, Math.round(avgDim * 0.22)));
+  const mergeMaxDist = Math.max(18, Math.min(54, Math.round(avgDim * 0.28)));
   const leftoverFragments: DetectedIsland[] = [];
 
   for (const frag of fragments) {
@@ -1056,8 +1177,8 @@ export function detectSpriteIslands(params: {
     }
   }
 
-  // Step C: Discard tiny noise islands smaller than 2% of average sprite area
-  const minFgArea = Math.max(12, avgFgArea * 0.02);
+  // Step C: Discard tiny noise islands smaller than 2% of average sprite area (or < 22px)
+  const minFgArea = Math.max(MIN_VALID_SPRITE_PIXELS, avgFgArea * 0.02);
   const minBboxArea = Math.max(25, avgBboxArea * 0.02);
   let islands = [...mainIslands, ...leftoverFragments].filter(
     (isl) => isl.fgPixels >= minFgArea && isl.bboxArea >= minBboxArea
@@ -1067,10 +1188,19 @@ export function detectSpriteIslands(params: {
     islands = [sortedByArea[0]];
   }
 
-  // Step D0: Anti-mega-island lock — NEVER accept a fused multi-sprite island (> 45% of sheet W or H) as 1 sprite
+  // Step D0 (Rule 1): Strict anti-mega-island + 1.45x cell cap lock
+  // NEVER allow any single island to exceed 1.45x expected cell W/H or 45% of sheet W/H!
   let splitCount = 0;
-  const maxAllowedW = safeCols > 1 ? width * MEGA_ISLAND_MAX_RATIO : Number.POSITIVE_INFINITY;
-  const maxAllowedH = safeRows > 1 ? height * MEGA_ISLAND_MAX_RATIO : Number.POSITIVE_INFINITY;
+  const nominalCellW = safeCols > 1 ? width / safeCols : Number.POSITIVE_INFINITY;
+  const nominalCellH = safeRows > 1 ? height / safeRows : Number.POSITIVE_INFINITY;
+  const maxAllowedW =
+    safeCols > 1
+      ? Math.min(width * MEGA_ISLAND_MAX_RATIO, nominalCellW * MAX_ISLAND_CELL_MULTIPLIER)
+      : Number.POSITIVE_INFINITY;
+  const maxAllowedH =
+    safeRows > 1
+      ? Math.min(height * MEGA_ISLAND_MAX_RATIO, nominalCellH * MAX_ISLAND_CELL_MULTIPLIER)
+      : Number.POSITIVE_INFINITY;
   const isMegaIsland = (isl: DetectedIsland): boolean =>
     isl.width > maxAllowedW || isl.height > maxAllowedH;
 
@@ -1118,7 +1248,7 @@ export function detectSpriteIslands(params: {
       }
     }
 
-    // Final guarantee: if any mega-island still survived valley splitting, subdivide strictly by grid cells
+    // Final guarantee: if any oversized island still survived valley splitting, subdivide strictly by grid cells
     for (let i = islands.length - 1; i >= 0; i--) {
       if (isMegaIsland(islands[i])) {
         const gridSubs = splitMegaIslandByGridCells(
@@ -1141,8 +1271,6 @@ export function detectSpriteIslands(params: {
 
   // Step D: Fallback valley-split for touching/merged double-islands (width > 1.7x or height > 1.7x reference)
   const maxSplitIterations = Math.max(8, expectedCount * 2);
-  const nominalCellW = safeCols > 1 ? width / safeCols : Number.POSITIVE_INFINITY;
-  const nominalCellH = safeRows > 1 ? height / safeRows : Number.POSITIVE_INFINITY;
 
   for (let iter = 0; iter < maxSplitIterations; iter++) {
     if (islands.length === 0) break;
@@ -1374,6 +1502,11 @@ export function removeChromaBackgroundAndPockets(
         pocketConfirmed = isNaturallyGreen
           ? medG >= 180 && medG - medR >= 85 && medG - medB >= 85
           : isInteriorChromaGreenPocket(medR, medG, medB);
+      } else if (bg.mode === 'magenta') {
+        const medR = median(rVals);
+        const medG = median(gVals);
+        const medB = median(bVals);
+        pocketConfirmed = isInteriorChromaMagentaPocket(medR, medG, medB);
       }
       if (pocketConfirmed) {
         for (let i = 0; i < compLen; i++) {
@@ -1460,23 +1593,30 @@ export function applyAntiHaloAndCleanAlpha(
         continue;
       }
 
-      const maxC = Math.max(r, g, b);
-      const minC = Math.min(r, g, b);
-      const sat = maxC - minC;
       const lum = 0.299 * r + 0.587 * g + 0.114 * b;
 
-      if (bg.mode === 'green' && g > 95 && g > r + 18 && g > b + 18) {
-        toErase[p] = 1;
-        continue;
-      }
-      if (bg.mode === 'magenta' && Math.min(r, b) - g >= 16) {
-        toErase[p] = 1;
-        continue;
-      }
-
-      // Preserve light-blue / cyan translucent wing rims while removing neutral white/gray JPEG halos
-      if (lum > 180 && sat < 36 && b - r < 20) {
-        toErase[p] = 1;
+      // Rule 5: Erase ONLY 1px border pixels showing actual chroma contamination (green or magenta fringe)
+      // NEVER bite crisp 1px dark outlines or pure white / pale sky-blue wings!
+      if (bg.mode === 'green') {
+        if (g > 95 && g - Math.max(r, b) > 18) {
+          toErase[p] = 1;
+          continue;
+        }
+        // Light greenish JPEG halo adjacent to transparency (strictly requires G > max(R, B) + 2; preserves pure white & sky-blue wings!)
+        if (lum > 180 && g > Math.max(r, b) + 2 && b <= g) {
+          toErase[p] = 1;
+          continue;
+        }
+      } else if (bg.mode === 'magenta') {
+        if (r > 110 && b > 110 && Math.min(r, b) - g > 24) {
+          toErase[p] = 1;
+          continue;
+        }
+        // Pale magenta-tinted JPEG halo adjacent to transparency (strictly requires BOTH R & B > G + 8; preserves pure white & sky-blue wings!)
+        if (lum > 180 && Math.min(r, b) > g + 8) {
+          toErase[p] = 1;
+          continue;
+        }
       }
     }
   }
@@ -1491,8 +1631,8 @@ export function applyAntiHaloAndCleanAlpha(
     }
   }
 
-  // Pass 3: Targeted chroma despill on the newly exposed 1px outer outline (only when g > r + 10 && g > b + 10)
-  // and strict RGBA(0,0,0,0) zeroing on every transparent pixel
+  // Pass 3: Targeted chroma despill on the newly exposed 1px outer outline (preserving white/blue wings & dark outlines)
+  // and strict RGBA(0,0,0,0) zeroing on every transparent pixel (premultiplied clean alpha)
   for (let y = 0; y < height; y++) {
     for (let x = 0; x < width; x++) {
       const p = y * width + x;
@@ -1519,7 +1659,7 @@ export function applyAntiHaloAndCleanAlpha(
         const b = out[idx + 2];
         if (bg.mode === 'green' && g > r + 10 && g > b + 10) {
           out[idx + 1] = Math.max(r, b);
-        } else if (bg.mode === 'magenta' && Math.min(r, b) > g) {
+        } else if (bg.mode === 'magenta' && Math.min(r, b) > g + 12) {
           const cap = Math.round((Math.max(r, b) + g) / 2);
           out[idx] = Math.min(r, cap);
           out[idx + 2] = Math.min(b, cap);
@@ -1533,13 +1673,17 @@ export function applyAntiHaloAndCleanAlpha(
 }
 
 /**
- * Removes tiny disconnected noise speckles from an isolated sprite crop.
+ * Rule 4 — Wing & detail-preserving noise cleanup:
+ * Discards ONLY tiny disconnected dust specks (< 22px by default) OR foreign neighbor-sprite
+ * intrusions touching the outer cell border far from the main silhouette.
+ * NEVER applies blind keep_largest_only, so detached bee/insect/bird wings (>= 22px), antennae,
+ * and happy1 sparkles near the main body are 100% preserved!
  */
 export function removeStraySpeckles(
   rgba: Uint8Array,
   width: number,
   height: number,
-  minComponentPixels = 10
+  minComponentPixels = MIN_VALID_SPRITE_PIXELS
 ): Uint8Array {
   const out = new Uint8Array(rgba);
   const total = width * height;
@@ -1547,8 +1691,18 @@ export function removeStraySpeckles(
   const queue = new Int32Array(total);
   const compPixels = new Int32Array(total);
 
-  let largestSize = 0;
-  const components: Array<{ pixels: Int32Array; size: number }> = [];
+  interface ComponentInfo {
+    pixels: Int32Array;
+    size: number;
+    minX: number;
+    minY: number;
+    maxX: number;
+    maxY: number;
+    touchesOuterEdge: boolean;
+  }
+
+  let mainComp: ComponentInfo | null = null;
+  const components: ComponentInfo[] = [];
 
   for (let p = 0; p < total; p++) {
     if (visited[p] || out[(p << 2) + 3] === 0) continue;
@@ -1556,6 +1710,12 @@ export function removeStraySpeckles(
     let head = 0;
     let tail = 0;
     let len = 0;
+    let minX = width;
+    let minY = height;
+    let maxX = -1;
+    let maxY = -1;
+    let touchesOuterEdge = false;
+
     visited[p] = 1;
     queue[tail++] = p;
 
@@ -1564,6 +1724,14 @@ export function removeStraySpeckles(
       compPixels[len++] = cur;
       const cx = cur % width;
       const cy = (cur - cx) / width;
+
+      if (cx < minX) minX = cx;
+      if (cy < minY) minY = cy;
+      if (cx > maxX) maxX = cx;
+      if (cy > maxY) maxY = cy;
+      if (cx === 0 || cx === width - 1 || cy === 0 || cy === height - 1) {
+        touchesOuterEdge = true;
+      }
 
       for (let dy = -1; dy <= 1; dy++) {
         const ny = cy + dy;
@@ -1581,13 +1749,49 @@ export function removeStraySpeckles(
       }
     }
 
-    if (len > largestSize) largestSize = len;
-    components.push({ pixels: compPixels.slice(0, len), size: len });
+    const comp: ComponentInfo = {
+      pixels: compPixels.slice(0, len),
+      size: len,
+      minX,
+      minY,
+      maxX,
+      maxY,
+      touchesOuterEdge,
+    };
+    if (!mainComp || comp.size > mainComp.size) {
+      mainComp = comp;
+    }
+    components.push(comp);
   }
 
-  const threshold = Math.max(minComponentPixels, Math.floor(largestSize * 0.006));
+  if (!mainComp) return out;
+  const mainBox: BoundingBox = {
+    minX: mainComp.minX,
+    minY: mainComp.minY,
+    maxX: mainComp.maxX,
+    maxY: mainComp.maxY,
+    width: mainComp.maxX - mainComp.minX + 1,
+    height: mainComp.maxY - mainComp.minY + 1,
+  };
+
   for (const comp of components) {
-    if (comp.size < threshold && comp.size < largestSize) {
+    if (comp === mainComp) continue;
+    const isTinyDust = comp.size < minComponentPixels;
+    const distToMain = bboxEdgeDistance(
+      {
+        minX: comp.minX,
+        minY: comp.minY,
+        maxX: comp.maxX,
+        maxY: comp.maxY,
+        width: comp.maxX - comp.minX + 1,
+        height: comp.maxY - comp.minY + 1,
+      },
+      mainBox
+    );
+    const isNeighborEdgeIntrusion =
+      comp.touchesOuterEdge && distToMain > 6 && comp.size < mainComp.size * 0.35;
+
+    if (isTinyDust || isNeighborEdgeIntrusion) {
       for (let i = 0; i < comp.size; i++) {
         const idx = comp.pixels[i] << 2;
         out[idx] = 0;
@@ -1755,7 +1959,67 @@ export function extractOpaqueBoundingBox(
 
 export function isAerialPoseName(poseName: string): boolean {
   const normalized = poseName.trim().toLowerCase();
-  return /^run[1-4]$/.test(normalized) || /^fall[1-2]$/.test(normalized) || normalized === 'grab';
+  return (
+    /^(run|fly)[1-4]$/.test(normalized) ||
+    /^fall[1-2]$/.test(normalized) ||
+    normalized === 'grab'
+  );
+}
+
+/**
+ * Rule 6 — Anti-corruption same-family fallback resolver:
+ * - Missing/corrupted walk1..walk4 -> falls back ONLY to another valid walk1..walk4 (NEVER idle1/sit)
+ * - Missing/corrupted run1..run4   -> falls back ONLY to another valid run1..run4 or walk1..walk4 (NEVER idle/sit)
+ * - Missing/corrupted sleep2       -> falls back ONLY to sleep1 (NEVER idle/sit)
+ * - Other unrelated poses          -> returns null (never silently swaps wrong poses)
+ */
+export function resolveSafePoseFallback(
+  missingPoseName: string,
+  validPoseNames: Iterable<string>
+): string | null {
+  const validSet = new Set(Array.from(validPoseNames));
+  const norm = missingPoseName.trim().toLowerCase();
+
+  const pickNearest = (prefix: 'walk' | 'run', targetIdx: number): string | null => {
+    let bestName: string | null = null;
+    let bestDist = Number.POSITIVE_INFINITY;
+    for (let i = 1; i <= 4; i++) {
+      const candidate = `${prefix}${i}`;
+      if (!validSet.has(candidate)) continue;
+      const dist = Math.abs(i - targetIdx);
+      if (dist < bestDist) {
+        bestDist = dist;
+        bestName = candidate;
+      }
+    }
+    return bestName;
+  };
+
+  const walkMatch = /^walk([1-4])$/.exec(norm);
+  if (walkMatch) {
+    return pickNearest('walk', Number(walkMatch[1]));
+  }
+
+  const runMatch = /^run([1-4])$/.exec(norm);
+  if (runMatch) {
+    const idx = Number(runMatch[1]);
+    return pickNearest('run', idx) ?? pickNearest('walk', idx);
+  }
+
+  if (norm === 'sleep2') {
+    return validSet.has('sleep1') ? 'sleep1' : null;
+  }
+
+  return null;
+}
+
+function countOpaquePixels(rgba: Uint8Array, width: number, height: number): number {
+  let count = 0;
+  const total = width * height;
+  for (let p = 0; p < total; p++) {
+    if (rgba[(p << 2) + 3] > 0) count++;
+  }
+  return count;
 }
 
 /**
@@ -1798,8 +2062,8 @@ export function alignAndScaleFrame(params: {
     // True vertical centering for aerial poses (run1..4, fall1..2, grab) so wings/tail rotate symmetrically
     offsetY = Math.max(4, Math.min(targetHeight - dstH - 4, Math.round((targetHeight - dstH) / 2)));
   } else if (alignmentMode === 'center_base') {
-    // Center-base anchor for aquatic sheets so idle, swim, and custom tricks never jump abruptly
-    const anchorCenterY = Math.round(bottomY * 0.6);
+    // Center-base anchor for aquatic sheets so idle, swim, and custom tricks float cleanly with balanced vertical margins
+    const anchorCenterY = Math.round(targetHeight * 0.52);
     const centeredY = Math.round(anchorCenterY - dstH / 2);
     offsetY = Math.max(6, Math.min(bottomY - dstH, centeredY));
   }
@@ -1891,7 +2155,7 @@ export function computeMedianSheetScale(
   return Math.min(desiredW / medW, desiredH / medH);
 }
 
-export const NEUTRAL_ANCHOR_BG: RgbColor = { r: 239, g: 239, b: 239 }; // #EFEFEF
+export const NEUTRAL_ANCHOR_BG: RgbColor = { r: 230, g: 230, b: 230 }; // #E6E6E6
 
 export interface SheetColorStats {
   meanR: number;
@@ -2334,25 +2598,40 @@ export function sliceAndProcessSpriteSheet(params: {
 } {
   const targetWidth = params.targetWidth ?? TARGET_FRAME_WIDTH;
   const targetHeight = params.targetHeight ?? TARGET_FRAME_HEIGHT;
-  const bottomY = params.bottomY ?? TARGET_BOTTOM_Y;
+  const bottomY = params.bottomY ?? Math.max(8, targetHeight - 2);
   const alignmentMode = params.alignmentMode ?? 'bottom';
   const isNaturallyGreen = Boolean(params.isNaturallyGreen);
-  const shouldDespill = !isNaturallyGreen;
 
   const fullSheet = decodeImageRgba(params.imageBuffer);
   const sheetBg = detectCellBackground(fullSheet);
+  const shouldDespill = !isNaturallyGreen && sheetBg.mode === 'green';
 
   // 1. Remove exterior chroma background across the ENTIRE sheet (with 4px outer border cleanup)
   const { rgba: sheetRgba, fgMask } = removeGlobalSheetChroma(fullSheet, sheetBg, isNaturallyGreen);
 
-  // 2. Detect whole sprite islands via connected components (+ anti-mega-island lock & valley split)
+  // 1b. Rule 1 — Locate horizontal & vertical empty background valleys between rows & columns
+  const safeCols = Math.max(1, params.cols);
+  const safeRows = Math.max(1, params.rows);
+  const valleySeams = findValleyGridSeams(
+    fgMask,
+    fullSheet.width,
+    fullSheet.height,
+    safeCols,
+    safeRows
+  );
+  const maxCellBoundW =
+    safeCols > 1 ? (fullSheet.width / safeCols) * MAX_ISLAND_CELL_MULTIPLIER : Number.POSITIVE_INFINITY;
+  const maxCellBoundH =
+    safeRows > 1 ? (fullSheet.height / safeRows) * MAX_ISLAND_CELL_MULTIPLIER : Number.POSITIVE_INFINITY;
+
+  // 2. Detect whole sprite islands via connected components (+ 1.45x cell cap & valley split)
   const { islands, compMap, splitCount } = detectSpriteIslands({
     fgMask,
     width: fullSheet.width,
     height: fullSheet.height,
     expectedCount: params.poseNames.length,
-    cols: params.cols,
-    rows: params.rows,
+    cols: safeCols,
+    rows: safeRows,
     dilationRadius: params.dilationRadius,
   });
 
@@ -2361,23 +2640,49 @@ export function sliceAndProcessSpriteSheet(params: {
   const slotAssignments = assignIslandsToGridSlots({
     islands,
     poseNames: params.poseNames,
-    cols: params.cols,
-    rows: params.rows,
+    cols: safeCols,
+    rows: safeRows,
     sheetWidth: fullSheet.width,
     sheetHeight: fullSheet.height,
   });
 
-  // 3. Extract each isolated island, remove interior chroma pockets, apply 1px anti-halo cleanup & green despill
+  // 3. Extract each isolated island (clamping to valley cell window if oversized), remove interior chroma pockets,
+  //    apply clean 1px anti-halo, wing-preserving speckle cleanup, micro-hole restoration & optional green despill
   const cleanedIslands: Array<{
     name: string;
     rgba: Uint8Array;
     width: number;
     height: number;
     bbox: BoundingBox | null;
+    opaquePixels: number;
   }> = [];
 
   for (const assigned of slotAssignments) {
-    const island = assigned.island;
+    let island = assigned.island;
+    const slotRow = Math.floor(assigned.slotIndex / safeCols);
+    const slotCol = assigned.slotIndex % safeCols;
+
+    // Double anti-mega-island lock (Rule 1): if an island STILL exceeds 1.45x expected cell W/H,
+    // force-crop to the adaptive valley cell rectangle and clean the cell border edges.
+    const forcedCellCrop = island.width > maxCellBoundW || island.height > maxCellBoundH;
+    if (forcedCellCrop) {
+      const cellMinX = valleySeams.xSeams[Math.min(slotCol, valleySeams.xSeams.length - 2)] ?? 0;
+      const cellMaxX =
+        (valleySeams.xSeams[Math.min(slotCol + 1, valleySeams.xSeams.length - 1)] ?? fullSheet.width) - 1;
+      const cellMinY = valleySeams.ySeams[Math.min(slotRow, valleySeams.ySeams.length - 2)] ?? 0;
+      const cellMaxY =
+        (valleySeams.ySeams[Math.min(slotRow + 1, valleySeams.ySeams.length - 1)] ?? fullSheet.height) - 1;
+      island = createIslandFromBounds(
+        island.id,
+        Math.max(island.minX, cellMinX),
+        Math.max(island.minY, cellMinY),
+        Math.min(island.maxX, cellMaxX),
+        Math.min(island.maxY, cellMaxY),
+        island.fgPixels,
+        island.memberIds
+      );
+    }
+
     const rawCrop = extractIsolatedIslandCrop(
       sheetRgba,
       fullSheet.width,
@@ -2386,6 +2691,10 @@ export function sliceAndProcessSpriteSheet(params: {
       island,
       2
     );
+    if (forcedCellCrop) {
+      clearOuterBorderMargin(rawCrop.data, null, rawCrop.width, rawCrop.height, 2);
+    }
+
     const noPockets = removeChromaBackgroundAndPockets(rawCrop, sheetBg, isNaturallyGreen);
     const antiHalo = applyAntiHaloAndCleanAlpha(noPockets, rawCrop.width, rawCrop.height, sheetBg);
     const unspeckled = removeStraySpeckles(antiHalo, rawCrop.width, rawCrop.height);
@@ -2400,6 +2709,12 @@ export function sliceAndProcessSpriteSheet(params: {
       ? applyGreenDespill(solidified, rawCrop.width, rawCrop.height)
       : solidified;
     const bbox = extractOpaqueBoundingBox(clean, rawCrop.width, rawCrop.height);
+    const opaquePixels = countOpaquePixels(clean, rawCrop.width, rawCrop.height);
+
+    // Rule 6: Discard empty/corrupted frames (< 22 opaque pixels) so valid same-family fallbacks can take over
+    if (!bbox || opaquePixels < MIN_VALID_SPRITE_PIXELS) {
+      continue;
+    }
 
     cleanedIslands.push({
       name: assigned.poseName,
@@ -2407,6 +2722,7 @@ export function sliceAndProcessSpriteSheet(params: {
       width: rawCrop.width,
       height: rawCrop.height,
       bbox,
+      opaquePixels,
     });
   }
 
@@ -2433,20 +2749,31 @@ export function sliceAndProcessSpriteSheet(params: {
     bottomY
   );
 
-  // 5. Frame every whole sprite in 220x180px:
-  //    - Ground poses (and quadruped grounded run1..4) align to fixed bottomY (feet/paws on the taskbar)
-  //    - Aerial poses (fall1..2, grab, and non-quadruped run1..4) center vertically for balanced flight & loops
-  //    - Aquatic/flyer sheets keep center_base alignment across all frames
+  // 5. Rule 6 — Frame every valid sprite in 268x198px (preserving exact aspect ratio):
+  //    - Ground poses (idle, walk, terrestrial run, stretch, sleep, crouch, stalk, happy) align to bottom_y = canvasHeight - 2
+  //    - Aerial/suspended poses (grab, fall1, fall2, and flyer run1..4 / fly1..4) center geometrically so wings never clip at the top
+  //    - Aquatic sheets keep center_base alignment for swimming/idle and center for grab/fall
   const alignedFrames: RgbaImage[] = [];
-  const sprites: GeneratedSpriteAsset[] = cleanedIslands.map((item) => {
-    const isQuadrupedGroundedRun =
-      params.locomotionType === 'quadruped' && /^run[1-4]$/i.test(item.name);
-    const poseAlignment: 'bottom' | 'center_base' | 'center' =
-      alignmentMode === 'center_base'
-        ? 'center_base'
-        : isAerialPoseName(item.name) && !isQuadrupedGroundedRun
-          ? 'center'
-          : 'bottom';
+  const validSpriteMap = new Map<string, GeneratedSpriteAsset>();
+
+  for (const item of cleanedIslands) {
+    const isTerrestrialGroundedRun =
+      (params.locomotionType === 'quadruped' || params.locomotionType === 'crawler') &&
+      /^run[1-4]$/i.test(item.name);
+    const isFlyerAerial = params.locomotionType === 'flyer' && isAerialPoseName(item.name);
+    const isAlwaysCentered = /^(grab|fall[1-2])$/i.test(item.name);
+
+    let poseAlignment: 'bottom' | 'center_base' | 'center';
+    if (isFlyerAerial || isAlwaysCentered) {
+      poseAlignment = 'center';
+    } else if (alignmentMode === 'center_base') {
+      poseAlignment = 'center_base';
+    } else if (isAerialPoseName(item.name) && !isTerrestrialGroundedRun) {
+      poseAlignment = 'center';
+    } else {
+      poseAlignment = 'bottom';
+    }
+
     const aligned = alignAndScaleFrame({
       rgba: item.rgba,
       srcWidth: item.width,
@@ -2460,22 +2787,43 @@ export function sliceAndProcessSpriteSheet(params: {
     });
     alignedFrames.push(aligned);
     const pngBuffer = encodeRgbaToPngBuffer(aligned);
-    return {
+    validSpriteMap.set(item.name, {
       name: item.name,
       width: targetWidth,
       height: targetHeight,
       bottomY,
       sheet: params.sheet,
       dataUrl: `data:image/png;base64,${pngBuffer.toString('base64')}`,
-    };
-  });
+    });
+  }
+
+  // 5b. Rule 6 — Anti-corruption same-family fallback for missing/invalid walk1..4, run1..4, and sleep2
+  //     (NEVER falls back to idle1 or sit_front!)
+  const sprites: GeneratedSpriteAsset[] = [];
+  for (const poseName of params.poseNames) {
+    const existing = validSpriteMap.get(poseName);
+    if (existing) {
+      sprites.push(existing);
+      continue;
+    }
+    const fallbackSourceName = resolveSafePoseFallback(poseName, validSpriteMap.keys());
+    if (fallbackSourceName) {
+      const sourceSprite = validSpriteMap.get(fallbackSourceName);
+      if (sourceSprite) {
+        sprites.push({
+          ...sourceSprite,
+          name: poseName,
+        });
+      }
+    }
+  }
 
   const neutralAnchor =
     params.generateNeutralAnchor && alignedFrames.length > 0
       ? createNeutralAnchorJpegFromFrames(
           alignedFrames,
-          params.cols,
-          params.rows,
+          safeCols,
+          safeRows,
           params.neutralAnchorMaxWidth ?? 768,
           82
         )
@@ -2554,5 +2902,98 @@ export function createCompactAnchorJpeg(
   return {
     base64: Buffer.from(encoded.data).toString('base64'),
     mimeType: 'image/jpeg',
+  };
+}
+
+/**
+ * Server-side safety net for Sheet 2/3 (and preview) visual anchors:
+ * Inspects an incoming base64 reference image; if its border still has a vivid chroma green (#00FF00)
+ * or chroma magenta (#FF00FF) background, strips the exterior chroma and composites the clean sprites
+ * onto solid neutral light-gray (#E6E6E6) JPEG so Gemini never absorbs chroma color spill across sheets.
+ * If the anchor is already neutral (e.g. pre-composited on #E6E6E6), returns it untouched with minimal cost.
+ */
+export function ensureNeutralAnchorJpeg(
+  base64: string,
+  mimeType: string,
+  maxWidth = 768,
+  quality = 82
+): {
+  base64: string;
+  mimeType: string;
+  sanitized: boolean;
+  detectedMode?: ChromaMode;
+} {
+  const cleanBase64 = String(base64 || '')
+    .replace(/^data:image\/[a-zA-Z0-9.+-]+;base64,/, '')
+    .trim();
+  if (!cleanBase64 || cleanBase64.length < 32) {
+    return { base64: cleanBase64, mimeType, sanitized: false };
+  }
+
+  let decoded: RgbaImage;
+  try {
+    decoded = decodeImageRgba(Buffer.from(cleanBase64, 'base64'));
+  } catch {
+    return { base64: cleanBase64, mimeType, sanitized: false };
+  }
+
+  const bg = detectCellBackground(decoded);
+  if (bg.mode !== 'green' && bg.mode !== 'magenta') {
+    return { base64: cleanBase64, mimeType, sanitized: false, detectedMode: bg.mode };
+  }
+
+  const { rgba } = removeGlobalSheetChroma(decoded, bg, false);
+  const total = decoded.width * decoded.height;
+  const composited = new Uint8Array(total * 4);
+
+  for (let p = 0; p < total; p++) {
+    const idx = p << 2;
+    const a = rgba[idx + 3];
+    if (a < 24) {
+      composited[idx] = NEUTRAL_ANCHOR_BG.r;
+      composited[idx + 1] = NEUTRAL_ANCHOR_BG.g;
+      composited[idx + 2] = NEUTRAL_ANCHOR_BG.b;
+      composited[idx + 3] = 255;
+    } else if (a >= 250) {
+      composited[idx] = rgba[idx];
+      composited[idx + 1] = rgba[idx + 1];
+      composited[idx + 2] = rgba[idx + 2];
+      composited[idx + 3] = 255;
+    } else {
+      const alpha = a / 255;
+      const inv = 1 - alpha;
+      composited[idx] = clampByte(rgba[idx] * alpha + NEUTRAL_ANCHOR_BG.r * inv);
+      composited[idx + 1] = clampByte(rgba[idx + 1] * alpha + NEUTRAL_ANCHOR_BG.g * inv);
+      composited[idx + 2] = clampByte(rgba[idx + 2] * alpha + NEUTRAL_ANCHOR_BG.b * inv);
+      composited[idx + 3] = 255;
+    }
+  }
+
+  const longest = Math.max(decoded.width, decoded.height);
+  const scale = longest > maxWidth ? maxWidth / longest : 1;
+  const dstW = Math.max(1, Math.round(decoded.width * scale));
+  const dstH = Math.max(1, Math.round(decoded.height * scale));
+  const dst = new Uint8Array(dstW * dstH * 4);
+
+  for (let y = 0; y < dstH; y++) {
+    const sy = Math.min(decoded.height - 1, Math.floor((y / dstH) * decoded.height));
+    for (let x = 0; x < dstW; x++) {
+      const sx = Math.min(decoded.width - 1, Math.floor((x / dstW) * decoded.width));
+      const si = (sy * decoded.width + sx) << 2;
+      const di = (y * dstW + x) << 2;
+      dst[di] = composited[si];
+      dst[di + 1] = composited[si + 1];
+      dst[di + 2] = composited[si + 2];
+      dst[di + 3] = 255;
+    }
+  }
+
+  const safeQuality = Math.min(95, Math.max(50, Math.round(quality)));
+  const encoded = jpeg.encode({ data: Buffer.from(dst), width: dstW, height: dstH }, safeQuality);
+  return {
+    base64: Buffer.from(encoded.data).toString('base64'),
+    mimeType: 'image/jpeg',
+    sanitized: true,
+    detectedMode: bg.mode,
   };
 }

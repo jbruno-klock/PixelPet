@@ -1,0 +1,466 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { PNG } from 'pngjs';
+import { buildDefaultSpeciesProfile, DEFAULT_PALETTES } from '../api/_lib/defaults.js';
+import { buildSinglePetPreviewPrompt, validateAndNormalizePreviewPayload } from '../api/_lib/previewPet.js';
+import {
+  MAX_ISLAND_CELL_MULTIPLIER,
+  MIN_VALID_SPRITE_PIXELS,
+  NEUTRAL_ANCHOR_BG,
+  TARGET_BOTTOM_Y,
+  TARGET_FRAME_HEIGHT,
+  TARGET_FRAME_WIDTH,
+  applyAntiHaloAndCleanAlpha,
+  decodeImageRgba,
+  detectCellBackground,
+  ensureNeutralAnchorJpeg,
+  extractOpaqueBoundingBox,
+  findValleyGridSeams,
+  isChromaGreen,
+  isChromaMagenta,
+  isInteriorChromaMagentaPocket,
+  isProtectedWingPixel,
+  removeChromaBackgroundAndPockets,
+  removeGlobalSheetChroma,
+  removeStraySpeckles,
+  resolveSafePoseFallback,
+  sliceAndProcessSpriteSheet,
+} from '../api/_lib/spriteProcessor.js';
+import {
+  buildAnchoredSheetPrompt,
+  buildPrimarySheetPrompt,
+  CHROMA_BG_HEX,
+  getPrimarySheetGrid,
+  getSecondarySheetGrid,
+  getTertiarySheetGrid,
+  isWingedSpecies,
+  NEUTRAL_ANCHOR_HEX,
+  WINGED_SPECIES_MANDATORY_RULE,
+} from '../api/_lib/spritePrompts.js';
+
+function makeRgbaSheet(
+  width: number,
+  height: number,
+  bg: [number, number, number]
+): { width: number; height: number; data: Uint8Array } {
+  const data = new Uint8Array(width * height * 4);
+  for (let i = 0; i < width * height; i++) {
+    const idx = i << 2;
+    data[idx] = bg[0];
+    data[idx + 1] = bg[1];
+    data[idx + 2] = bg[2];
+    data[idx + 3] = 255;
+  }
+  return { width, height, data };
+}
+
+function paintRect(
+  img: { width: number; height: number; data: Uint8Array },
+  x0: number,
+  y0: number,
+  w: number,
+  h: number,
+  rgb: [number, number, number]
+) {
+  for (let y = y0; y < y0 + h; y++) {
+    if (y < 0 || y >= img.height) continue;
+    for (let x = x0; x < x0 + w; x++) {
+      if (x < 0 || x >= img.width) continue;
+      const idx = (y * img.width + x) << 2;
+      img.data[idx] = rgb[0];
+      img.data[idx + 1] = rgb[1];
+      img.data[idx + 2] = rgb[2];
+      img.data[idx + 3] = 255;
+    }
+  }
+}
+
+function toPngBuffer(img: { width: number; height: number; data: Uint8Array }): Buffer {
+  const png = new PNG({ width: img.width, height: img.height });
+  png.data = Buffer.from(img.data);
+  return PNG.sync.write(png);
+}
+
+test('16-bit HD frame resolution targets 268x198px with bottomY=196 (canvasHeight - 2, never downscaled to 32/48/64px)', () => {
+  assert.equal(TARGET_FRAME_WIDTH, 268);
+  assert.equal(TARGET_FRAME_HEIGHT, 198);
+  assert.equal(TARGET_BOTTOM_Y, 196);
+  assert.equal(TARGET_BOTTOM_Y, TARGET_FRAME_HEIGHT - 2);
+  assert.equal(MAX_ISLAND_CELL_MULTIPLIER, 1.45);
+  assert.equal(MIN_VALID_SPRITE_PIXELS, 22);
+  assert.equal(CHROMA_BG_HEX, '#FF00FF');
+  assert.equal(NEUTRAL_ANCHOR_HEX, '#E6E6E6');
+  assert.deepEqual(NEUTRAL_ANCHOR_BG, { r: 230, g: 230, b: 230 });
+});
+
+test('pure magenta (#FF00FF) sheet cropper strips chroma cleanly while preserving dark fur, pastel pink nose, and crisp white/sky-blue outlined bee wings', () => {
+  // Verify strict magenta predicates never classify dark fur, pastel pink, white, or sky-blue as background
+  assert.equal(isChromaMagenta(255, 0, 255), true);
+  assert.equal(isChromaMagenta(235, 140, 155), false, 'pastel pink nose must NOT be classified as chroma magenta');
+  assert.equal(isChromaMagenta(45, 35, 30), false, 'dark brown/black fur must NOT be classified as chroma magenta');
+  assert.equal(isChromaMagenta(250, 250, 255), false, 'crisp white wing must NOT be classified as chroma magenta');
+  assert.equal(isChromaMagenta(170, 220, 248), false, 'pale sky-blue wing shading must NOT be classified as chroma magenta');
+  assert.equal(isInteriorChromaMagentaPocket(250, 5, 250), true);
+  assert.equal(isInteriorChromaMagentaPocket(230, 150, 165), false);
+
+  // Build a 2x1 magenta-keyed sheet with a bee sprite featuring dark 1px outline, yellow/black body,
+  // pastel pink cheek, and crisp white + pale sky-blue opaque outlined wings!
+  const sheet = makeRgbaSheet(600, 300, [255, 0, 255]);
+  for (const xBase of [60, 350]) {
+    // Opaque white & sky-blue wing enclosed in crisp 1px dark outline attached above back
+    paintRect(sheet, xBase + 35, 45, 52, 42, [28, 24, 24]); // wing 1px dark outline
+    paintRect(sheet, xBase + 37, 47, 48, 38, [248, 250, 255]); // crisp white wing
+    paintRect(sheet, xBase + 37, 68, 48, 17, [175, 222, 248]); // pale sky-blue wing shading
+
+    // Bee body enclosed in crisp 1px dark outline
+    paintRect(sheet, xBase + 15, 85, 110, 95, [28, 24, 24]);
+    paintRect(sheet, xBase + 18, 88, 104, 89, [245, 200, 45]); // golden yellow body
+    paintRect(sheet, xBase + 45, 88, 18, 89, [42, 34, 30]); // dark brown/black stripe
+    paintRect(sheet, xBase + 80, 88, 18, 89, [42, 34, 30]); // second dark stripe
+    paintRect(sheet, xBase + 24, 125, 16, 12, [238, 148, 162]); // pastel pink cheek/nose
+  }
+
+  const processed = sliceAndProcessSpriteSheet({
+    imageBuffer: toPngBuffer(sheet),
+    poseNames: ['idle1', 'idle2'],
+    cols: 2,
+    rows: 1,
+    sheet: 'primary',
+    locomotionType: 'flyer',
+    generateNeutralAnchor: true,
+  });
+
+  assert.equal(processed.sprites.length, 2);
+  assert.equal(processed.metrics.detectedBgHex, '#FF00FF');
+  assert.equal(processed.metrics.frameWidth, 268);
+  assert.equal(processed.metrics.frameHeight, 198);
+
+  const decoded = decodeImageRgba(
+    Buffer.from(processed.sprites[0].dataUrl.replace('data:image/png;base64,', ''), 'base64')
+  );
+  assert.equal(decoded.width, 268);
+  assert.equal(decoded.height, 198);
+
+  // Corner must be 100% transparent RGBA(0,0,0,0)
+  assert.deepEqual(Array.from(decoded.data.slice(0, 4)), [0, 0, 0, 0]);
+
+  let whiteWingPixels = 0;
+  let skyBlueWingPixels = 0;
+  let pinkCheekPixels = 0;
+  let darkStripePixels = 0;
+  let magentaLeakPixels = 0;
+
+  for (let i = 0; i < decoded.width * decoded.height; i++) {
+    const idx = i << 2;
+    const a = decoded.data[idx + 3];
+    if (a === 0) continue;
+    const r = decoded.data[idx];
+    const g = decoded.data[idx + 1];
+    const b = decoded.data[idx + 2];
+
+    if (isChromaMagenta(r, g, b)) magentaLeakPixels++;
+    if (r >= 240 && g >= 242 && b >= 248) whiteWingPixels++;
+    if (r >= 165 && r <= 190 && g >= 210 && g <= 235 && b >= 240) skyBlueWingPixels++;
+    if (r >= 225 && g >= 135 && g <= 165 && b >= 150 && b <= 178) pinkCheekPixels++;
+    if (r >= 34 && r <= 52 && g >= 26 && g <= 44 && b >= 22 && b <= 40) darkStripePixels++;
+  }
+
+  assert.equal(magentaLeakPixels, 0, 'Zero #FF00FF pixels may survive in cropped sprite');
+  assert.ok(whiteWingPixels > 100, `Crisp white wing must stay intact (got ${whiteWingPixels}px)`);
+  assert.ok(skyBlueWingPixels > 60, `Pale sky-blue wing shading must stay intact (got ${skyBlueWingPixels}px)`);
+  assert.ok(pinkCheekPixels > 40, `Pastel pink cheek/nose must stay intact (got ${pinkCheekPixels}px)`);
+  assert.ok(darkStripePixels > 200, `Dark brown/black fur stripes must stay intact (got ${darkStripePixels}px)`);
+
+  // Neutral anchor generated from magenta Sheet 1 must have #E6E6E6 background and ZERO magenta
+  assert.ok(processed.neutralAnchor);
+  const anchorImg = decodeImageRgba(Buffer.from(processed.neutralAnchor.base64, 'base64'));
+  assert.ok(Math.abs(anchorImg.data[0] - 230) <= 6);
+  assert.ok(Math.abs(anchorImg.data[1] - 230) <= 6);
+  assert.ok(Math.abs(anchorImg.data[2] - 230) <= 6);
+});
+
+test('server-side ensureNeutralAnchorJpeg strips raw #00FF00 and #FF00FF backgrounds onto solid #E6E6E6 and passes neutral anchors untouched', () => {
+  // 1. Raw #FF00FF magenta anchor -> must be sanitized to #E6E6E6
+  const magentaSheet = makeRgbaSheet(200, 150, [255, 0, 255]);
+  paintRect(magentaSheet, 60, 40, 80, 70, [190, 145, 95]);
+  const magentaB64 = toPngBuffer(magentaSheet).toString('base64');
+
+  const sanitizedMagenta = ensureNeutralAnchorJpeg(magentaB64, 'image/png');
+  assert.equal(sanitizedMagenta.sanitized, true);
+  assert.equal(sanitizedMagenta.detectedMode, 'magenta');
+  assert.equal(sanitizedMagenta.mimeType, 'image/jpeg');
+  const decodedMag = decodeImageRgba(Buffer.from(sanitizedMagenta.base64, 'base64'));
+  assert.ok(Math.abs(decodedMag.data[0] - 230) <= 6);
+  assert.ok(Math.abs(decodedMag.data[1] - 230) <= 6);
+  assert.ok(Math.abs(decodedMag.data[2] - 230) <= 6);
+
+  // 2. Raw #00FF00 green anchor -> must be sanitized to #E6E6E6
+  const greenSheet = makeRgbaSheet(200, 150, [0, 255, 0]);
+  paintRect(greenSheet, 60, 40, 80, 70, [180, 180, 180]);
+  const greenB64 = toPngBuffer(greenSheet).toString('base64');
+
+  const sanitizedGreen = ensureNeutralAnchorJpeg(greenB64, 'image/png');
+  assert.equal(sanitizedGreen.sanitized, true);
+  assert.equal(sanitizedGreen.detectedMode, 'green');
+  const decodedGrn = decodeImageRgba(Buffer.from(sanitizedGreen.base64, 'base64'));
+  assert.ok(Math.abs(decodedGrn.data[0] - 230) <= 6);
+  assert.ok(Math.abs(decodedGrn.data[1] - 230) <= 6);
+  assert.ok(Math.abs(decodedGrn.data[2] - 230) <= 6);
+
+  // 3. Already neutral #E6E6E6 anchor -> must pass straight through untouched
+  const neutralPass = ensureNeutralAnchorJpeg(sanitizedMagenta.base64, 'image/jpeg');
+  assert.equal(neutralPass.sanitized, false);
+  assert.equal(neutralPass.base64, sanitizedMagenta.base64);
+});
+
+test('winged insects (Abelha, Joaninha, Borboleta) & birds inject mandatory opaque wing rule across Sheet 1/2/3 + Live Preview and insect profiles avoid bird beaks', () => {
+  const beeProfile = buildDefaultSpeciesProfile('outro', 'Abelha');
+  assert.equal(beeProfile.locomotionType, 'flyer');
+  assert.ok(beeProfile.anatomySummary.includes('NO bird beak'));
+  assert.ok(beeProfile.sounds.happy.includes('BZZ'));
+
+  assert.equal(isWingedSpecies({ animalType: 'outro', customAnimalLabel: 'Abelha' }), true);
+  assert.equal(isWingedSpecies({ animalType: 'outro', customAnimalLabel: 'Joaninha' }), true);
+  assert.equal(isWingedSpecies({ animalType: 'passaro', customAnimalLabel: 'Calopsita' }), true);
+  assert.equal(isWingedSpecies({ animalType: 'cachorro', customAnimalLabel: 'Golden Retriever' }), false);
+
+  const beePet = {
+    name: 'Mel',
+    animalType: 'outro' as const,
+    customAnimalLabel: 'Abelha',
+    personality: 'eletrico' as const,
+    accessories: [],
+  };
+
+  const p1 = buildPrimarySheetPrompt({
+    pet: beePet,
+    characterSheet: 'Abelha listrada amarela e preta fofa.',
+    palette: DEFAULT_PALETTES.passaro,
+    speciesProfile: beeProfile,
+  });
+  const p2 = buildAnchoredSheetPrompt({
+    pet: beePet,
+    characterSheet: 'Abelha listrada amarela e preta fofa.',
+    palette: DEFAULT_PALETTES.passaro,
+    grid: getSecondarySheetGrid('eletrico', beeProfile),
+    speciesProfile: beeProfile,
+  });
+  const p3 = buildAnchoredSheetPrompt({
+    pet: beePet,
+    characterSheet: 'Abelha listrada amarela e preta fofa.',
+    palette: DEFAULT_PALETTES.passaro,
+    grid: getTertiarySheetGrid('eletrico', [], beeProfile),
+    speciesProfile: beeProfile,
+  });
+
+  const dummyPng = toPngBuffer(makeRgbaSheet(32, 32, [240, 200, 40]));
+  const previewReq = validateAndNormalizePreviewPayload({
+    petName: 'Mel',
+    animalType: 'outro',
+    customAnimalLabel: 'Abelha',
+    personality: 'eletrico',
+    photos: [{ mimeType: 'image/png', base64: dummyPng.toString('base64') }],
+  });
+  assert.equal(previewReq.ok, true);
+  const previewPrompt = buildSinglePetPreviewPrompt(previewReq.data);
+
+  for (const prompt of [p1, p2, p3, previewPrompt]) {
+    assert.ok(
+      prompt.includes(WINGED_SPECIES_MANDATORY_RULE),
+      'Winged species prompt must include exact opaque wing pixel-art rule'
+    );
+    assert.ok(
+      prompt.includes(
+        'High-detail 16-bit / 32-bit modern pixel art sprite sheet (SNES/GBA anime-cute style), crisp 1px dark closed outline around the entire silhouette, rich 3-to-4 tone cel shading'
+      )
+    );
+    assert.ok(
+      prompt.includes(
+        'NOT chunky 8-bit Atari blocks, NO blurry anti-aliasing, NO semi-transparent feathers/wings, NO drop shadows, NO ground lines, NO glass frames/rectangles around poses, NO checkerboard background, NO text or labels'
+      )
+    );
+  }
+
+  // Flyer Sheet 2 run1..4 must be explicit 4-beat flight cycle
+  const beeGrid2 = getSecondarySheetGrid('eletrico', beeProfile);
+  assert.ok(beeGrid2.poses[0].promptHint.includes('upstroke'));
+  assert.ok(beeGrid2.poses[1].promptHint.includes('mid-downstroke'));
+  assert.ok(beeGrid2.poses[2].promptHint.includes('downstroke'));
+  assert.ok(beeGrid2.poses[3].promptHint.includes('mid-upstroke'));
+
+  // Non-winged dog must NOT get winged rule, and MUST get 4-paw walk + grounded 4-phase gallop
+  const dogProfile = buildDefaultSpeciesProfile('cachorro');
+  const dogGrid1 = getPrimarySheetGrid(dogProfile);
+  const dogP1 = buildPrimarySheetPrompt({
+    pet: { name: 'Thor', animalType: 'cachorro', personality: 'carinhoso', accessories: [] },
+    characterSheet: 'Golden retriever caramelo.',
+    palette: DEFAULT_PALETTES.cachorro,
+    speciesProfile: dogProfile,
+  });
+  assert.equal(dogP1.includes(WINGED_SPECIES_MANDATORY_RULE), false);
+  assert.ok(dogGrid1.poses.length <= 12);
+  assert.ok(dogP1.includes('NEVER freeze the back legs, NEVER draw a sitting or standing-still pose in walk1..walk4'));
+  assert.ok(extractOpaqueBoundingBox(new Uint8Array(16), 2, 2) === null);
+});
+
+test('Rule 1 & 2: Valley projection finds shifted empty seams without decapitating sprites, and chroma-key strictly protects dark charcoal fur & white/sky-blue wings', () => {
+  // Rule 2 strict checks:
+  assert.equal(isProtectedWingPixel(255, 255, 255), true); // white wing
+  assert.equal(isProtectedWingPixel(215, 218, 222), true); // light gray wing
+  assert.equal(isProtectedWingPixel(168, 218, 248), true); // pale sky-blue wing (B > G)
+  assert.equal(isProtectedWingPixel(50, 53, 51), true); // dark wolf/dog fur where G is +2..+3 over R/B
+  assert.equal(isChromaGreen(50, 53, 51), false);
+  assert.equal(isChromaGreen(90, 128, 92), false); // low spread < 45
+  assert.equal(isChromaGreen(10, 220, 15), true); // vivid chroma green
+  assert.equal(isChromaMagenta(255, 0, 255), true); // vivid chroma magenta
+  assert.equal(isChromaMagenta(135, 40, 135), true); // R>120, B>120, min(R,B)-G=95>45
+  assert.equal(isChromaMagenta(115, 20, 115), false); // R<=120
+  assert.equal(isChromaMagenta(168, 218, 248), false); // sky-blue wing protected
+
+  // Rule 1 valley projection: Sprite 1 leans across rigid x=200 (x=140..230), Sprite 2 at x=255..345
+  const sheet = makeRgbaSheet(400, 200, [255, 0, 255]);
+  paintRect(sheet, 140, 40, 90, 110, [62, 65, 63]); // dark wolf fur leaning past x=200
+  paintRect(sheet, 255, 40, 90, 110, [195, 145, 90]);
+  const bg = detectCellBackground(sheet);
+  const { fgMask } = removeGlobalSheetChroma(sheet, bg, false);
+  const seams = findValleyGridSeams(fgMask, 400, 200, 2, 1);
+  assert.equal(seams.xSeams.length, 3);
+  assert.ok(
+    seams.xSeams[1] >= 230 && seams.xSeams[1] <= 255,
+    `Valley seam must bend into empty gap [230..255], got ${seams.xSeams[1]}`
+  );
+});
+
+test('Rule 3, 4 & 5: Interior pockets preserve white eyes/wings & dark shading, removeStraySpeckles keeps detached >=22px wings while stripping <22px dust & neighbor edge intrusions, and anti-halo preserves un-outlined white wings', () => {
+  // Rule 3: Dark charcoal wolf belly + white eye pocket + vivid magenta leg-gap pocket
+  const cell = makeRgbaSheet(100, 100, [255, 0, 255]);
+  paintRect(cell, 15, 15, 70, 70, [24, 22, 22]); // dark 1px outline
+  paintRect(cell, 17, 17, 66, 66, [52, 55, 53]); // dark wolf body shading
+  paintRect(cell, 25, 25, 12, 12, [250, 252, 255]); // white eye/wing interior
+  paintRect(cell, 55, 55, 12, 12, [255, 0, 255]); // vivid interior magenta pocket between legs
+  const bg = detectCellBackground(cell);
+  const noPockets = removeChromaBackgroundAndPockets(cell, bg, false);
+  assert.equal(noPockets[((60 * 100 + 60) << 2) + 3], 0, 'Interior vivid magenta leg gap must become transparent');
+  assert.equal(noPockets[((30 * 100 + 30) << 2) + 3], 255, 'Interior white eye/wing must stay opaque');
+  assert.equal(noPockets[((45 * 100 + 45) << 2) + 3], 255, 'Dark charcoal shading must stay opaque');
+
+  // Rule 4: Detached bee wing (36px >= 22px) + happy sparkle (25px >= 22px) MUST survive,
+  // while tiny 12px dust speck (< 22px) and disconnected neighbor fragment touching cell edge MUST be removed
+  const crop = new Uint8Array(120 * 120 * 4);
+  const paintOpaque = (x0: number, y0: number, w: number, h: number, rgb: [number, number, number]) => {
+    for (let y = y0; y < y0 + h; y++) {
+      for (let x = x0; x < x0 + w; x++) {
+        const idx = (y * 120 + x) << 2;
+        crop[idx] = rgb[0];
+        crop[idx + 1] = rgb[1];
+        crop[idx + 2] = rgb[2];
+        crop[idx + 3] = 255;
+      }
+    }
+  };
+  paintOpaque(35, 45, 50, 45, [245, 200, 40]); // main bee body (2250px)
+  paintOpaque(48, 35, 9, 4, [248, 250, 255]); // detached bee wing 36px (>= 22px), 6px gap above body
+  paintOpaque(89, 36, 5, 5, [255, 235, 110]); // happy1 sparkle 25px (>= 22px) near silhouette
+  paintOpaque(18, 20, 3, 4, [180, 120, 80]); // tiny 12px dust speck (< 22px)
+  paintOpaque(0, 50, 8, 8, [200, 80, 80]); // neighbor-sprite intrusion touching left edge x=0 far from main body
+
+  const cleaned = removeStraySpeckles(crop, 120, 120);
+  assert.equal(cleaned[((37 * 120 + 52) << 2) + 3], 255, 'Detached 36px wing must be preserved');
+  assert.equal(cleaned[((38 * 120 + 91) << 2) + 3], 255, '25px happy1 sparkle must be preserved');
+  assert.equal(cleaned[((21 * 120 + 19) << 2) + 3], 0, 'Tiny 12px dust speck must be removed');
+  assert.equal(cleaned[((54 * 120 + 3) << 2) + 3], 0, 'Disconnected neighbor edge fragment must be removed');
+
+  // Rule 5: Un-outlined pure white wing & sky-blue wing touching transparency must NOT be bitten by anti-halo,
+  // while magenta fringe IS stripped and all alpha===0 pixels have RGB(0,0,0)
+  const wingTest = makeRgbaSheet(60, 60, [255, 0, 255]);
+  paintRect(wingTest, 16, 16, 20, 20, [252, 252, 255]); // pure white wing directly touching #FF00FF
+  paintRect(wingTest, 36, 16, 10, 20, [172, 222, 248]); // pale sky-blue wing directly touching #FF00FF
+  paintRect(wingTest, 15, 20, 1, 10, [235, 180, 238]); // 1px magenta JPEG halo fringe
+  const wingBg = detectCellBackground(wingTest);
+  const wingNoBg = removeChromaBackgroundAndPockets(wingTest, wingBg, false);
+  const wingAntiHalo = applyAntiHaloAndCleanAlpha(wingNoBg, 60, 60, wingBg);
+
+  assert.equal(wingAntiHalo[((24 * 60 + 15) << 2) + 3], 0, '1px magenta fringe must be stripped');
+  assert.equal(wingAntiHalo[((24 * 60 + 16) << 2) + 3], 255, 'Pure white wing edge must NOT be bitten');
+  assert.equal(wingAntiHalo[((24 * 60 + 45) << 2) + 3], 255, 'Pale sky-blue wing edge must NOT be bitten');
+  for (let i = 0; i < 60 * 60; i++) {
+    const idx = i << 2;
+    if (wingAntiHalo[idx + 3] === 0) {
+      assert.equal(wingAntiHalo[idx], 0);
+      assert.equal(wingAntiHalo[idx + 1], 0);
+      assert.equal(wingAntiHalo[idx + 2], 0);
+    }
+  }
+});
+
+test('Rule 6: Anti-corruption fallback maps missing walk/run/sleep2 ONLY within same family (never idle1/sit) and geometrically centers flyer run/fly/grab/fall poses', () => {
+  // Pure resolver tests
+  assert.equal(resolveSafePoseFallback('walk4', ['idle1', 'sit_front', 'walk1', 'walk2', 'walk3']), 'walk3');
+  assert.equal(resolveSafePoseFallback('walk1', ['idle1', 'sit_front']), null, 'walk must NEVER fallback to idle1/sit_front');
+  assert.equal(resolveSafePoseFallback('run3', ['idle1', 'run1', 'run2']), 'run2');
+  assert.equal(resolveSafePoseFallback('run2', ['idle1', 'sit_front', 'walk1', 'walk2']), 'walk2');
+  assert.equal(resolveSafePoseFallback('run1', ['idle1', 'sit_front']), null, 'run must NEVER fallback to idle/sit');
+  assert.equal(resolveSafePoseFallback('sleep2', ['idle1', 'sleep1']), 'sleep1');
+  assert.equal(resolveSafePoseFallback('sleep2', ['idle1']), null, 'sleep2 must NEVER fallback to idle1');
+  assert.equal(resolveSafePoseFallback('jump', ['idle1', 'walk1']), null);
+
+  // End-to-end: Sheet with idle1 (blue), walk1 (red), walk2 (orange), walk3 (yellow), and MISSING walk4 ->
+  // walk4 must fall back to walk3 (yellow), NEVER idle1 (blue)!
+  const walkSheet = makeRgbaSheet(600, 400, [255, 0, 255]);
+  const paintBox = (x: number, y: number, rgb: [number, number, number]) => {
+    paintRect(walkSheet, x, y, 100, 100, [24, 22, 22]);
+    paintRect(walkSheet, x + 3, y + 3, 94, 94, rgb);
+  };
+  paintBox(50, 50, [40, 100, 230]); // idle1 (blue)
+  paintBox(250, 50, [220, 50, 50]); // walk1 (red)
+  paintBox(450, 50, [235, 130, 40]); // walk2 (orange)
+  paintBox(50, 250, [240, 210, 40]); // walk3 (yellow)
+  // walk4 at (250, 250) deliberately empty!
+  paintBox(450, 250, [140, 80, 200]); // happy1 (purple)
+
+  const resWalk = sliceAndProcessSpriteSheet({
+    imageBuffer: toPngBuffer(walkSheet),
+    poseNames: ['idle1', 'walk1', 'walk2', 'walk3', 'walk4', 'happy1'],
+    cols: 3,
+    rows: 2,
+    sheet: 'primary',
+    locomotionType: 'quadruped',
+  });
+  const walk4 = resWalk.sprites.find((s) => s.name === 'walk4');
+  const walk3 = resWalk.sprites.find((s) => s.name === 'walk3');
+  const idle1 = resWalk.sprites.find((s) => s.name === 'idle1');
+  assert.ok(walk4 && walk3 && idle1);
+  assert.equal(walk4.dataUrl, walk3.dataUrl, 'Missing walk4 must fall back to walk3, NEVER idle1');
+  assert.notEqual(walk4.dataUrl, idle1.dataUrl);
+
+  // Flyer run1..run2 & grab must be geometrically centered in 268x198 canvas (never clipped at top or pinned to floor)
+  const beeSheet = makeRgbaSheet(600, 260, [255, 0, 255]);
+  paintRect(beeSheet, 40, 60, 110, 110, [24, 22, 22]);
+  paintRect(beeSheet, 43, 63, 104, 104, [245, 200, 45]);
+  paintRect(beeSheet, 245, 60, 110, 110, [24, 22, 22]);
+  paintRect(beeSheet, 248, 63, 104, 104, [245, 200, 45]);
+  paintRect(beeSheet, 450, 60, 110, 110, [24, 22, 22]);
+  paintRect(beeSheet, 453, 63, 104, 104, [245, 200, 45]);
+
+  const beeRes = sliceAndProcessSpriteSheet({
+    imageBuffer: toPngBuffer(beeSheet),
+    poseNames: ['run1', 'fly1', 'grab'],
+    cols: 3,
+    rows: 1,
+    sheet: 'secondary',
+    alignmentMode: 'center_base',
+    locomotionType: 'flyer',
+  });
+  for (const sp of beeRes.sprites) {
+    const dec = decodeImageRgba(
+      Buffer.from(sp.dataUrl.replace('data:image/png;base64,', ''), 'base64')
+    );
+    const box = extractOpaqueBoundingBox(dec.data, TARGET_FRAME_WIDTH, TARGET_FRAME_HEIGHT)!;
+    const cy = (box.minY + box.maxY) / 2;
+    assert.ok(
+      Math.abs(cy - TARGET_FRAME_HEIGHT / 2) <= 4,
+      `Flyer ${sp.name} must be geometrically centered near ${TARGET_FRAME_HEIGHT / 2}, got ${cy}`
+    );
+    assert.ok(box.minY >= 4, `Flyer ${sp.name} top wings must never clip (minY=${box.minY})`);
+  }
+});

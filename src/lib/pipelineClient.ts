@@ -75,7 +75,7 @@ export const ANALYSIS_PHOTO_MAX_DIMENSION = 768;
 export const ANALYSIS_PHOTO_JPEG_QUALITY = 0.8;
 export const PIPELINE_AUTO_RETRY_MAX = 2;
 export const PIPELINE_AUTO_RETRY_DELAY_MS = 2000;
-export const NEUTRAL_ANCHOR_HEX = '#EFEFEF';
+export const NEUTRAL_ANCHOR_HEX = '#E6E6E6';
 
 export interface PetPipelineSheetCache {
   rawSheets: Partial<Record<SpriteSheetKind, GeneratedRawSheetAsset>>;
@@ -171,12 +171,12 @@ export async function compressAnchorSheetToJpeg(
           });
           return;
         }
-        // Composite onto neutral light-gray (#EFEFEF) so reference anchors never leak #00FF00 green spill into Gemini
+        // Composite onto neutral light-gray (#E6E6E6) so reference anchors never leak chroma spill into Gemini
         ctx.fillStyle = NEUTRAL_ANCHOR_HEX;
         ctx.fillRect(0, 0, target.width, target.height);
         ctx.drawImage(img, 0, 0, target.width, target.height);
 
-        // If the source image still contains a #00FF00 chroma green background, replace chroma pixels with solid #EFEFEF
+        // If the source image still contains a #00FF00 green or #FF00FF magenta chroma background, replace with solid #E6E6E6
         try {
           const imgData = ctx.getImageData(0, 0, target.width, target.height);
           const pixels = imgData.data;
@@ -185,10 +185,12 @@ export async function compressAnchorSheetToJpeg(
             const g = pixels[i + 1];
             const b = pixels[i + 2];
             const maxRB = r > b ? r : b;
-            if (g >= 145 && g - maxRB >= 52) {
-              pixels[i] = 239;
-              pixels[i + 1] = 239;
-              pixels[i + 2] = 239;
+            const isGreenChroma = g >= 145 && g - maxRB >= 52;
+            const isMagentaChroma = r > 130 && b > 130 && r - g > 45 && b - g > 45;
+            if (isGreenChroma || isMagentaChroma) {
+              pixels[i] = 230;
+              pixels[i + 1] = 230;
+              pixels[i + 2] = 230;
               pixels[i + 3] = 255;
             }
           }

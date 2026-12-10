@@ -1,5 +1,10 @@
 import { buildDefaultSpeciesProfile, sanitizeVisualTraits } from './defaults.js';
 import { isPetNaturallyGreen, sliceAndProcessSpriteSheet } from './spriteProcessor.js';
+import {
+  CHROMA_BG_HEX,
+  isWingedSpecies,
+  WINGED_SPECIES_MANDATORY_RULE,
+} from './spritePrompts.js';
 import { buildStrictAccessoryPromptDirective } from './storeCatalog.js';
 import type {
   AnimalTypeId,
@@ -598,14 +603,22 @@ export function buildSinglePetPreviewPrompt(input: NormalizedPreviewRequest): st
   const accessoriesText = accessories.length > 0 ? accessories.join(', ') : 'Nenhum';
   const accessoryDirective = buildStrictAccessoryPromptDirective(accessories);
   const detailsBlock = [speciesDescription, visualDetails].filter(Boolean).join(' | ');
+  const winged = isWingedSpecies({
+    animalType: input.animalType,
+    customAnimalLabel: input.customAnimalLabel,
+    speciesProfile,
+    description: detailsBlock,
+  });
+  const wingedRuleLine = winged
+    ? `\n- WINGED SPECIES RULE (MANDATORY): ${WINGED_SPECIES_MANDATORY_RULE}`
+    : '';
 
   return `Create ONE SINGLE centered high-definition 16-bit pixel art sprite ("idle1") of this exact real pet based faithfully on the attached reference photo(s).
 
 MANDATORY ART DIRECTION:
-- High-detail 16-bit / 32-bit modern pixel art (SNES/GBA anime-cute indie quality, crisp pixel clusters), razor-sharp 1px dark outline around the entire silhouette, rich 3-tone shading, expressive eyes with tiny white specular highlights.
-- Match the attached photo(s) 100%: exact fur/feather/scale colors, exact spots/stripes/patches, ear shape, snout/beak shape, eye color, and proportions.
-- Strictly FORBIDDEN: NO blurry anti-aliasing, NO smooth painterly airbrush gradients, NO chunky 8-bit Atari blocks, NO drop shadows, NO ground shadow, NO checkerboard, NO text, NO borders, NO frames, NO multiple poses, NO sprite grid.
-- BACKGROUND: 100% flat solid pure chroma green (#00FF00) background from edge to edge with generous empty pure #00FF00 margin around the single centered character.
+- High-detail 16-bit / 32-bit modern pixel art sprite sheet (SNES/GBA anime-cute style), crisp 1px dark closed outline around the entire silhouette, rich 3-to-4 tone cel shading, expressive eyes with white specular highlights, faithful breed proportions, ears, tail, and coat markings from the reference photo.
+- Strictly FORBIDDEN: NOT chunky 8-bit Atari blocks, NO blurry anti-aliasing, NO semi-transparent feathers/wings, NO drop shadows, NO ground lines, NO glass frames/rectangles around poses, NO checkerboard background, NO text or labels, NO multiple poses, NO sprite grid.${wingedRuleLine}
+- BACKGROUND: 100% flat solid pure magenta (${CHROMA_BG_HEX}) background from edge to edge with generous empty pure ${CHROMA_BG_HEX} margin around the single centered character.
 - COMPOSITION: Draw ONLY ONE SINGLE sprite centered in the square canvas, occupying roughly 60% to 72% of the image height so nothing is ever clipped at the edges.
 
 ACCESSORY LOCK RULE (MANDATORY):
@@ -620,7 +633,7 @@ PET DETAILS:
 - Chosen Accessory: ${accessoriesText}
 ${detailsBlock ? `- Special markings / visual notes: ${detailsBlock}` : ''}
 
-Output ONLY this single clean centered pixel art sprite on pure solid #00FF00 chroma green background. ${accessoryDirective}`;
+Output ONLY this single clean centered 16-bit HD pixel art sprite on pure flat solid magenta (${CHROMA_BG_HEX}) background. ${accessoryDirective}`;
 }
 
 export interface ProcessedPreviewSpriteResult {

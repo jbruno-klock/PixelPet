@@ -12,6 +12,35 @@ import {
   resolvePetSelectedAccessoryNames,
 } from './storeCatalog.js';
 
+export const CHROMA_BG_HEX = '#FF00FF';
+export const NEUTRAL_ANCHOR_HEX = '#E6E6E6';
+
+export const WINGED_SPECIES_MANDATORY_RULE =
+  'Wings MUST be drawn as solid opaque pixel art (crisp white and pale sky-blue shading) fully enclosed by a solid 1px dark outline, clearly attached to the back. NO translucent/alpha-blended wings, NO blurry wing motion streaks, NO thin disconnected 1px floating lines.';
+
+const WINGED_SPECIES_RE =
+  /(abelha|\bbee\b|joaninha|ladybug|borboleta|butterfly|lib[eé]lula|dragonfly|vespa|wasp|mariposa|moth|besouro|beetle|vagalume|firefly|inseto|insect|\bave\b|p[aá]ssaro|bird|calopsita|cockatiel|coruja|owl|periquito|parakeet|papagaio|parrot|arara|macaw|can[aá]rio|canary|pombo|pigeon|morcego|\bbat\b|drag[aã]o|dragon|\bfada\b|fairy|wing|asa)/i;
+
+export function isWingedSpecies(params: {
+  animalType?: string;
+  customAnimalLabel?: string;
+  speciesProfile?: SpeciesProfile;
+  description?: string;
+  characterSheet?: string;
+}): boolean {
+  if (params.speciesProfile?.locomotionType === 'flyer') return true;
+  if (params.animalType === 'passaro') return true;
+  const combined = [
+    params.animalType || '',
+    params.customAnimalLabel || '',
+    params.speciesProfile?.speciesLabel || '',
+    params.speciesProfile?.anatomySummary || '',
+    params.description || '',
+    params.characterSheet || '',
+  ].join(' ');
+  return WINGED_SPECIES_RE.test(combined);
+}
+
 export interface SheetPoseSpec {
   name: string;
   promptHint: string;
@@ -31,22 +60,26 @@ function buildPrimaryPoses(speciesProfile?: SpeciesProfile): SheetPoseSpec[] {
   const loco = speciesProfile?.locomotionType || 'quadruped';
 
   if (loco === 'flyer') {
-    const idleBase = ov.idle || 'perched calmly facing right on both bird feet with wings folded';
-    const walkBase = ov.walk || 'cute small perched bird hop/step sideways facing right with wings tucked';
-    const happyBase = ov.happy || 'chirping happily facing right with cheerful squinted eyes and fluttering wings';
-    const stretchBase = ov.stretch || 'stretching one wing and tail feathers out gracefully';
+    const idleBase =
+      ov.idle || 'perched or hovering calmly facing right with solid opaque outlined wings neatly folded';
+    const walkBase =
+      ov.walk || 'cute small hop/step or gentle buzz-glide facing right with solid opaque outlined wings tucked';
+    const happyBase =
+      ov.happy || 'cheerful happy pose facing right with squinted smiling eyes and fluttering opaque outlined wings';
+    const stretchBase =
+      ov.stretch || 'stretching solid opaque outlined wings gracefully facing right';
     return [
       { name: 'idle1', promptHint: `${idleBase}, bright alert eyes open` },
       { name: 'idle2', promptHint: `${idleBase}, gentle blinking eyes closed` },
       { name: 'idle3', promptHint: `${idleBase}, cute curious head tilt` },
-      { name: 'sit_front', promptHint: 'perched calmly facing slightly toward viewer, warm adorable expression' },
+      { name: 'sit_front', promptHint: 'resting calmly facing slightly toward viewer, warm adorable expression' },
       { name: 'walk1', promptHint: `${walkBase}, frame 1 step forward` },
       { name: 'walk2', promptHint: `${walkBase}, frame 2 tiny mid-hop lift` },
-      { name: 'walk3', promptHint: `${walkBase}, frame 3 alternate foot step` },
-      { name: 'walk4', promptHint: `${walkBase}, frame 4 landing neatly perched` },
+      { name: 'walk3', promptHint: `${walkBase}, frame 3 alternate step/bob` },
+      { name: 'walk4', promptHint: `${walkBase}, frame 4 landing neatly balanced` },
       { name: 'happy1', promptHint: `${happyBase}, pose 1` },
-      { name: 'happy2', promptHint: `${happyBase}, pose 2 excited bounce with beak open singing` },
-      { name: 'happy3', promptHint: `${happyBase}, pose 3 affectionate puffed cozy feathers` },
+      { name: 'happy2', promptHint: `${happyBase}, pose 2 excited bounce celebrating` },
+      { name: 'happy3', promptHint: `${happyBase}, pose 3 affectionate cozy happy pose` },
       { name: 'stretch1', promptHint: `${stretchBase}, facing right` },
     ];
   }
@@ -105,19 +138,19 @@ function buildPrimaryPoses(speciesProfile?: SpeciesProfile): SheetPoseSpec[] {
     { name: 'sit_front', promptHint: 'resting/sitting calmly facing slightly toward viewer, warm adorable smile' },
     {
       name: 'walk1',
-      promptHint: `complete 4-paw diagonal gait side-profile walking cycle facing right (ALL 4 front and hind paws actively moving, STRICTLY FORBIDDEN to keep hind legs static or copied from sitting/standing) — phase 1: left front paw extended forward and right hind paw pushing off backward, while right front paw and left hind paw cross under the torso${walkHint}`,
+      promptHint: `full side-profile walking cycle facing right — walk1 (contact): front-left paw reaching forward touching ground, front-right paw pushing back, HIND-RIGHT leg stepping forward under belly, HIND-LEFT leg fully extended backward pushing off ground, subtle hip and tail motion${walkHint}`,
     },
     {
       name: 'walk2',
-      promptHint: `complete 4-paw diagonal gait side-profile walking cycle facing right (ALL 4 front and hind paws actively moving, STRICTLY FORBIDDEN to keep hind legs static or copied from sitting/standing) — phase 2: left front paw planted on the ground bearing weight and left hind paw advancing flexed forward, with slight hip lift and natural tail sway${walkHint}`,
+      promptHint: `full side-profile walking cycle facing right — walk2 (passing): front-left leg vertical supporting weight, front-right paw lifted bent forward, HIND-RIGHT leg vertical under hip, HIND-LEFT hind paw lifted mid-stride, natural hip bob and tail sway${walkHint}`,
     },
     {
       name: 'walk3',
-      promptHint: `complete 4-paw diagonal gait side-profile walking cycle facing right (ALL 4 front and hind paws actively moving, STRICTLY FORBIDDEN to keep hind legs static or copied from sitting/standing) — phase 3: right front paw extended forward and left hind paw pushing off backward, with opposite front and hind paws passing under the torso${walkHint}`,
+      promptHint: `full side-profile walking cycle facing right — walk3 (opposite contact): front-right paw reaching forward touching ground, front-left paw pushing back, HIND-LEFT leg stepping forward under belly, HIND-RIGHT leg fully extended backward pushing off ground, subtle hip and tail motion${walkHint}`,
     },
     {
       name: 'walk4',
-      promptHint: `complete 4-paw diagonal gait side-profile walking cycle facing right (ALL 4 front and hind paws actively moving, STRICTLY FORBIDDEN to keep hind legs static or copied from sitting/standing) — phase 4: right front paw planted on the ground bearing weight and right hind paw advancing flexed forward, completing the fluid stride${walkHint}`,
+      promptHint: `full side-profile walking cycle facing right — walk4 (opposite passing): front-right leg vertical supporting weight, front-left paw lifted bent forward, HIND-LEFT leg vertical under hip, HIND-RIGHT hind paw lifted mid-stride, natural hip bob and tail sway${walkHint}`,
     },
     { name: 'happy1', promptHint: `happy joyful pose facing right, cheerful squinted smiling eyes${happyHint}` },
     { name: 'happy2', promptHint: `excited happy bounce pose, beaming expression${happyHint}` },
@@ -131,22 +164,37 @@ function buildSecondaryPoses(speciesProfile?: SpeciesProfile): SheetPoseSpec[] {
   const loco = speciesProfile?.locomotionType || 'quadruped';
 
   if (loco === 'flyer') {
-    const runBase = ov.run || 'full wing-flap mid-air flying cycle facing right with wings spread';
-    const sleepBase = ov.sleep || 'fluffed up peacefully perched asleep with eyes gently closed';
-    const jumpBase = ov.jump || 'energetic upward takeoff with strong wingbeat';
+    const sleepBase = ov.sleep || 'cozy peacefully asleep with eyes gently closed and solid opaque outlined wings resting neatly';
+    const jumpBase = ov.jump || 'energetic upward takeoff with strong opaque outlined wingbeat';
     return [
-      { name: 'run1', promptHint: `${runBase}, frame 1 wings raised high at top of upstroke` },
-      { name: 'run2', promptHint: `${runBase}, frame 2 wings sweeping powerfully downward` },
-      { name: 'run3', promptHint: `${runBase}, frame 3 wings extended low at bottom of downstroke` },
-      { name: 'run4', promptHint: `${runBase}, frame 4 wings folding slightly for upward recovery` },
-      { name: 'crouch', promptHint: 'crouched low perched ready to take off facing right, intense curious eyes' },
-      { name: 'stalk', promptHint: 'leaning forward curiously perched facing right peering closely' },
+      {
+        name: 'run1',
+        promptHint:
+          '4-beat flight cycle facing right, body centered in cell with wide clear #FF00FF margin around wings — upstroke: solid opaque outlined wings spread wide upward above the back',
+      },
+      {
+        name: 'run2',
+        promptHint:
+          '4-beat flight cycle facing right, body centered in cell with wide clear #FF00FF margin around wings — mid-downstroke: solid opaque outlined wings sweeping halfway down',
+      },
+      {
+        name: 'run3',
+        promptHint:
+          '4-beat flight cycle facing right, body centered in cell with wide clear #FF00FF margin around wings — downstroke: solid opaque outlined wings spread wide downward below body level',
+      },
+      {
+        name: 'run4',
+        promptHint:
+          '4-beat flight cycle facing right, body centered in cell with wide clear #FF00FF margin around wings — mid-upstroke: solid opaque outlined wings lifting halfway back up',
+      },
+      { name: 'crouch', promptHint: 'crouched low ready to take off facing right, intense curious eyes' },
+      { name: 'stalk', promptHint: 'leaning forward curiously facing right peering closely' },
       { name: 'jump', promptHint: `${jumpBase}, facing right` },
-      { name: 'sprint', promptHint: 'sleek high-speed swooping dive flight facing right, wings swept back' },
+      { name: 'sprint', promptHint: 'sleek high-speed swooping flight facing right, solid opaque outlined wings angled back' },
       { name: 'sleep1', promptHint: `${sleepBase}, calm resting breath` },
       { name: 'sleep2', promptHint: `${sleepBase}, gentle breathing rise` },
-      { name: 'stretch2', promptHint: ov.stretch || 'both wings raised in a proud bird stretch facing right' },
-      { name: 'grab', promptHint: 'gently held mid-air looking surprised with tiny feet tucked and wings fluttering slightly' },
+      { name: 'stretch2', promptHint: ov.stretch || 'both solid opaque outlined wings raised in a proud stretch facing right' },
+      { name: 'grab', promptHint: 'gently held mid-air looking surprised with tiny feet tucked and solid opaque outlined wings fluttering slightly' },
     ];
   }
 
@@ -199,19 +247,19 @@ function buildSecondaryPoses(speciesProfile?: SpeciesProfile): SheetPoseSpec[] {
     return [
       {
         name: 'run1',
-        promptHint: `continuous dynamic gallop/running cycle facing right (STRICTLY FORBIDDEN to sit or stand still) — phase 1: powerful rear push-off with body leaning forward${runHint}`,
+        promptHint: `dynamic gallop/bounding cycle facing right — run1 (push-off): hind legs pushing hard off the ground, front paws lifted stretching forward, body leaning forward${runHint}`,
       },
       {
         name: 'run2',
-        promptHint: `continuous dynamic gallop/running cycle facing right (STRICTLY FORBIDDEN to sit or stand still) — phase 2: extended aerial gallop suspension phase with all 4 paws stretched out${runHint}`,
+        promptHint: `dynamic gallop/bounding cycle facing right — run2 (low stretch): body stretched horizontally LOW near the ground, front paws reaching forward, hind legs trailing back (NOT floating high up, NOT standing still)${runHint}`,
       },
       {
         name: 'run3',
-        promptHint: `continuous dynamic gallop/running cycle facing right (STRICTLY FORBIDDEN to sit or stand still) — phase 3: front paws landing forward absorbing impact${runHint}`,
+        promptHint: `dynamic gallop/bounding cycle facing right — run3 (front catch): front paws landing/planting on the ground, hind legs curling forward underneath the belly${runHint}`,
       },
       {
         name: 'run4',
-        promptHint: `continuous dynamic gallop/running cycle facing right (STRICTLY FORBIDDEN to sit or stand still) — phase 4: gathered tucked body with hind paws brought under torso ready for next impulse${runHint}`,
+        promptHint: `dynamic gallop/bounding cycle facing right — run4 (gathered): spine arched/bunched tightly, front and hind paws tucked/crossing under the belly ready to spring (NEVER sitting upright!)${runHint}`,
       },
       { name: 'crouch', promptHint: 'low crouched ready stance facing right, focused cute eyes' },
       { name: 'stalk', promptHint: 'stealthy low sneaking stride facing right, intense curious eyes' },
@@ -224,23 +272,23 @@ function buildSecondaryPoses(speciesProfile?: SpeciesProfile): SheetPoseSpec[] {
     ];
   }
 
-  // Quadruped grounded low gallop: at least 3 of 4 frames have paws planted on the ground baseline
+  // Quadruped grounded low gallop: 4 clear phases (push-off, low stretch, front catch, gathered)
   return [
     {
       name: 'run1',
-      promptHint: `grounded low gallop/running cycle facing right (STRICTLY FORBIDDEN to sit or stand still; at least 3 of 4 run frames MUST have paws planted on the ground line; STRICTLY FORBIDDEN to draw 3 consecutive airborne stretched frames) — phase 1: powerful rear push-off with hind paws firmly planted on the ground line and front paws projected forward${runHint}`,
+      promptHint: `grounded 4-phase gallop running cycle facing right — run1 (push-off): hind legs pushing hard off the ground, front paws lifted stretching forward, body leaning forward${runHint}`,
     },
     {
       name: 'run2',
-      promptHint: `grounded low gallop/running cycle facing right (STRICTLY FORBIDDEN to sit or stand still; ONLY frame without ground contact; STRICTLY FORBIDDEN to draw 3 consecutive airborne stretched frames) — phase 2: brief low aerial gallop suspension skimming close to the ground line${runHint}`,
+      promptHint: `grounded 4-phase gallop running cycle facing right — run2 (low stretch): body stretched horizontally LOW near the ground, front paws reaching forward, hind legs trailing back (NOT floating high up, NOT standing still)${runHint}`,
     },
     {
       name: 'run3',
-      promptHint: `grounded low gallop/running cycle facing right (STRICTLY FORBIDDEN to sit or stand still; at least 3 of 4 run frames MUST have paws planted on the ground line) — phase 3: front paws landing firmly planted on the ground line absorbing the stride${runHint}`,
+      promptHint: `grounded 4-phase gallop running cycle facing right — run3 (front catch): front paws landing/planting on the ground, hind legs curling forward underneath the belly${runHint}`,
     },
     {
       name: 'run4',
-      promptHint: `grounded low gallop/running cycle facing right (STRICTLY FORBIDDEN to sit or stand still; at least 3 of 4 run frames MUST have paws planted on the ground line) — phase 4: low gathered tucked body with hind paws brought under torso touching the ground line ready for next impulse${runHint}`,
+      promptHint: `grounded 4-phase gallop running cycle facing right — run4 (gathered): spine arched/bunched tightly, front and hind paws tucked/crossing under the belly ready to spring (NEVER sitting upright!)${runHint}`,
     },
     { name: 'crouch', promptHint: 'low crouched ready stance facing right, focused cute eyes' },
     { name: 'stalk', promptHint: 'stealthy low sneaking stride facing right, intense curious eyes' },
@@ -310,7 +358,7 @@ function buildPersonalityPoses(
   const loco = speciesProfile?.locomotionType || 'quadruped';
   const gestureActor =
     loco === 'flyer'
-      ? 'raising one wing/beak forward'
+      ? 'raising one wing/front appendage forward'
       : loco === 'aquatic'
         ? 'flicking pectoral fin/mouth forward'
         : loco === 'crawler'
@@ -320,37 +368,37 @@ function buildPersonalityPoses(
   switch (personality) {
     case 'brabo':
       return [
-        { name: 'hiss', promptHint: `grumpy puffed/defensive stance, fierce cute scowl${hissOv}, body isolated on solid green` },
-        { name: 'bite', promptHint: 'feisty playful forward nibble/snap lunge with wide expressive eyes, body isolated on solid green' },
+        { name: 'hiss', promptHint: `grumpy puffed/defensive stance, fierce cute scowl${hissOv}, body isolated on solid ${CHROMA_BG_HEX}` },
+        { name: 'bite', promptHint: `feisty playful forward nibble/snap lunge with wide expressive eyes, body isolated on solid ${CHROMA_BG_HEX}` },
         { name: 'scratch_prep', promptHint: `ready wind-up stance ${gestureActor}, grumpy focused eyebrows, body ONLY with zero props or lines` },
-        { name: 'scratch', promptHint: `quick playful swipe/nudge ${gestureActor}, body ONLY isolated on solid #00FF00 with NO slash lines, NO glass, NO frame` },
+        { name: 'scratch', promptHint: `quick playful swipe/nudge ${gestureActor}, body ONLY isolated on solid ${CHROMA_BG_HEX} with NO slash lines, NO glass, NO frame` },
         { name: 'flip', promptHint: 'feisty mid-air/dynamic sideways dodge roll' },
         { name: 'spin_jump', promptHint: 'energetic feisty pounce/dart burst' },
       ];
     case 'eletrico':
       return [
-        { name: 'hiss', promptHint: `hyper-alert startled pose, wide sparkling eyes${hissOv}, body isolated on solid green` },
-        { name: 'bite', promptHint: 'playful speedy forward chomp/lunge, body isolated on solid green' },
+        { name: 'hiss', promptHint: `hyper-alert startled pose, wide sparkling eyes${hissOv}, body isolated on solid ${CHROMA_BG_HEX}` },
+        { name: 'bite', promptHint: `playful speedy forward chomp/lunge, body isolated on solid ${CHROMA_BG_HEX}` },
         { name: 'scratch_prep', promptHint: `eager wind-up pose ${gestureActor}, body ONLY with zero props or lines` },
-        { name: 'scratch', promptHint: `playful fast pat/flick ${gestureActor}, body ONLY isolated on solid #00FF00 with NO slash lines, NO glass, NO frame` },
+        { name: 'scratch', promptHint: `playful fast pat/flick ${gestureActor}, body ONLY isolated on solid ${CHROMA_BG_HEX} with NO slash lines, NO glass, NO frame` },
         { name: 'flip', promptHint: 'acrobatic mid-air somersault/twirl pose' },
         { name: 'spin_jump', promptHint: 'joyful spinning star-burst leap/loop' },
       ];
     case 'dorminhoco':
       return [
-        { name: 'hiss', promptHint: `sleepy mildly annoyed grumble pose, half-closed eyes${hissOv}, body isolated on solid green` },
-        { name: 'bite', promptHint: 'big cozy wide-mouth sleepy yawn, body isolated on solid green' },
+        { name: 'hiss', promptHint: `sleepy mildly annoyed grumble pose, half-closed eyes${hissOv}, body isolated on solid ${CHROMA_BG_HEX}` },
+        { name: 'bite', promptHint: `big cozy wide-mouth sleepy yawn, body isolated on solid ${CHROMA_BG_HEX}` },
         { name: 'scratch_prep', promptHint: `lazy gentle pose ${gestureActor}, body ONLY with zero props or lines` },
-        { name: 'scratch', promptHint: `gentle lazy pat/nudge ${gestureActor}, body ONLY isolated on solid #00FF00 with NO slash lines, NO glass, NO frame` },
+        { name: 'scratch', promptHint: `gentle lazy pat/nudge ${gestureActor}, body ONLY isolated on solid ${CHROMA_BG_HEX} with NO slash lines, NO glass, NO frame` },
         { name: 'flip', promptHint: 'playful relaxed roll/turn showing cozy underside' },
         { name: 'spin_jump', promptHint: 'soft small cheerful bounce/drift' },
       ];
     default:
       return [
-        { name: 'hiss', promptHint: `playful startled spook pose${hissOv}, body isolated on solid green` },
-        { name: 'bite', promptHint: 'playful gentle nibble/nudge forward, body isolated on solid green' },
+        { name: 'hiss', promptHint: `playful startled spook pose${hissOv}, body isolated on solid ${CHROMA_BG_HEX}` },
+        { name: 'bite', promptHint: `playful gentle nibble/nudge forward, body isolated on solid ${CHROMA_BG_HEX}` },
         { name: 'scratch_prep', promptHint: `cute playful ready pose ${gestureActor}, body ONLY with zero props or lines` },
-        { name: 'scratch', promptHint: `cute playful pat/nudge ${gestureActor}, body ONLY isolated on solid #00FF00 with NO slash lines, NO glass, NO frame` },
+        { name: 'scratch', promptHint: `cute playful pat/nudge ${gestureActor}, body ONLY isolated on solid ${CHROMA_BG_HEX} with NO slash lines, NO glass, NO frame` },
         { name: 'flip', promptHint: 'playful joyful twirl/flip' },
         { name: 'spin_jump', promptHint: 'cheerful celebratory hop/dart' },
       ];
@@ -373,7 +421,7 @@ export function getTertiarySheetGrid(
   const fall1Hint =
     ov.fall ||
     (loco === 'flyer'
-      ? 'gliding smoothly downward with both wings open wide'
+      ? 'gliding smoothly downward with both solid opaque outlined wings open wide'
       : loco === 'aquatic'
         ? 'drifting gracefully suspended in water with fins spread'
         : 'mid-air falling pose 1, balanced and cute');
@@ -381,7 +429,7 @@ export function getTertiarySheetGrid(
     ov.fall
       ? `${ov.fall}, alternate frame 2 preparing to settle`
       : loco === 'flyer'
-        ? 'gliding softly downward with wings angled ready to land on feet'
+        ? 'gliding softly downward with solid opaque outlined wings angled ready to settle'
         : loco === 'aquatic'
           ? 'drifting gently stabilizing fins calmly'
           : 'mid-air falling pose 2, preparing to land safely';
@@ -389,7 +437,7 @@ export function getTertiarySheetGrid(
   const tapBase =
     ov.screenTap ||
     (loco === 'flyer'
-      ? 'facing viewer curiously pecking gently forward with beak'
+      ? 'facing viewer curiously tapping or pecking gently forward'
       : loco === 'aquatic'
         ? 'facing viewer pressing mouth softly forward curiously'
         : loco === 'crawler'
@@ -402,25 +450,25 @@ export function getTertiarySheetGrid(
     ...personalityPoses,
     {
       name: 'screen_tap1',
-      promptHint: `${tapBase} (frame 1) — draw ONLY the isolated pet body on solid #00FF00, NEVER draw a glass pane, screen border, diagonal reflection stripes, or rectangular frame`,
+      promptHint: `${tapBase} (frame 1) — draw ONLY the isolated pet body on solid ${CHROMA_BG_HEX}, NEVER draw a glass pane, screen border, diagonal reflection stripes, or rectangular frame`,
     },
     {
       name: 'screen_tap2',
-      promptHint: `${tapBase} (frame 2 animated reaction with bright curious eyes) — draw ONLY the isolated pet body on solid #00FF00, NEVER draw a glass pane, screen border, diagonal reflection stripes, or rectangular frame`,
+      promptHint: `${tapBase} (frame 2 animated reaction with bright curious eyes) — draw ONLY the isolated pet body on solid ${CHROMA_BG_HEX}, NEVER draw a glass pane, screen border, diagonal reflection stripes, or rectangular frame`,
     },
     {
       name: 'groom',
       promptHint:
         loco === 'flyer'
-          ? 'calmly preening wing feathers with beak, happy closed eyes, body isolated on solid green'
+          ? `calmly preening or resting peacefully with happy closed eyes, body isolated on solid ${CHROMA_BG_HEX}`
           : loco === 'aquatic'
-            ? 'calmly blowing a tiny cute expression while hovering happily, body isolated on solid green'
-            : 'calm happy self-care/relaxing pose with eyes happily closed, body isolated on solid green',
+            ? `calmly blowing a tiny cute expression while hovering happily, body isolated on solid ${CHROMA_BG_HEX}`
+            : `calm happy self-care/relaxing pose with eyes happily closed, body isolated on solid ${CHROMA_BG_HEX}`,
     },
     {
       name: 'curious',
       promptHint:
-        'leaning slightly forward attentively with big curious sparkling eyes, body isolated on solid green',
+        `leaning slightly forward attentively with big curious sparkling eyes, body isolated on solid ${CHROMA_BG_HEX}`,
     },
   ];
 
@@ -447,11 +495,11 @@ export function getTertiarySheetGrid(
     customPoses.push(
       {
         name: `${safeId}_1`,
-        promptHint: `EXCLUSIVE CLIENT TRICK "${action.label}" (frame 1 of 2): ${action.frame1Prompt}, strictly faithful to the real species anatomy, body isolated on solid #00FF00 with NO text, NO props frame, NO shadows`,
+        promptHint: `EXCLUSIVE CLIENT TRICK "${action.label}" (frame 1 of 2): ${action.frame1Prompt}, strictly faithful to the real species anatomy, body isolated on solid ${CHROMA_BG_HEX} with NO text, NO props frame, NO shadows`,
       },
       {
         name: `${safeId}_2`,
-        promptHint: `EXCLUSIVE CLIENT TRICK "${action.label}" (frame 2 of 2): ${action.frame2Prompt}, strictly faithful to the real species anatomy, body isolated on solid #00FF00 with NO text, NO props frame, NO shadows`,
+        promptHint: `EXCLUSIVE CLIENT TRICK "${action.label}" (frame 2 of 2): ${action.frame2Prompt}, strictly faithful to the real species anatomy, body isolated on solid ${CHROMA_BG_HEX} with NO text, NO props frame, NO shadows`,
       }
     );
   }
@@ -546,12 +594,13 @@ function formatGridInstructions(grid: SheetGridSpec): string {
   return lines.join('\n');
 }
 
-const CORE_STYLE_REQUIREMENTS = `MANDATORY ART DIRECTION:
-- High-detail 16-bit / 32-bit modern pixel art sprite sheet (SNES/GBA anime-cute style, Stardew Valley / modern indie quality), crisp 1px dark outline, rich 3-tone cel shading, expressive eyes with white specular highlights, faithful colors, real anatomical texture (feathers, scales, shell, smooth skin, plush, or coat), silhouette, and exact markings from the reference photo.
-- Strictly FORBIDDEN: NOT chunky 8-bit Atari blocks, NO blurry anti-aliasing, NO checkerboard background, NO drop shadows, NO ground shadows, NO grid lines, NO borders, NO frames, NO text or labels inside the cells. NEVER add mammal ears, extra legs, or fur if the real species does not have them.
-- BACKGROUND & SPACING: Generous wide empty spacing between every sprite on a flat solid chroma green (#00FF00) background so NO two poses ever touch or overlap. NO grid lines, NO borders, NO frames, NO drop shadows, NO text labels.
-- ISOLATED BODY RULE (CRITICAL FOR screen_tap AND scratch POSES): Draw ONLY the pet body isolated on solid #00FF00 background — NEVER draw a glass pane, screen border, aquarium tank, window, diagonal reflection stripes, claw marks, or rectangular frame.
-- LAYOUT & SCALE: Place each sprite cleanly inside an invisible, spacious 4x3 arrangement with wide pure #00FF00 margins between every column and every row. Every pose must depict the EXACT SAME character at the EXACT SAME consistent body scale and proportion.`;
+const CORE_STYLE_REQUIREMENTS = `MANDATORY ART DIRECTION (16-BIT HD DEFINITIVE STANDARD):
+- High-detail 16-bit / 32-bit modern pixel art sprite sheet (SNES/GBA anime-cute style), crisp 1px dark closed outline around the entire silhouette, rich 3-to-4 tone cel shading, expressive eyes with white specular highlights, faithful breed proportions, ears, tail, and coat markings from the reference photo.
+- Strictly FORBIDDEN: NOT chunky 8-bit Atari blocks, NO blurry anti-aliasing, NO semi-transparent feathers/wings, NO drop shadows, NO ground lines, NO glass frames/rectangles around poses, NO checkerboard background, NO text or labels. NEVER add mammal ears, extra legs, or fur if the real species does not have them.
+- HIGH-RES ROOMY CELLS: Draw large, finely detailed 16-bit HD sprites inside a clean, roomy 4x3 layout (12 poses max — never cramped) with generous wide empty solid pure magenta (${CHROMA_BG_HEX}) margins between every column and every row so NO two poses ever touch or overlap. NO grid lines, NO borders, NO frames, NO text labels.
+- BACKGROUND CHROMA KEY: 100% flat solid pure magenta (${CHROMA_BG_HEX}) background everywhere outside the sprites. NEVER let the ${CHROMA_BG_HEX} background tint or color-bleed onto fur, feathers, white wings, gray/yellow coats, or shading.
+- ISOLATED BODY RULE (CRITICAL FOR screen_tap AND scratch POSES): Draw ONLY the pet body isolated on solid ${CHROMA_BG_HEX} background — NEVER draw a glass pane, screen border, aquarium tank, window, diagonal reflection stripes, claw marks, or rectangular frame.
+- SCALE CONSISTENCY: Every pose must depict the EXACT SAME character at the EXACT SAME consistent body scale, silhouette proportion, and pixel density.`;
 
 export function buildPrimarySheetPrompt(params: {
   pet: BackendPetInput;
@@ -579,25 +628,36 @@ export function buildPrimarySheetPrompt(params: {
     effectiveSelectedAccessory
   );
   const mandatoryTraitsText = formatVisualTraitsBlock(pet, visualTraits);
+  const winged = isWingedSpecies({
+    animalType: pet.animalType,
+    customAnimalLabel: pet.customAnimalLabel,
+    speciesProfile: profile,
+    description: pet.customDescription,
+    characterSheet,
+  });
 
   const previewAnchorBlock = hasPreviewAnchor
     ? `
 APPROVED PIXEL ART PREVIEW ANCHOR (CRITICAL — 100% VISUAL CONSISTENCY):
-- The FIRST attached reference image is the exact 16-bit pixel art preview ("idle1") shown on a neutral light-gray (#EFEFEF) background that the customer already saw and approved before checkout.
-- You MUST treat that approved pixel art sprite as the STRICT VISUAL MASTER ANCHOR for all ${grid.poses.length} poses in this sheet: preserve its exact face, eye shape, colors, spots/stripes, ear/beak/fin proportions, 1px dark outline style, pixel density, shading style, and accessories 100% identically.
-- STRICT COLOR & PALETTE LOCK: Match the EXACT fur/coat RGB colors, warmth, and shading tones of the reference sprites. NEVER let the #00FF00 background tint or shift gray, white, or brown fur toward green/olive.
+- The FIRST attached reference image is the exact 16-bit HD pixel art preview ("idle1") shown on a neutral light-gray (${NEUTRAL_ANCHOR_HEX}) background that the customer already saw and approved before checkout.
+- You MUST treat that approved pixel art sprite as the STRICT VISUAL MASTER ANCHOR for all ${grid.poses.length} poses in this sheet: preserve its exact face, eye shape, colors, spots/stripes, ear/beak/fin/wing proportions, 1px dark closed outline style, pixel density, 3-to-4 tone shading style, and accessories 100% identically.
+- STRICT COLOR & PALETTE LOCK: Match the EXACT fur/coat/feather RGB colors, warmth, and shading tones of the reference sprite. NEVER let the ${CHROMA_BG_HEX} background tint or shift gray, white, yellow, or brown colors.
 - Use the accompanying real pet photo(s) strictly as supplementary references for side/back angles and anatomy details that are not visible from the front preview.
 `
     : '';
 
   const walkCycleRule =
     profile.locomotionType === 'quadruped' || profile.locomotionType === 'hopper'
-      ? '\n- STRICT 4-PAW DIAGONAL WALK CYCLE RULE: ALL four walk poses (walk1, walk2, walk3, walk4) MUST form a complete side-profile diagonal gait where ALL FOUR PAWS (both front AND hind legs) clearly change position in every single frame — STRICTLY FORBIDDEN to keep hind legs static or copied from a sitting/standing pose.'
+      ? '\n- STRICT 4-PAW SIDE-PROFILE WALK CYCLE RULE: ALL four walk poses (walk1, walk2, walk3, walk4) MUST be drawn in full side-profile (facing right) with distinct contact/passing articulation of BOTH front paws AND BOTH hind legs plus subtle hip/tail motion. NEVER freeze the back legs, NEVER draw a sitting or standing-still pose in walk1..walk4, all 4 legs must visibly alternate positions across the 4 frames.'
       : '';
 
-  return `Create the ${grid.title} (exact ${grid.cols} columns x ${grid.rows} rows = ${grid.poses.length} widely separated sprites) for a custom Windows Desktop Pet based faithfully on the attached reference image(s).
+  const wingedRule = winged
+    ? `\n- WINGED SPECIES RULE (MANDATORY IN EVERY POSE): ${WINGED_SPECIES_MANDATORY_RULE}`
+    : '';
+
+  return `Create the ${grid.title} (exact ${grid.cols} columns x ${grid.rows} rows = ${grid.poses.length} widely separated 16-bit HD sprites) for a custom Windows Desktop Pet based faithfully on the attached reference image(s).
 ${previewAnchorBlock}
-${CORE_STYLE_REQUIREMENTS}${walkCycleRule}
+${CORE_STYLE_REQUIREMENTS}${walkCycleRule}${wingedRule}
 
 ACCESSORY LOCK RULE (MANDATORY IN ALL ${grid.poses.length} POSES):
 - ${accessoryDirective}
@@ -613,10 +673,10 @@ PET IDENTITY, REAL ANATOMY & CHARACTER SHEET:
 - Multimodal Character Sheet: ${characterSheet}
 - Color Palette Guide: ${formatPaletteGuide(palette, chosenAccessories.length > 0)}
 
-EXACT ${grid.cols}x${grid.rows} POSES (LEFT-TO-RIGHT, TOP-TO-BOTTOM, WIDE EMPTY #00FF00 GAPS, NO TEXT LABELS):
+EXACT ${grid.cols}x${grid.rows} POSES (LEFT-TO-RIGHT, TOP-TO-BOTTOM, WIDE EMPTY ${CHROMA_BG_HEX} GAPS, NO TEXT LABELS):
 ${formatGridInstructions(grid)}
 
-Remember: Generous wide empty spacing between every sprite on a flat solid chroma green (#00FF00) background so NO two poses ever touch or overlap. NO grid lines, NO borders, NO frames, NO drop shadows, NO text labels. ${accessoryDirective}`;
+Remember: Generous wide empty spacing between every sprite on a flat solid pure magenta (${CHROMA_BG_HEX}) background so NO two poses ever touch or overlap. NO grid lines, NO borders, NO frames, NO drop shadows, NO ground lines, NO text labels. ${accessoryDirective}`;
 }
 
 export function buildAnchoredSheetPrompt(params: {
@@ -644,25 +704,37 @@ export function buildAnchoredSheetPrompt(params: {
     effectiveSelectedAccessory
   );
   const mandatoryTraitsText = formatVisualTraitsBlock(pet, visualTraits);
+  const winged = isWingedSpecies({
+    animalType: pet.animalType,
+    customAnimalLabel: pet.customAnimalLabel,
+    speciesProfile: profile,
+    description: pet.customDescription,
+    characterSheet,
+  });
 
   const runCycleRule =
-    grid.sheet === 'secondary' && profile.locomotionType === 'quadruped'
-      ? '\n- STRICT GROUNDED LOW GALLOP RULE: ALL four run poses (run1, run2, run3, run4) MUST be a low grounded gallop — at least 3 of the 4 frames (run1, run3, run4) MUST have paws firmly planted on the ground baseline, and ONLY run2 may show a brief low suspension close to the ground (STRICTLY FORBIDDEN to draw 3 consecutive airborne/flying stretched frames or to sit/stand still).'
-      : grid.sheet === 'secondary' && profile.locomotionType === 'hopper'
-        ? '\n- STRICT RUN/GALLOP CYCLE RULE: ALL four run poses (run1, run2, run3, run4) MUST be distinct continuous dynamic gallop/running phases in full motion — STRICTLY FORBIDDEN to draw the pet sitting or standing still in ANY run1..run4 frame.'
+    grid.sheet === 'secondary' &&
+    (profile.locomotionType === 'quadruped' || profile.locomotionType === 'hopper')
+      ? '\n- STRICT GROUNDED 4-PHASE GALLOP RULE: ALL four run poses (run1, run2, run3, run4) MUST depict a real grounded gallop in side-profile facing right: run1 (push-off) with hind legs pushing hard off ground & front paws stretched forward, run2 (low stretch) stretched horizontally LOW near ground (NOT floating high up, NOT standing still), run3 (front catch) with front paws landing on ground & hind legs curling forward, run4 (gathered) with spine arched and paws tucked/crossing under belly ready to spring (NEVER sitting upright!).'
+      : grid.sheet === 'secondary' && profile.locomotionType === 'flyer'
+        ? '\n- STRICT 4-BEAT FLIGHT CYCLE RULE: ALL four run poses (run1, run2, run3, run4) MUST clearly alternate wing angles (upstroke, mid-downstroke, downstroke, mid-upstroke) with the body centered inside each cell and wide clear empty margin around the wings.'
         : '';
 
-  return `Create the ${grid.title} (exact ${grid.cols} columns x ${grid.rows} rows = ${grid.poses.length} widely separated sprites) for the EXACT SAME pixel art character shown in the attached PRIMARY MASTER SPRITE SHEET reference image (presented on a neutral light-gray #EFEFEF background strictly for clean color reference; draw THIS NEW sheet on pure flat #00FF00 chroma green).
+  const wingedRule = winged
+    ? `\n- WINGED SPECIES RULE (MANDATORY IN EVERY POSE): ${WINGED_SPECIES_MANDATORY_RULE}`
+    : '';
+
+  return `Create the ${grid.title} (exact ${grid.cols} columns x ${grid.rows} rows = ${grid.poses.length} widely separated 16-bit HD sprites) for the EXACT SAME pixel art character shown in the attached PRIMARY MASTER SPRITE SHEET reference image (presented on a neutral light-gray ${NEUTRAL_ANCHOR_HEX} background strictly for clean, uncontaminated color reference; draw THIS NEW sheet on 100% pure flat solid magenta ${CHROMA_BG_HEX}).
 
 VISUAL ANCHOR CONSISTENCY (CRITICAL):
-- Match the attached primary sprite sheet's exact art style, pixel density, 1px dark outline weight, head-to-body ratio, real species anatomy, appendages, eyes, facial expression style, colors, markings, and accessories 100% identically.
-- STRICT COLOR & PALETTE LOCK: Match the EXACT fur/coat RGB colors, warmth, and shading tones of the reference sprites. NEVER let the #00FF00 background tint or shift gray, white, or brown fur toward green/olive.
+- Match the attached primary sprite sheet's exact art style, 16-bit HD pixel density, 1px dark closed outline weight, head-to-body ratio, real species anatomy, appendages, eyes, facial expression style, colors, markings, and accessories 100% identically.
+- STRICT COLOR & PALETTE LOCK: Match the EXACT fur/coat/feather RGB colors, warmth, and 3-to-4 tone shading of the reference sprites on ${NEUTRAL_ANCHOR_HEX}. NEVER let the ${CHROMA_BG_HEX} background tint or shift gray, white, yellow, brown, or green colors.
 - Do NOT redesign the character, do NOT change colors or proportions, and keep the exact same character scale across every pose.
 
 ACCESSORY LOCK RULE (MANDATORY IN ALL ${grid.poses.length} POSES):
 - ${accessoryDirective}
 
-${CORE_STYLE_REQUIREMENTS}${runCycleRule}
+${CORE_STYLE_REQUIREMENTS}${runCycleRule}${wingedRule}
 
 PET IDENTITY, REAL ANATOMY & CHARACTER SHEET:
 - Name: ${pet.name}
@@ -674,10 +746,10 @@ PET IDENTITY, REAL ANATOMY & CHARACTER SHEET:
 - Multimodal Character Sheet: ${characterSheet}
 - Color Palette Guide: ${formatPaletteGuide(palette, chosenAccessories.length > 0)}
 
-EXACT ${grid.cols}x${grid.rows} POSES (LEFT-TO-RIGHT, TOP-TO-BOTTOM, WIDE EMPTY #00FF00 GAPS, NO TEXT LABELS):
+EXACT ${grid.cols}x${grid.rows} POSES (LEFT-TO-RIGHT, TOP-TO-BOTTOM, WIDE EMPTY ${CHROMA_BG_HEX} GAPS, NO TEXT LABELS):
 ${formatGridInstructions(grid)}
 
-Remember: Draw ONLY the pet body isolated on solid #00FF00 background — NEVER draw a glass pane, aquarium tank, screen border, diagonal reflection stripes, or rectangular frame. Generous wide empty spacing between every sprite on pure flat #00FF00 so NO two poses ever touch or overlap. STRICT COLOR & PALETTE LOCK: NEVER tint fur/coat toward green or olive. ${accessoryDirective}`;
+Remember: Draw ONLY the pet body isolated on pure flat solid magenta (${CHROMA_BG_HEX}) background — NEVER draw a glass pane, aquarium tank, screen border, diagonal reflection stripes, or rectangular frame. Generous wide empty spacing between every sprite on pure flat ${CHROMA_BG_HEX} so NO two poses ever touch or overlap. STRICT COLOR & PALETTE LOCK: match the exact reference colors from the neutral ${NEUTRAL_ANCHOR_HEX} sheet with zero tinting. ${accessoryDirective}`;
 }
 
 export function buildSecondarySheetPrompt(params: {

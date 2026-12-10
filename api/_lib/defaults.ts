@@ -256,7 +256,7 @@ function inferLocomotionFromHint(animalType: AnimalTypeId, customLabel?: string)
   const hint = `${animalType || ''} ${customLabel || ''}`.toLowerCase();
   if (
     animalType === 'passaro' ||
-    /(\bave\b|p[aá]ssaro|calopsita|coruja|periquito|papagaio|arara|can[aá]rio|pombo|morcego|borboleta|joaninha|abelha|lib[eé]lula|drag[aã]o|\bfada\b)/.test(
+    /(\bave\b|p[aá]ssaro|bird|calopsita|coruja|owl|periquito|papagaio|parrot|arara|can[aá]rio|pombo|morcego|bat\b|borboleta|butterfly|joaninha|ladybug|abelha|bee\b|lib[eé]lula|dragonfly|vespa|wasp|mariposa|moth|besouro|beetle|vagalume|firefly|inseto|insect|drag[aã]o|\bfada\b)/.test(
       hint
     )
   ) {
@@ -315,11 +315,43 @@ export function buildDefaultSpeciesProfile(
   const hint = `${animalType || ''} ${labelClean}`.toLowerCase();
 
   if (locomotion === 'flyer') {
+    const isWingedInsect =
+      /(abelha|\bbee\b|joaninha|ladybug|borboleta|butterfly|lib[eé]lula|dragonfly|vespa|wasp|mariposa|moth|besouro|beetle|vagalume|firefly|inseto|insect)/.test(
+        hint
+      );
+
+    if (isWingedInsect) {
+      return {
+        speciesLabel: labelClean || 'Inseto Alado',
+        locomotionType: 'flyer',
+        anatomySummary:
+          'adorable winged insect body faithful to the reference photo (e.g., fuzzy striped thorax/abdomen or glossy spotted carapace, cute curved antennae, expressive glossy eyes, tiny insect feet, and solid opaque crisp white and pale sky-blue wings fully enclosed by a solid 1px dark outline — NO bird beak, NO bird feathers, NO mammal fur, NO four dog/cat paws)',
+        speedMultiplier: 1.2,
+        canJumpHigh: true,
+        toyStyle: 'seed_treat',
+        toyLabelPt: 'Jogar néctar / florzinha',
+        moveParticle: 'feathers_notes',
+        sounds: { happy: 'BZZ! ♥', angry: 'ZRRR!', tap: 'BZZ BZZ!', action: 'ZOOOM!' },
+        poseOverrides: {
+          idle: 'hovering or resting cutely facing right with opaque outlined wings neatly angled on back',
+          walk: 'cute little fluttering buzz-steps facing right with opaque outlined wings bobbing gently',
+          run: '4-beat mid-air flying cycle with solid opaque outlined wings clearly alternating upstroke, mid-downstroke, downstroke, and mid-upstroke',
+          sleep: 'curled cozy asleep with antennae relaxed, eyes gently closed, and solid opaque wings resting flat on back',
+          fall: 'gliding gently downward with solid opaque outlined wings spread wide',
+          screenTap: 'facing forward curiously nudging with tiny front legs and antennae (isolated body ONLY, NO glass)',
+          stretch: 'stretching solid opaque outlined wings proudly upward',
+          happy: 'buzzing joyfully with cheerful squinted eyes and quick opaque wing flutter',
+          hiss: 'puffed feisty insect stance with angled antennae and raised opaque wings',
+          jump: 'energetic upward buzz-takeoff with strong opaque wingbeat',
+        },
+      };
+    }
+
     return {
       speciesLabel: labelClean || 'Ave',
       locomotionType: 'flyer',
       anatomySummary:
-        'feathered bird body, expressive beak, two small perched bird feet, folded or spread wings, expressive eyes and tail feathers matching the reference photo (NO mammal fur, NO four paws, NO cat/dog ears)',
+        'feathered bird body, expressive beak, two small perched bird feet, solid opaque folded or spread wings with crisp 1px dark outline, expressive eyes and tail feathers matching the reference photo (NO mammal fur, NO four paws, NO cat/dog ears)',
       speedMultiplier: 1.2,
       canJumpHigh: true,
       toyStyle: 'seed_treat',
@@ -329,9 +361,9 @@ export function buildDefaultSpeciesProfile(
       poseOverrides: {
         idle: 'perched calmly on both bird feet with wings neatly folded',
         walk: 'cute little perched bird hops/steps sideways along the bar with wings tucked',
-        run: 'full dynamic wing-flap flying cycle mid-air with wings outstretched and beating',
+        run: '4-beat full wing-flap flying cycle mid-air with solid opaque wings clearly alternating upstroke, mid-downstroke, downstroke, and mid-upstroke',
         sleep: 'puffed up round feathers perched asleep with head tucked slightly and eyes closed',
-        fall: 'gliding gently downward with both wings wide open',
+        fall: 'gliding gently downward with both solid opaque wings wide open',
         screenTap: 'facing forward curiously pecking gently with beak raised (isolated body ONLY, NO glass)',
         stretch: 'stretching one wing and tail feathers wide elegantly',
         happy: 'chirping joyfully with tiny wing flutter and happy closed eyes',

@@ -184,12 +184,12 @@ test('connected-components island detection recovers whole sprites even when the
   for (const sp of sprites) {
     const buf = Buffer.from(sp.dataUrl.replace('data:image/png;base64,', ''), 'base64');
     const decoded = decodeImageRgba(buf);
-    const bbox = extractOpaqueBoundingBox(decoded.data, 220, 180);
+    const bbox = extractOpaqueBoundingBox(decoded.data, TARGET_FRAME_WIDTH, TARGET_FRAME_HEIGHT);
     assert.ok(bbox, `expected intact sprite for ${sp.name}`);
     // Sample center pixel of the sprite's opaque bbox
     const cx = Math.floor((bbox.minX + bbox.maxX) / 2);
     const cy = Math.floor((bbox.minY + bbox.maxY) / 2);
-    const idx = (cy * 220 + cx) << 2;
+    const idx = (cy * TARGET_FRAME_WIDTH + cx) << 2;
     assert.deepEqual(
       [decoded.data[idx], decoded.data[idx + 1], decoded.data[idx + 2]],
       expectedColors[sp.name],
@@ -257,7 +257,7 @@ test('splits a touching double-island along its lowest-density valley without cu
   for (const sp of sprites) {
     const buf = Buffer.from(sp.dataUrl.replace('data:image/png;base64,', ''), 'base64');
     const decoded = decodeImageRgba(buf);
-    const bbox = extractOpaqueBoundingBox(decoded.data, 220, 180);
+    const bbox = extractOpaqueBoundingBox(decoded.data, TARGET_FRAME_WIDTH, TARGET_FRAME_HEIGHT);
     assert.ok(bbox);
     widths.push(bbox.width);
   }
@@ -290,7 +290,7 @@ test('median-based per-sheet scale keeps crouched/sleeping poses proportional an
   for (const sp of sprites) {
     const buf = Buffer.from(sp.dataUrl.replace('data:image/png;base64,', ''), 'base64');
     const decoded = decodeImageRgba(buf);
-    const bbox = extractOpaqueBoundingBox(decoded.data, 220, 180);
+    const bbox = extractOpaqueBoundingBox(decoded.data, TARGET_FRAME_WIDTH, TARGET_FRAME_HEIGHT);
     assert.ok(bbox);
     assert.equal(bbox.maxY, TARGET_BOTTOM_Y - 1);
     heights.push(bbox.height);
@@ -355,9 +355,9 @@ test('3 roomy sheets have <=12 poses each, enforce wide #00FF00 spacing, and for
 
   for (const prompt of [p1, p2, p3]) {
     assert.ok(
-      prompt.includes('Generous wide empty spacing between every sprite on a flat solid chroma green (#00FF00)')
+      prompt.includes('pure magenta (#FF00FF)') && prompt.includes('NO two poses ever touch or overlap')
     );
-    assert.ok(prompt.includes('NO grid lines, NO borders, NO frames, NO drop shadows, NO text labels'));
+    assert.ok(prompt.includes('NO grid lines, NO borders, NO frames, NO text labels'));
     assert.ok(prompt.includes('NEVER draw a glass pane, screen border'));
   }
 

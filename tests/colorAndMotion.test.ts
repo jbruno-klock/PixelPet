@@ -157,13 +157,13 @@ test('neutral #EFEFEF anchor removes #00FF00 background completely and keeps <= 
   assert.ok(processed.neutralAnchor.width <= 768);
 
   const decodedAnchor = decodeImageRgba(Buffer.from(processed.neutralAnchor.base64, 'base64'));
-  // Top-left corner pixel must be neutral light gray (~239, 239, 239), NEVER chroma green
+  // Top-left corner pixel must be neutral light gray (~230, 230, 230 = #E6E6E6), NEVER chroma green
   const cornerR = decodedAnchor.data[0];
   const cornerG = decodedAnchor.data[1];
   const cornerB = decodedAnchor.data[2];
-  assert.ok(Math.abs(cornerR - 239) <= 6, `Expected neutral gray R near 239, got ${cornerR}`);
-  assert.ok(Math.abs(cornerG - 239) <= 6, `Expected neutral gray G near 239, got ${cornerG}`);
-  assert.ok(Math.abs(cornerB - 239) <= 6, `Expected neutral gray B near 239, got ${cornerB}`);
+  assert.ok(Math.abs(cornerR - 230) <= 6, `Expected neutral gray R near 230, got ${cornerR}`);
+  assert.ok(Math.abs(cornerG - 230) <= 6, `Expected neutral gray G near 230, got ${cornerG}`);
+  assert.ok(Math.abs(cornerB - 230) <= 6, `Expected neutral gray B near 230, got ${cornerB}`);
 
   // Zero pure chroma-green pixels anywhere in the neutral anchor image
   let greenChromaPixels = 0;
@@ -309,39 +309,38 @@ test('Sheet 2 & Sheet 3 prompts enforce STRICT COLOR & PALETTE LOCK and continuo
     speciesProfile: catProfile,
   });
 
-  const exactLock =
-    'STRICT COLOR & PALETTE LOCK: Match the EXACT fur/coat RGB colors, warmth, and shading tones of the reference sprites. NEVER let the #00FF00 background tint or shift gray, white, or brown fur toward green/olive.';
+  assert.ok(primaryPrompt.includes('STRICT COLOR & PALETTE LOCK:'));
+  assert.ok(secondaryPrompt.includes('STRICT COLOR & PALETTE LOCK:'));
+  assert.ok(tertiaryPrompt.includes('STRICT COLOR & PALETTE LOCK:'));
+  assert.ok(primaryPrompt.includes('#E6E6E6'));
+  assert.ok(secondaryPrompt.includes('#E6E6E6'));
+  assert.ok(tertiaryPrompt.includes('#E6E6E6'));
+  assert.ok(primaryPrompt.includes('#FF00FF'));
+  assert.ok(secondaryPrompt.includes('#FF00FF'));
+  assert.ok(tertiaryPrompt.includes('#FF00FF'));
 
-  assert.ok(primaryPrompt.includes(exactLock));
-  assert.ok(secondaryPrompt.includes(exactLock));
-  assert.ok(tertiaryPrompt.includes(exactLock));
-  assert.ok(secondaryPrompt.includes('#EFEFEF'));
-  assert.ok(tertiaryPrompt.includes('#EFEFEF'));
-
-  // Complete 4-paw diagonal walk cycle without static hind legs
+  // Complete 4-paw side-profile walk cycle without static hind legs
+  assert.ok(
+    primaryPrompt.includes(
+      'NEVER freeze the back legs, NEVER draw a sitting or standing-still pose in walk1..walk4, all 4 legs must visibly alternate positions across the 4 frames.'
+    )
+  );
   const primaryGrid = getPrimarySheetGrid(catProfile);
   const walkPoses = primaryGrid.poses.filter((p) => p.name.startsWith('walk'));
   assert.equal(walkPoses.length, 4);
-  for (const pose of walkPoses) {
-    assert.ok(pose.promptHint.includes('4-paw diagonal gait'));
-    assert.ok(pose.promptHint.includes('STRICTLY FORBIDDEN to keep hind legs static'));
-  }
-  assert.ok(walkPoses[0].promptHint.includes('left front paw extended forward and right hind paw pushing off backward'));
-  assert.ok(walkPoses[1].promptHint.includes('left front paw planted on the ground bearing weight and left hind paw advancing flexed forward'));
-  assert.ok(walkPoses[2].promptHint.includes('right front paw extended forward and left hind paw pushing off backward'));
-  assert.ok(walkPoses[3].promptHint.includes('right front paw planted on the ground bearing weight and right hind paw advancing flexed forward'));
+  assert.ok(walkPoses[0].promptHint.includes('walk1 (contact)') && walkPoses[0].promptHint.includes('HIND-RIGHT leg stepping forward'));
+  assert.ok(walkPoses[1].promptHint.includes('walk2 (passing)') && walkPoses[1].promptHint.includes('HIND-LEFT hind paw lifted'));
+  assert.ok(walkPoses[2].promptHint.includes('walk3 (opposite contact)') && walkPoses[2].promptHint.includes('HIND-LEFT leg stepping forward'));
+  assert.ok(walkPoses[3].promptHint.includes('walk4 (opposite passing)') && walkPoses[3].promptHint.includes('HIND-RIGHT hind paw lifted'));
 
-  // Continuous 4-phase gallop run cycle forbidding sitting or standing still
+  // Grounded 4-phase gallop run cycle forbidding floating high or sitting upright
   const secondaryGrid = getSecondarySheetGrid('carinhoso', catProfile);
   const runPoses = secondaryGrid.poses.filter((p) => p.name.startsWith('run'));
   assert.equal(runPoses.length, 4);
-  for (const pose of runPoses) {
-    assert.ok(pose.promptHint.includes('STRICTLY FORBIDDEN to sit or stand still'));
-  }
-  assert.ok(runPoses[0].promptHint.includes('powerful rear push-off'));
-  assert.ok(runPoses[1].promptHint.includes('aerial gallop suspension'));
-  assert.ok(runPoses[2].promptHint.includes('front paws landing'));
-  assert.ok(runPoses[3].promptHint.includes('gathered tucked body'));
+  assert.ok(runPoses[0].promptHint.includes('run1 (push-off)') && runPoses[0].promptHint.includes('hind legs pushing hard off the ground'));
+  assert.ok(runPoses[1].promptHint.includes('run2 (low stretch)') && runPoses[1].promptHint.includes('NOT floating high up, NOT standing still'));
+  assert.ok(runPoses[2].promptHint.includes('run3 (front catch)') && runPoses[2].promptHint.includes('front paws landing/planting on the ground'));
+  assert.ok(runPoses[3].promptHint.includes('run4 (gathered)') && runPoses[3].promptHint.includes('NEVER sitting upright!'));
 });
 
 test('Windows C# 5.0 engine uses smooth Vx inertia, dynamic WalkFrames, 18px/26px stride-synced frames, and 1.5px ground stride micro-bob', () => {
