@@ -8,8 +8,8 @@ import {
   type PixelSpriteFrame,
   type SpritePoseName,
   type ToySpriteName,
-} from '../_lib/pixelRenderer.js';
-import { createTrayIconFromPngBuffer } from '../_lib/spriteProcessor.js';
+} from '../pixelRenderer.js';
+import { createTrayIconFromPngBuffer } from '../spriteProcessor.js';
 import {
   buildLaunchersAndReadme,
   buildPetRuntimeConfig,
@@ -17,7 +17,7 @@ import {
   buildPythonSpriteCleanerScript,
   buildWindowsEnginePs1,
   encodeUtf8BomCrlf,
-} from '../_lib/windowsEngine.js';
+} from '../windowsEngine.js';
 import {
   DEFAULT_PALETTES,
   HEX_COLOR_RE,
@@ -25,19 +25,17 @@ import {
   parseRequestBody,
   resolveBackendOrderPetsForDuo,
   sanitizePalette,
-} from '../_lib/defaults.js';
+} from '../defaults.js';
 import {
   assertOrderAuthorizedForPipeline,
   markOrderStatusReady,
-} from '../_lib/orderGuard.js';
+} from '../orderGuard.js';
 import type {
   ApiRequest,
   ApiResponse,
   BackendOrderInput,
   GeneratedSpriteAsset,
-} from '../_lib/types.js';
-
-export const maxDuration = 60;
+} from '../types.js';
 
 function hexToRgba(hex: string): [number, number, number, number] {
   const clean = HEX_COLOR_RE.test(hex) ? hex.slice(1) : '1E1B18';
@@ -124,18 +122,6 @@ function writeHdSpritesToFolder(
     if (!buf || buf.length < 32) continue;
     folder.file(`${safePose}.png`, buf);
     written.set(safePose, buf);
-  }
-
-  // Mirror 4-frame walk/run cycles to 8-frame keys if needed by any legacy consumer
-  for (let i = 1; i <= 4; i++) {
-    const walkSrc = written.get(`walk${i}`);
-    if (walkSrc && !written.has(`walk${i + 4}`)) {
-      folder.file(`walk${i + 4}.png`, walkSrc);
-    }
-    const runSrc = written.get(`run${i}`);
-    if (runSrc && !written.has(`run${i + 4}`)) {
-      folder.file(`run${i + 4}.png`, runSrc);
-    }
   }
 
   return written;
@@ -276,7 +262,7 @@ export async function buildOrderZipBuffer(rawOrder: BackendOrderInput): Promise<
   return zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' });
 }
 
-export default async function handler(req: ApiRequest, res: ApiResponse) {
+export default async function pipelinePackageHandler(req: ApiRequest, res: ApiResponse) {
   if (req.method === 'OPTIONS') {
     res.status(204);
     res.end?.();

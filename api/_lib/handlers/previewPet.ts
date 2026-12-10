@@ -1,10 +1,10 @@
 import crypto from 'node:crypto';
 import { GoogleGenAI } from '@google/genai';
-import { parseRequestBody } from './_lib/defaults.js';
+import { parseRequestBody } from '../defaults.js';
 import {
   callGeminiWithRetryAndFallback,
   formatPipelineErrorResponse,
-} from './_lib/geminiRetry.js';
+} from '../geminiRetry.js';
 import {
   buildSinglePetPreviewPrompt,
   extractClientIp,
@@ -12,10 +12,8 @@ import {
   PreviewRateLimiter,
   processSinglePreviewSprite,
   validateAndNormalizePreviewPayload,
-} from './_lib/previewPet.js';
-import type { ApiRequest, ApiResponse } from './_lib/types.js';
-
-export const maxDuration = 60;
+} from '../previewPet.js';
+import type { ApiRequest, ApiResponse } from '../types.js';
 
 const DEFAULT_IMAGE_MODEL_CHAIN = ['gemini-2.5-flash-image'] as const;
 const ALLOWED_IMAGE_MIMES = new Set(['image/jpeg', 'image/png', 'image/webp']);
@@ -55,7 +53,7 @@ function getGeminiClient(): GoogleGenAI | null {
   });
 }
 
-export default async function handler(req: ApiRequest, res: ApiResponse) {
+export default async function previewPetHandler(req: ApiRequest, res: ApiResponse) {
   const invocationStartedAt = Date.now();
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
   res.setHeader('Cache-Control', 'no-store');

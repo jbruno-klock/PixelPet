@@ -13,10 +13,10 @@ import {
   MercadoPagoConfigError,
   resolveMercadoPagoToken,
 } from '../api/_lib/mercadoPago.js';
-import { processCreatePayment } from '../api/payments/create.js';
-import { processPaymentWebhook } from '../api/payments/webhook.js';
-import statusHandler, { processPaymentStatus } from '../api/payments/status.js';
-import { processCancelPayment } from '../api/payments/cancel.js';
+import { processCreatePayment } from '../api/_lib/handlers/paymentsCreate.js';
+import { processPaymentWebhook } from '../api/_lib/handlers/paymentsWebhook.js';
+import statusHandler, { processPaymentStatus } from '../api/_lib/handlers/paymentsStatus.js';
+import { processCancelPayment } from '../api/_lib/handlers/paymentsCancel.js';
 import { derivePaymentSyncForAdminStatus } from '../src/lib/adminOrders.js';
 import { extractApiErrorMessage } from '../src/lib/httpResponse.js';
 

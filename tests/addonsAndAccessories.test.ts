@@ -8,8 +8,8 @@ import {
   resolveSelectedAccessoryAndPrice,
   resolveSelectedAddonsAndPrice,
 } from '../api/_lib/storeCatalog.js';
-import { processCreatePayment } from '../api/payments/create.js';
-import { processValidateCoupon } from '../api/coupons/validate.js';
+import { processCreatePayment } from '../api/_lib/handlers/paymentsCreate.js';
+import { processValidateCoupon } from '../api/_lib/handlers/couponsValidate.js';
 import { buildWindowsEnginePs1 } from '../api/_lib/windowsEngine.js';
 import {
   SECONDARY_SHEET_GRID,

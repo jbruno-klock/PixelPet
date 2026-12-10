@@ -21,6 +21,18 @@
   ],
   "rewrites": [
     {
+      "source": "/api/preview-pet",
+      "destination": "/api/pipeline/preview-pet"
+    },
+    {
+      "source": "/api/coupons/validate",
+      "destination": "/api/payments/validate-coupon"
+    },
+    {
+      "source": "/api/health",
+      "destination": "/api/pipeline/health"
+    },
+    {
       "source": "/((?!api(?:/|$)).*)",
       "destination": "/index.html"
     }

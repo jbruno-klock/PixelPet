@@ -153,6 +153,7 @@ export interface BackendOrderInput {
 export interface ApiRequest {
   method?: string;
   url?: string;
+  params?: Record<string, string | undefined>;
   query?: Record<string, unknown>;
   body?: unknown;
   headers?: Record<string, string | string[] | undefined>;

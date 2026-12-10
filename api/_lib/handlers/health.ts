@@ -1,6 +1,6 @@
-import type { ApiRequest, ApiResponse } from './_lib/types.js';
+import type { ApiRequest, ApiResponse } from '../types.js';
 
-export default async function handler(req: ApiRequest, res: ApiResponse) {
+export default async function healthHandler(req: ApiRequest, res: ApiResponse) {
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
 
   if (req.method === 'OPTIONS') {

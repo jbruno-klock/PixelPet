@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { processGetPwaManifest } from '../api/pwa/manifest.js';
-import { processGetPwaPet } from '../api/pwa/pet.js';
+import { processGetPwaManifest } from '../api/_lib/handlers/pwaManifest.js';
+import { processGetPwaPet } from '../api/_lib/handlers/pwaPet.js';
 import {
   DEMO_PWA_DUO_TOKEN,
   DEMO_PWA_FLYER_TOKEN,

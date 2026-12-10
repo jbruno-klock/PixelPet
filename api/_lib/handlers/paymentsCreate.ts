@@ -7,19 +7,19 @@ import {
   resolvePixDiscountPercent,
   roundCurrency,
   validateAndCalculateCoupon,
-} from '../_lib/coupons.js';
-import { parseRequestBody } from '../_lib/defaults.js';
+} from '../coupons.js';
+import { parseRequestBody } from '../defaults.js';
 import {
   MercadoPagoConfigError,
   buildMercadoPagoDebug,
   getMercadoPagoTokenOrThrow,
-} from '../_lib/mercadoPago.js';
+} from '../mercadoPago.js';
 import {
   resolveSelectedAccessoryAndPrice,
   resolveSelectedAddonsAndPrice,
-} from '../_lib/storeCatalog.js';
-import { getSupabaseAdmin } from '../_lib/supabaseAdmin.js';
-import type { ApiRequest, ApiResponse, BackendPetInput } from '../_lib/types.js';
+} from '../storeCatalog.js';
+import { getSupabaseAdmin } from '../supabaseAdmin.js';
+import type { ApiRequest, ApiResponse, BackendPetInput } from '../types.js';
 
 const STORE_SETTINGS_ROW_ID = 1;
 const DEFAULT_BASE_URL = 'https://pixelpetstudio.vercel.app';
@@ -554,7 +554,7 @@ export async function processCreatePayment(
   };
 }
 
-export default async function handler(req: ApiRequest, res: ApiResponse) {
+export default async function paymentsCreateHandler(req: ApiRequest, res: ApiResponse) {
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
 
   if (req.method === 'OPTIONS') {

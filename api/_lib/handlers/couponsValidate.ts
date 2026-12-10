@@ -4,14 +4,14 @@ import {
   normalizePlanType,
   roundCurrency,
   validateAndCalculateCoupon,
-} from '../_lib/coupons.js';
-import { parseRequestBody } from '../_lib/defaults.js';
+} from '../coupons.js';
+import { parseRequestBody } from '../defaults.js';
 import {
   resolveSelectedAccessoryAndPrice,
   resolveSelectedAddonsAndPrice,
-} from '../_lib/storeCatalog.js';
-import { getSupabaseAdmin } from '../_lib/supabaseAdmin.js';
-import type { ApiRequest, ApiResponse, BackendPetInput } from '../_lib/types.js';
+} from '../storeCatalog.js';
+import { getSupabaseAdmin } from '../supabaseAdmin.js';
+import type { ApiRequest, ApiResponse, BackendPetInput } from '../types.js';
 
 const STORE_SETTINGS_ROW_ID = 1;
 
@@ -142,7 +142,7 @@ export async function processValidateCoupon(
   };
 }
 
-export default async function handler(req: ApiRequest, res: ApiResponse) {
+export default async function couponsValidateHandler(req: ApiRequest, res: ApiResponse) {
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
   res.setHeader('Cache-Control', 'no-store');
 

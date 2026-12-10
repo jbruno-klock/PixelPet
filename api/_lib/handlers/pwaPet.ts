@@ -1,8 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { loadOrderPwaPayload } from '../_lib/pwaData.js';
-import type { ApiRequest, ApiResponse } from '../_lib/types.js';
-
-export const maxDuration = 60;
+import { loadOrderPwaPayload } from '../pwaData.js';
+import type { ApiRequest, ApiResponse } from '../types.js';
 
 function getQueryParam(req: ApiRequest, key: string): string {
   const fromObj = req.query?.[key];
@@ -31,7 +29,7 @@ export async function processGetPwaPet(
   return loadOrderPwaPayload(token, deps);
 }
 
-export default async function handler(req: ApiRequest, res: ApiResponse) {
+export default async function pwaPetHandler(req: ApiRequest, res: ApiResponse) {
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
 
   if (req.method === 'OPTIONS') {

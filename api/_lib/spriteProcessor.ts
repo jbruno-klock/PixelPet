@@ -2,6 +2,7 @@ import jpeg from 'jpeg-js';
 import { PNG } from 'pngjs';
 import type {
   GeneratedSpriteAsset,
+  LocomotionType,
   SheetProcessingMetrics,
   SpriteSheetKind,
 } from './types.js';
@@ -127,8 +128,11 @@ export function detectCellBackground(img: RgbaImage): DetectedBackground {
     samples.push({ r: data[idx], g: data[idx + 1], b: data[idx + 2] });
   };
 
+  // Sample past any thin outer border frame (offset = 4px on sheets > 16px) so a dark outer line never hides #00FF00
+  const inset = width > 16 && height > 16 ? OUTER_BORDER_CLEAR_PX : 0;
+
   // Corners weighted heavily
-  for (let d = 0; d < 6; d++) {
+  for (let d = inset; d < inset + 6; d++) {
     pushSample(d, d);
     pushSample(width - 1 - d, d);
     pushSample(d, height - 1 - d);
@@ -137,17 +141,17 @@ export function detectCellBackground(img: RgbaImage): DetectedBackground {
 
   const stepX = Math.max(1, Math.floor(width / 48));
   const stepY = Math.max(1, Math.floor(height / 48));
-  for (let x = 0; x < width; x += stepX) {
-    pushSample(x, 0);
-    pushSample(x, 1);
-    pushSample(x, height - 1);
-    pushSample(x, height - 2);
+  for (let x = inset; x < width - inset; x += stepX) {
+    pushSample(x, inset);
+    pushSample(x, inset + 1);
+    pushSample(x, height - 1 - inset);
+    pushSample(x, height - 2 - inset);
   }
-  for (let y = 0; y < height; y += stepY) {
-    pushSample(0, y);
-    pushSample(1, y);
-    pushSample(width - 1, y);
-    pushSample(width - 2, y);
+  for (let y = inset; y < height - inset; y += stepY) {
+    pushSample(inset, y);
+    pushSample(inset + 1, y);
+    pushSample(width - 1 - inset, y);
+    pushSample(width - 2 - inset, y);
   }
 
   if (samples.length === 0) {
@@ -247,8 +251,66 @@ function isBackgroundMatch(
   return maxDiff <= 42 || euclidSq <= 3200;
 }
 
+export const OUTER_BORDER_CLEAR_PX = 4;
+export const MEGA_ISLAND_MAX_RATIO = 0.45;
+
 /**
- * Global exterior flood-fill on the ENTIRE sprite sheet starting from all 4 borders.
+ * Clears an outer border margin (default 4px) around the entire sheet (alpha = 0, fgMask = 0)
+ * before island BFS so thin frame/border lines can never bridge all 12 sprites into one mega-island.
+ */
+export function clearOuterBorderMargin(
+  rgba: Uint8Array | null,
+  fgMask: Uint8Array | null,
+  width: number,
+  height: number,
+  margin = OUTER_BORDER_CLEAR_PX
+): void {
+  const m = Math.max(0, Math.floor(margin));
+  if (m === 0 || width <= m * 3 || height <= m * 3) return;
+
+  for (let y = 0; y < height; y++) {
+    const isBorderY = y < m || y >= height - m;
+    const rowOff = y * width;
+    if (isBorderY) {
+      for (let x = 0; x < width; x++) {
+        const p = rowOff + x;
+        if (fgMask) fgMask[p] = 0;
+        if (rgba) {
+          const idx = p << 2;
+          rgba[idx] = 0;
+          rgba[idx + 1] = 0;
+          rgba[idx + 2] = 0;
+          rgba[idx + 3] = 0;
+        }
+      }
+    } else {
+      for (let x = 0; x < m; x++) {
+        const pL = rowOff + x;
+        const pR = rowOff + (width - 1 - x);
+        if (fgMask) {
+          fgMask[pL] = 0;
+          fgMask[pR] = 0;
+        }
+        if (rgba) {
+          const iL = pL << 2;
+          rgba[iL] = 0;
+          rgba[iL + 1] = 0;
+          rgba[iL + 2] = 0;
+          rgba[iL + 3] = 0;
+          const iR = pR << 2;
+          rgba[iR] = 0;
+          rgba[iR + 1] = 0;
+          rgba[iR + 2] = 0;
+          rgba[iR + 3] = 0;
+        }
+      }
+    }
+  }
+}
+
+/**
+ * Global exterior flood-fill on the ENTIRE sprite sheet starting from all 4 borders
+ * (plus the inner 4px border perimeter after clearing outer frame artifacts).
  * Produces the cleaned RGBA array and a binary foreground mask (1 = pet pixel, 0 = background).
  */
 export function removeGlobalSheetChroma(
@@ -264,7 +326,11 @@ export function removeGlobalSheetChroma(
   let head = 0;
   let tail = 0;
 
+  // Clear outer 4px margin first so dark outer frame borders never trap exterior chroma or fuse sprites
+  clearOuterBorderMargin(rgba, null, width, height, OUTER_BORDER_CLEAR_PX);
+
   const trySeed = (x: number, y: number) => {
+    if (x < 0 || x >= width || y < 0 || y >= height) return;
     const p = y * width + x;
     if (removed[p]) return;
     const idx = p << 2;
@@ -287,10 +353,18 @@ export function removeGlobalSheetChroma(
   for (let x = 0; x < width; x++) {
     trySeed(x, 0);
     trySeed(x, height - 1);
+    if (height > OUTER_BORDER_CLEAR_PX * 3) {
+      trySeed(x, OUTER_BORDER_CLEAR_PX);
+      trySeed(x, height - 1 - OUTER_BORDER_CLEAR_PX);
+    }
   }
   for (let y = 0; y < height; y++) {
     trySeed(0, y);
     trySeed(width - 1, y);
+    if (width > OUTER_BORDER_CLEAR_PX * 3) {
+      trySeed(OUTER_BORDER_CLEAR_PX, y);
+      trySeed(width - 1 - OUTER_BORDER_CLEAR_PX, y);
+    }
   }
 
   while (head < tail) {
@@ -590,13 +664,252 @@ function splitOversizedIslandByValley(
 }
 
 /**
+ * Hard anti-mega-island fallback: splits an oversized island (e.g., whole sheet fused together)
+ * along lowest-density projection seams near the expected cols x rows cell boundaries.
+ */
+function splitMegaIslandByGridCells(
+  island: DetectedIsland,
+  cols: number,
+  rows: number,
+  fgMask: Uint8Array,
+  compMap: Int32Array,
+  sheetWidth: number,
+  sheetHeight: number,
+  nextIdRef: { current: number }
+): DetectedIsland[] {
+  const memberSet = new Set(island.memberIds);
+  const cellW = sheetWidth / Math.max(1, cols);
+  const cellH = sheetHeight / Math.max(1, rows);
+
+  // Find lowest-density vertical seams near each nominal column boundary inside the island
+  const xSeamList: number[] = [island.minX];
+  if (cols > 1) {
+    const colCounts = new Int32Array(sheetWidth);
+    for (let y = island.minY; y <= island.maxY; y++) {
+      const rowOff = y * sheetWidth;
+      for (let x = island.minX; x <= island.maxX; x++) {
+        const p = rowOff + x;
+        if (fgMask[p] && memberSet.has(compMap[p])) colCounts[x]++;
+      }
+    }
+    const bandX = Math.max(4, Math.floor(cellW * 0.14));
+    for (let c = 1; c < cols; c++) {
+      const nominalX = Math.round(c * cellW);
+      if (nominalX <= island.minX + 8 || nominalX >= island.maxX - 8) continue;
+      const startX = Math.max(island.minX + 6, nominalX - bandX);
+      const endX = Math.min(island.maxX - 6, nominalX + bandX);
+      let bestX = nominalX;
+      let bestScore = Number.POSITIVE_INFINITY;
+      for (let x = startX; x <= endX; x++) {
+        const density = (colCounts[x - 1] ?? colCounts[x]) + colCounts[x] * 2 + (colCounts[x + 1] ?? colCounts[x]);
+        const bias = (Math.abs(x - nominalX) / Math.max(1, bandX)) * 0.5;
+        if (density + bias < bestScore) {
+          bestScore = density + bias;
+          bestX = x;
+        }
+      }
+      if (bestX > xSeamList[xSeamList.length - 1] + 8) {
+        xSeamList.push(bestX);
+      }
+    }
+  }
+  xSeamList.push(island.maxX + 1);
+
+  // Find lowest-density horizontal seams near each nominal row boundary inside the island
+  const ySeamList: number[] = [island.minY];
+  if (rows > 1) {
+    const rowCounts = new Int32Array(sheetHeight);
+    for (let y = island.minY; y <= island.maxY; y++) {
+      const rowOff = y * sheetWidth;
+      let count = 0;
+      for (let x = island.minX; x <= island.maxX; x++) {
+        const p = rowOff + x;
+        if (fgMask[p] && memberSet.has(compMap[p])) count++;
+      }
+      rowCounts[y] = count;
+    }
+    const bandY = Math.max(4, Math.floor(cellH * 0.14));
+    for (let r = 1; r < rows; r++) {
+      const nominalY = Math.round(r * cellH);
+      if (nominalY <= island.minY + 8 || nominalY >= island.maxY - 8) continue;
+      const startY = Math.max(island.minY + 6, nominalY - bandY);
+      const endY = Math.min(island.maxY - 6, nominalY + bandY);
+      let bestY = nominalY;
+      let bestScore = Number.POSITIVE_INFINITY;
+      for (let y = startY; y <= endY; y++) {
+        const density = (rowCounts[y - 1] ?? rowCounts[y]) + rowCounts[y] * 2 + (rowCounts[y + 1] ?? rowCounts[y]);
+        const bias = (Math.abs(y - nominalY) / Math.max(1, bandY)) * 0.5;
+        if (density + bias < bestScore) {
+          bestScore = density + bias;
+          bestY = y;
+        }
+      }
+      if (bestY > ySeamList[ySeamList.length - 1] + 8) {
+        ySeamList.push(bestY);
+      }
+    }
+  }
+  ySeamList.push(island.maxY + 1);
+
+  const subIslands: DetectedIsland[] = [];
+  for (let ry = 0; ry < ySeamList.length - 1; ry++) {
+    const y0 = ySeamList[ry];
+    const y1 = ySeamList[ry + 1] - 1;
+    for (let rx = 0; rx < xSeamList.length - 1; rx++) {
+      const x0 = xSeamList[rx];
+      const x1 = xSeamList[rx + 1] - 1;
+      const subId = nextIdRef.current++;
+      let minX = sheetWidth;
+      let minY = sheetHeight;
+      let maxX = -1;
+      let maxY = -1;
+      let pxCount = 0;
+
+      for (let y = y0; y <= y1; y++) {
+        const rowOff = y * sheetWidth;
+        for (let x = x0; x <= x1; x++) {
+          const p = rowOff + x;
+          if (!fgMask[p] || !memberSet.has(compMap[p])) continue;
+          compMap[p] = subId;
+          pxCount++;
+          if (x < minX) minX = x;
+          if (y < minY) minY = y;
+          if (x > maxX) maxX = x;
+          if (y > maxY) maxY = y;
+        }
+      }
+
+      if (pxCount >= 16 && maxX >= minX && maxY >= minY) {
+        subIslands.push(createIslandFromBounds(subId, minX, minY, maxX, maxY, pxCount, [subId]));
+      }
+    }
+  }
+
+  return subIslands.length > 0 ? subIslands : [island];
+}
+
+/**
+ * Assigns each detected whole island to its nearest (row, col) grid slot using exact
+ * minimum-cost bipartite matching (Hungarian / Kuhn-Munkres) on normalized squared distance.
+ * Preserves the full bounding box of every island (never cropping to rigid cell lines) and
+ * prevents 1 missing pose from shifting all subsequent pose names.
+ */
+export function assignIslandsToGridSlots(params: {
+  islands: DetectedIsland[];
+  poseNames: string[];
+  cols: number;
+  rows: number;
+  sheetWidth: number;
+  sheetHeight: number;
+}): Array<{ slotIndex: number; poseName: string; island: DetectedIsland }> {
+  const { poseNames, sheetWidth, sheetHeight } = params;
+  const N = poseNames.length;
+  if (N === 0 || params.islands.length === 0) return [];
+
+  const safeCols = Math.max(1, params.cols);
+  const safeRows = Math.max(1, params.rows);
+
+  // If more islands than slots somehow remain, keep the N largest foreground islands
+  const candidateIslands =
+    params.islands.length > N
+      ? [...params.islands].sort((a, b) => b.fgPixels - a.fgPixels).slice(0, N)
+      : [...params.islands];
+
+  const M = candidateIslands.length;
+  if (N === 1 && M === 1) {
+    return [{ slotIndex: 0, poseName: poseNames[0], island: candidateIslands[0] }];
+  }
+
+  const cellW = Math.max(1, sheetWidth / safeCols);
+  const cellH = Math.max(1, sheetHeight / safeRows);
+
+  // Precompute normalized squared distance cost[islandIdx][slotIdx]
+  const cost: number[][] = [];
+  for (let i = 0; i < M; i++) {
+    const isl = candidateIslands[i];
+    const rowCosts = new Array<number>(N);
+    for (let s = 0; s < N; s++) {
+      const r = Math.floor(s / safeCols);
+      const c = s % safeCols;
+      const slotCx = (c + 0.5) * cellW;
+      const slotCy = (r + 0.5) * cellH;
+      const dx = (isl.centerX - slotCx) / cellW;
+      const dy = (isl.centerY - slotCy) / cellH;
+      rowCosts[s] = dx * dx + dy * dy;
+    }
+    cost.push(rowCosts);
+  }
+
+  // Exact 1-indexed Kuhn-Munkres (Hungarian) algorithm for M <= N
+  const u = new Float64Array(M + 1);
+  const v = new Float64Array(N + 1);
+  const p = new Int32Array(N + 1);
+  const way = new Int32Array(N + 1);
+
+  for (let i = 1; i <= M; i++) {
+    p[0] = i;
+    let j0 = 0;
+    const minv = new Float64Array(N + 1);
+    minv.fill(Number.POSITIVE_INFINITY);
+    const used = new Uint8Array(N + 1);
+    do {
+      used[j0] = 1;
+      const i0 = p[j0];
+      let delta = Number.POSITIVE_INFINITY;
+      let j1 = 0;
+      for (let j = 1; j <= N; j++) {
+        if (!used[j]) {
+          const cur = cost[i0 - 1][j - 1] - u[i0] - v[j];
+          if (cur < minv[j]) {
+            minv[j] = cur;
+            way[j] = j0;
+          }
+          if (minv[j] < delta) {
+            delta = minv[j];
+            j1 = j;
+          }
+        }
+      }
+      for (let j = 0; j <= N; j++) {
+        if (used[j]) {
+          u[p[j]] += delta;
+          v[j] -= delta;
+        } else {
+          minv[j] -= delta;
+        }
+      }
+      j0 = j1;
+    } while (p[j0] !== 0);
+
+    do {
+      const j1 = way[j0];
+      p[j0] = p[j1];
+      j0 = j1;
+    } while (j0 !== 0);
+  }
+
+  const matched: Array<{ slotIndex: number; poseName: string; island: DetectedIsland }> = [];
+  for (let j = 1; j <= N; j++) {
+    if (p[j] > 0) {
+      const slotIndex = j - 1;
+      const island = candidateIslands[p[j] - 1];
+      matched.push({ slotIndex, poseName: poseNames[slotIndex], island });
+    }
+  }
+
+  matched.sort((a, b) => a.slotIndex - b.slotIndex);
+  return matched;
+}
+
+/**
  * Connected-components island detector on the full foreground mask:
+ * 0. Clears 4px outer border margin on the mask before BFS so outer frame lines never fuse sprites.
  * 1. Applies small morphological dilation (~4-6px) ONLY on the detection mask to bridge tiny pixel gaps.
  * 2. Extracts exact undilated foreground bounding boxes & per-pixel component labels.
  * 3. Merges nearby detached fragments (e.g. a paw or ear a few px away) into the nearest sprite.
  * 4. Discards tiny noise specks (< 2% of average sprite area).
- * 5. Splits touching double/multi-sprite islands (width > 1.7x avg/median or height > 1.7x avg/median)
- *    strictly along the lowest pixel-density valley.
+ * 5. Anti-mega-island lock: splits any island with width > sheetW * 0.45 (when cols > 1) or
+ *    height > sheetH * 0.45 (when rows > 1) via projection valleys / grid cells, plus touching double-islands.
  * 6. Groups islands into rows (centerY tolerance = 0.5 * avgHeight) and sorts left-to-right (centerX).
  */
 export function detectSpriteIslands(params: {
@@ -604,15 +917,26 @@ export function detectSpriteIslands(params: {
   width: number;
   height: number;
   expectedCount: number;
+  cols?: number;
+  rows?: number;
   dilationRadius?: number;
 }): {
   islands: DetectedIsland[];
   compMap: Int32Array;
   splitCount: number;
 } {
-  const { fgMask, width, height, expectedCount } = params;
+  const { width, height, expectedCount } = params;
   const total = width * height;
   const dilationRadius = params.dilationRadius ?? DEFAULT_ISLAND_DILATION_PX;
+
+  const safeCols =
+    params.cols ?? (expectedCount > 1 ? Math.min(4, Math.max(2, expectedCount)) : 1);
+  const safeRows =
+    params.rows ?? (expectedCount > 1 ? Math.max(1, Math.ceil(expectedCount / safeCols)) : 1);
+
+  // Copy fgMask and enforce 4px outer margin cleanup before island BFS
+  const fgMask = new Uint8Array(params.fgMask);
+  clearOuterBorderMargin(null, fgMask, width, height, OUTER_BORDER_CLEAR_PX);
 
   const dilated = dilateBinaryMask(fgMask, width, height, dilationRadius);
   const visited = new Uint8Array(total);
@@ -743,19 +1067,97 @@ export function detectSpriteIslands(params: {
     islands = [sortedByArea[0]];
   }
 
-  // Step D: Fallback valley-split for touching/merged double-islands (width > 1.7x or height > 1.7x reference)
+  // Step D0: Anti-mega-island lock — NEVER accept a fused multi-sprite island (> 45% of sheet W or H) as 1 sprite
   let splitCount = 0;
-  const maxSplitIterations = Math.max(4, expectedCount);
+  const maxAllowedW = safeCols > 1 ? width * MEGA_ISLAND_MAX_RATIO : Number.POSITIVE_INFINITY;
+  const maxAllowedH = safeRows > 1 ? height * MEGA_ISLAND_MAX_RATIO : Number.POSITIVE_INFINITY;
+  const isMegaIsland = (isl: DetectedIsland): boolean =>
+    isl.width > maxAllowedW || isl.height > maxAllowedH;
+
+  if (safeCols > 1 || safeRows > 1) {
+    const maxMegaIters = Math.max(12, safeCols * safeRows * 2);
+    for (let iter = 0; iter < maxMegaIters; iter++) {
+      const megaIdx = islands.findIndex(isMegaIsland);
+      if (megaIdx < 0) break;
+
+      const mega = islands[megaIdx];
+      const cellW = width / safeCols;
+      const cellH = height / safeRows;
+      const overX = safeCols > 1 && mega.width > maxAllowedW ? mega.width / cellW : 0;
+      const overY = safeRows > 1 && mega.height > maxAllowedH ? mega.height / cellH : 0;
+      const axis: 'vertical' | 'horizontal' = overX >= overY ? 'vertical' : 'horizontal';
+
+      const valleySplit = splitOversizedIslandByValley(
+        mega,
+        axis,
+        fgMask,
+        compMap,
+        width,
+        nextIdRef
+      );
+      if (valleySplit) {
+        islands.splice(megaIdx, 1, valleySplit[0], valleySplit[1]);
+        splitCount++;
+      } else {
+        const gridSubs = splitMegaIslandByGridCells(
+          mega,
+          safeCols,
+          safeRows,
+          fgMask,
+          compMap,
+          width,
+          height,
+          nextIdRef
+        );
+        if (gridSubs.length > 1) {
+          islands.splice(megaIdx, 1, ...gridSubs);
+          splitCount += gridSubs.length - 1;
+        } else {
+          break;
+        }
+      }
+    }
+
+    // Final guarantee: if any mega-island still survived valley splitting, subdivide strictly by grid cells
+    for (let i = islands.length - 1; i >= 0; i--) {
+      if (isMegaIsland(islands[i])) {
+        const gridSubs = splitMegaIslandByGridCells(
+          islands[i],
+          safeCols,
+          safeRows,
+          fgMask,
+          compMap,
+          width,
+          height,
+          nextIdRef
+        );
+        if (gridSubs.length > 1) {
+          islands.splice(i, 1, ...gridSubs);
+          splitCount += gridSubs.length - 1;
+        }
+      }
+    }
+  }
+
+  // Step D: Fallback valley-split for touching/merged double-islands (width > 1.7x or height > 1.7x reference)
+  const maxSplitIterations = Math.max(8, expectedCount * 2);
+  const nominalCellW = safeCols > 1 ? width / safeCols : Number.POSITIVE_INFINITY;
+  const nominalCellH = safeRows > 1 ? height / safeRows : Number.POSITIVE_INFINITY;
 
   for (let iter = 0; iter < maxSplitIterations; iter++) {
     if (islands.length === 0) break;
 
-    // Use median (or 40th percentile when few islands remain) so merged islands don't inflate the reference size
+    // Use median (and cap against nominal grid cell size when fewer than expectedCount islands exist,
+    // so if ALL remaining islands are double-wide pairs, the inflated median still triggers splitting)
     const widths = islands.map((i) => i.width).sort((a, b) => a - b);
     const heights = islands.map((i) => i.height).sort((a, b) => a - b);
     const refIdx = Math.floor((widths.length - 1) * 0.5);
-    const refW = Math.min(widths[refIdx], mean(widths));
-    const refH = Math.min(heights[refIdx], mean(heights));
+    let refW = Math.min(widths[refIdx], mean(widths));
+    let refH = Math.min(heights[refIdx], mean(heights));
+    if (expectedCount > 1 && islands.length < expectedCount) {
+      if (safeCols > 1) refW = Math.min(refW, nominalCellW * 0.85);
+      if (safeRows > 1) refH = Math.min(refH, nominalCellH * 0.85);
+    }
 
     let splitIdx = -1;
     let splitAxis: 'vertical' | 'horizontal' = 'vertical';
@@ -1914,6 +2316,7 @@ export function sliceAndProcessSpriteSheet(params: {
   bottomY?: number;
   dilationRadius?: number;
   alignmentMode?: 'bottom' | 'center_base';
+  locomotionType?: LocomotionType;
   isNaturallyGreen?: boolean;
   referenceColorStats?: SheetColorStats;
   generateNeutralAnchor?: boolean;
@@ -1939,16 +2342,29 @@ export function sliceAndProcessSpriteSheet(params: {
   const fullSheet = decodeImageRgba(params.imageBuffer);
   const sheetBg = detectCellBackground(fullSheet);
 
-  // 1. Remove exterior chroma background across the ENTIRE sheet
+  // 1. Remove exterior chroma background across the ENTIRE sheet (with 4px outer border cleanup)
   const { rgba: sheetRgba, fgMask } = removeGlobalSheetChroma(fullSheet, sheetBg, isNaturallyGreen);
 
-  // 2. Detect whole sprite islands via connected components (+ morphological dilation & valley split fallback)
+  // 2. Detect whole sprite islands via connected components (+ anti-mega-island lock & valley split)
   const { islands, compMap, splitCount } = detectSpriteIslands({
     fgMask,
     width: fullSheet.width,
     height: fullSheet.height,
     expectedCount: params.poseNames.length,
+    cols: params.cols,
+    rows: params.rows,
     dilationRadius: params.dilationRadius,
+  });
+
+  // 2b. Anchor each whole island to its nearest (row, col) grid slot without cropping heads/paws
+  //     and without shifting subsequent pose indices if one slot is absent
+  const slotAssignments = assignIslandsToGridSlots({
+    islands,
+    poseNames: params.poseNames,
+    cols: params.cols,
+    rows: params.rows,
+    sheetWidth: fullSheet.width,
+    sheetHeight: fullSheet.height,
   });
 
   // 3. Extract each isolated island, remove interior chroma pockets, apply 1px anti-halo cleanup & green despill
@@ -1960,9 +2376,8 @@ export function sliceAndProcessSpriteSheet(params: {
     bbox: BoundingBox | null;
   }> = [];
 
-  const matchedCount = Math.min(islands.length, params.poseNames.length);
-  for (let i = 0; i < matchedCount; i++) {
-    const island = islands[i];
+  for (const assigned of slotAssignments) {
+    const island = assigned.island;
     const rawCrop = extractIsolatedIslandCrop(
       sheetRgba,
       fullSheet.width,
@@ -1987,7 +2402,7 @@ export function sliceAndProcessSpriteSheet(params: {
     const bbox = extractOpaqueBoundingBox(clean, rawCrop.width, rawCrop.height);
 
     cleanedIslands.push({
-      name: params.poseNames[i],
+      name: assigned.poseName,
       rgba: clean,
       width: rawCrop.width,
       height: rawCrop.height,
@@ -2019,15 +2434,17 @@ export function sliceAndProcessSpriteSheet(params: {
   );
 
   // 5. Frame every whole sprite in 220x180px:
-  //    - Ground poses align to fixed bottomY (feet/paws on the taskbar)
-  //    - Aerial poses (run1..4, fall1..2, grab) center vertically for balanced flight & 360° loops
-  //    - Aquatic sheets keep center_base alignment across all frames
+  //    - Ground poses (and quadruped grounded run1..4) align to fixed bottomY (feet/paws on the taskbar)
+  //    - Aerial poses (fall1..2, grab, and non-quadruped run1..4) center vertically for balanced flight & loops
+  //    - Aquatic/flyer sheets keep center_base alignment across all frames
   const alignedFrames: RgbaImage[] = [];
   const sprites: GeneratedSpriteAsset[] = cleanedIslands.map((item) => {
+    const isQuadrupedGroundedRun =
+      params.locomotionType === 'quadruped' && /^run[1-4]$/i.test(item.name);
     const poseAlignment: 'bottom' | 'center_base' | 'center' =
       alignmentMode === 'center_base'
         ? 'center_base'
-        : isAerialPoseName(item.name)
+        : isAerialPoseName(item.name) && !isQuadrupedGroundedRun
           ? 'center'
           : 'bottom';
     const aligned = alignAndScaleFrame({

@@ -2,12 +2,12 @@ import {
   parseRequestBody,
   sanitizeCustomActions,
   sanitizeSpeciesProfile,
-} from '../_lib/defaults.js';
+} from '../defaults.js';
 import {
   assertOrderAuthorizedForPipeline,
   markOrderStatusReady,
-} from '../_lib/orderGuard.js';
-import { persistOrderSpritesForPwa } from '../_lib/pwaData.js';
+} from '../orderGuard.js';
+import { persistOrderSpritesForPwa } from '../pwaData.js';
 import {
   TARGET_BOTTOM_Y,
   TARGET_FRAME_HEIGHT,
@@ -17,8 +17,8 @@ import {
   isValidSheetColorStats,
   sliceAndProcessSpriteSheet,
   type SheetColorStats,
-} from '../_lib/spriteProcessor.js';
-import { getSheetGridSpec } from '../_lib/spritePrompts.js';
+} from '../spriteProcessor.js';
+import { getSheetGridSpec } from '../spritePrompts.js';
 import type {
   ApiRequest,
   ApiResponse,
@@ -27,9 +27,7 @@ import type {
   PetPalette,
   SpeciesProfile,
   SpriteSheetKind,
-} from '../_lib/types.js';
-
-export const maxDuration = 60;
+} from '../types.js';
 
 const VALID_SHEETS = new Set<SpriteSheetKind>(['primary', 'secondary', 'tertiary']);
 
@@ -39,7 +37,7 @@ function getCropStageLabel(sheet: SpriteSheetKind): string {
   return 'Recorte por detecção de ilhas — Folha 3';
 }
 
-export default async function handler(req: ApiRequest, res: ApiResponse) {
+export default async function pipelineCropHandler(req: ApiRequest, res: ApiResponse) {
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
 
   if (req.method === 'OPTIONS') {
@@ -164,6 +162,7 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
       targetHeight: TARGET_FRAME_HEIGHT,
       bottomY: TARGET_BOTTOM_Y,
       alignmentMode,
+      locomotionType: safeSpeciesProfile.locomotionType,
       isNaturallyGreen: naturallyGreen,
       referenceColorStats: validRefStats,
       generateNeutralAnchor: sheet === 'primary',

@@ -5,11 +5,9 @@ import {
   buildDynamicPwaManifest,
   isValidPwaToken,
   type PwaManifestJson,
-} from '../_lib/pwaData.js';
-import { getSupabaseAdmin } from '../_lib/supabaseAdmin.js';
-import type { ApiRequest, ApiResponse } from '../_lib/types.js';
-
-export const maxDuration = 60;
+} from '../pwaData.js';
+import { getSupabaseAdmin } from '../supabaseAdmin.js';
+import type { ApiRequest, ApiResponse } from '../types.js';
 
 function getQueryParam(req: ApiRequest, key: string): string {
   const fromObj = req.query?.[key];
@@ -90,7 +88,7 @@ export async function processGetPwaManifest(
   };
 }
 
-export default async function handler(req: ApiRequest, res: ApiResponse) {
+export default async function pwaManifestHandler(req: ApiRequest, res: ApiResponse) {
   if (req.method === 'OPTIONS') {
     res.status(204);
     res.end?.();

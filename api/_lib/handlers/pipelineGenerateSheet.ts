@@ -6,20 +6,20 @@ import {
   sanitizePalette,
   sanitizeSpeciesProfile,
   sanitizeVisualTraits,
-} from '../_lib/defaults.js';
+} from '../defaults.js';
 import {
   callGeminiWithRetryAndFallback,
   formatPipelineErrorResponse,
-} from '../_lib/geminiRetry.js';
+} from '../geminiRetry.js';
 import {
   assertOrderAuthorizedForPipeline,
   downloadOrderPhotosFromStorage,
-} from '../_lib/orderGuard.js';
+} from '../orderGuard.js';
 import {
   buildAnchoredSheetPrompt,
   buildPrimarySheetPrompt,
   getSheetGridSpec,
-} from '../_lib/spritePrompts.js';
+} from '../spritePrompts.js';
 import type {
   ApiRequest,
   ApiResponse,
@@ -28,9 +28,7 @@ import type {
   PetPalette,
   SpeciesProfile,
   SpriteSheetKind,
-} from '../_lib/types.js';
-
-export const maxDuration = 60;
+} from '../types.js';
 
 const ALLOWED_IMAGE_MIMES = new Set(['image/jpeg', 'image/png', 'image/webp']);
 const VALID_SHEETS = new Set<SpriteSheetKind>(['primary', 'secondary', 'tertiary']);
@@ -76,7 +74,7 @@ function getStageLabel(sheet: SpriteSheetKind): string {
   return 'Fábrica de Sprites — Folha 3 (ações e personalidade · 12 poses)';
 }
 
-export default async function handler(req: ApiRequest, res: ApiResponse) {
+export default async function pipelineGenerateSheetHandler(req: ApiRequest, res: ApiResponse) {
   const invocationStartedAt = Date.now();
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
 

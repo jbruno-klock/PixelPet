@@ -10,7 +10,7 @@ import {
   normalizeWindowsPersonality,
 } from '../api/_lib/windowsEngine.js';
 import { sanitizeSpeciesProfile } from '../api/_lib/defaults.js';
-import { buildOrderZipBuffer } from '../api/pipeline/package.js';
+import { buildOrderZipBuffer } from '../api/_lib/handlers/pipelinePackage.js';
 
 function extractEmbeddedCSharp(ps1: string): string {
   const startMarker = "$csharpCode = @'";

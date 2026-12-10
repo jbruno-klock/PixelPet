@@ -703,6 +703,49 @@ ${speciesProfileInitCode}
             return CreateFallbackPetBitmap();
         }
 
+        internal static float MeasureOpaqueAspectRatio(Bitmap bmp) {
+            if (bmp == null || bmp.Width <= 0 || bmp.Height <= 0) return 1.0f;
+            int w = bmp.Width;
+            int h = bmp.Height;
+            int minX = w;
+            int minY = h;
+            int maxX = -1;
+            int maxY = -1;
+            BitmapData bd = null;
+            try {
+                bd = bmp.LockBits(new Rectangle(0, 0, w, h), ImageLockMode.ReadOnly, PixelFormat.Format32bppPArgb);
+                int stride = bd.Stride;
+                int byteCount = Math.Abs(stride) * h;
+                byte[] bytes = new byte[byteCount];
+                Marshal.Copy(bd.Scan0, bytes, 0, byteCount);
+                for (int y = 0; y < h; y++) {
+                    int rowOff = y * stride;
+                    for (int x = 0; x < w; x++) {
+                        byte alpha = bytes[rowOff + x * 4 + 3];
+                        if (alpha > 20) {
+                            if (x < minX) minX = x;
+                            if (y < minY) minY = y;
+                            if (x > maxX) maxX = x;
+                            if (y > maxY) maxY = y;
+                        }
+                    }
+                }
+            } catch {
+                return (float)w / (float)h;
+            } finally {
+                if (bd != null) {
+                    bmp.UnlockBits(bd);
+                }
+            }
+            if (maxX < minX || maxY < minY) {
+                return (float)w / (float)h;
+            }
+            int opaqueW = maxX - minX + 1;
+            int opaqueH = maxY - minY + 1;
+            if (opaqueH <= 0) return 1.0f;
+            return (float)opaqueW / (float)opaqueH;
+        }
+
         internal static Bitmap CreateFallbackPetBitmap() {
             Bitmap bmp = new Bitmap(128, 128, PixelFormat.Format32bppPArgb);
             using (Graphics g = Graphics.FromImage(bmp)) {
@@ -1548,10 +1591,22 @@ ${speciesProfileInitCode}
             rawSprites = SpriteBankHelper.LoadFolder(fullFolder);
 
             // Monta WalkFrames dinamicamente apenas com os quadros walk1..walk4 realmente presentes (nunca preenche lacuna com idle1)
+            // Para quadruped e crawler, descarta walk2..walk4 que venham altos/estreitos como pose sentada (aspect < walk1Aspect * 0.78f)
             List<string> loadedWalkFrames = new List<string>();
             string[] walkCandidates = new string[] { "walk1", "walk2", "walk3", "walk4" };
+            bool checkWalkAspect = (IsQuadruped() || IsCrawler());
+            float walk1Aspect = 0f;
+            if (checkWalkAspect && rawSprites.ContainsKey("walk1")) {
+                walk1Aspect = SpriteBankHelper.MeasureOpaqueAspectRatio(rawSprites["walk1"]);
+            }
             for (int wi = 0; wi < walkCandidates.Length; wi++) {
                 if (rawSprites.ContainsKey(walkCandidates[wi])) {
+                    if (checkWalkAspect && wi > 0 && walk1Aspect > 0.01f) {
+                        float aspect = SpriteBankHelper.MeasureOpaqueAspectRatio(rawSprites[walkCandidates[wi]]);
+                        if (aspect < walk1Aspect * 0.78f) {
+                            continue;
+                        }
+                    }
                     loadedWalkFrames.Add(walkCandidates[wi]);
                 }
             }
@@ -1656,6 +1711,10 @@ ${speciesProfileInitCode}
             };
         }
 
+        internal bool IsQuadruped() {
+            return SpeciesProfile == null || SpeciesProfile.LocomotionType == "quadruped";
+        }
+
         internal bool IsAquatic() {
             return SpeciesProfile != null && SpeciesProfile.LocomotionType == "aquatic";
         }
@@ -1670,6 +1729,19 @@ ${speciesProfileInitCode}
 
         internal bool IsCrawler() {
             return SpeciesProfile != null && SpeciesProfile.LocomotionType == "crawler";
+        }
+
+        internal void ApplyIndependentPhaseOffset(string initialState, float stateTimerSec, float strideAccumPx, int startWalkIdx, float animClockOffset) {
+            if (!string.IsNullOrEmpty(initialState)) {
+                State = initialState;
+            }
+            StateTimer = stateTimerSec;
+            strideAccum = strideAccumPx;
+            stridePhase = (strideAccumPx / 18.0f) * (float)(Math.PI * 0.5);
+            int walkLen = (WalkFrames != null && WalkFrames.Length > 0) ? WalkFrames.Length : 4;
+            walkCycleIdx = Math.Abs(startWalkIdx) % walkLen;
+            runCycleIdx = Math.Abs(startWalkIdx) % 4;
+            animClock = animClockOffset;
         }
 
         internal float EffectiveWalkSpeed {
@@ -2307,10 +2379,15 @@ ${speciesProfileInitCode}
             // Sincronia real com distância percorrida: ~18px andando e ~26px correndo (proporcional à escala)
             float threshold = (isRunning ? 26.0f : 18.0f) * scaleFactor;
             if (threshold < 10.0f) threshold = 10.0f;
+            bool isQuadrupedGallop = (IsQuadruped() && Y >= GroundY - 2.0f &&
+                (State == "run" || State == "sprint" || State == "tag"));
             while (strideAccum >= threshold) {
                 strideAccum -= threshold;
                 if (isRunning) {
                     runCycleIdx = (runCycleIdx + 1) % 4;
+                    if (isQuadrupedGallop && (runCycleIdx == 0 || runCycleIdx == 2)) {
+                        SpawnDustPuff();
+                    }
                 } else {
                     int walkLen = (WalkFrames != null && WalkFrames.Length > 0) ? WalkFrames.Length : 4;
                     walkCycleIdx = (walkCycleIdx + 1) % walkLen;
@@ -2322,7 +2399,13 @@ ${speciesProfileInitCode}
             }
             bool isGroundStride = (!IsAquatic() && !IsHopper() && Y >= GroundY - 2.0f &&
                 (State == "walk" || State == "run" || State == "sprint" || State == "zoomies" || State == "tag" || (State == "meet_nap" && !DuoNapReady)));
-            if (isGroundStride) {
+            if (isQuadrupedGallop) {
+                // Cadência vertical de galope aterrado (apenas quadrúpedes em run/sprint/tag):
+                // quadros apoiados 0, 2, 3 firmam +2px no chão; quadro 1 eleva brevemente -3px
+                int gallopFrame = runCycleIdx % 4;
+                float gallopOffsetY = (gallopFrame == 1) ? -3.0f : 2.0f;
+                strideBobOffsetY = gallopOffsetY * scaleFactor;
+            } else if (isGroundStride) {
                 strideBobOffsetY = (float)Math.Sin(stridePhase) * 1.5f;
             } else {
                 strideBobOffsetY = 0f;
@@ -3911,6 +3994,27 @@ ${speciesProfileInitCode}
                 pets.Add(pf);
                 pf.Show();
                 pf.RenderFrame(true);
+            }
+
+            if (pets.Count > 1) {
+                // Ritmo independente entre pet1 e pet2: StateTimer (ModeTimer), strideAccum (walkDistAccum) e fases defasados
+                pets[0].ApplyIndependentPhaseOffset(
+                    "walk",
+                    1.6f + (float)(rng.NextDouble() * 1.2),
+                    (float)(rng.NextDouble() * 5.0),
+                    0,
+                    0.0f
+                );
+                string pet2InitialState = (rng.Next(2) == 0) ? "idle" : "walk";
+                pets[1].ApplyIndependentPhaseOffset(
+                    pet2InitialState,
+                    3.2f + (float)(rng.NextDouble() * 1.8),
+                    9.5f + (float)(rng.NextDouble() * 7.5),
+                    2,
+                    0.47f + (float)(rng.NextDouble() * 0.65)
+                );
+                pets[0].RenderFrame(true);
+                pets[1].RenderFrame(true);
             }
 
             SpeciesProfileDef primarySp = SpeciesProfileRegistry.GetForPet(0);

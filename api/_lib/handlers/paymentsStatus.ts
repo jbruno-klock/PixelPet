@@ -1,14 +1,14 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { consumeCouponUse } from '../_lib/coupons.js';
+import { consumeCouponUse } from '../coupons.js';
 import {
   MercadoPagoConfigError,
   buildMercadoPagoDebug,
   getMercadoPagoTokenOrThrow,
-} from '../_lib/mercadoPago.js';
-import { timingSafeTokenEqual, verifyAdmin } from '../_lib/orderGuard.js';
-import { ensureOrderPwaToken, isValidPwaToken } from '../_lib/pwaData.js';
-import { getSupabaseAdmin } from '../_lib/supabaseAdmin.js';
-import type { ApiRequest, ApiResponse } from '../_lib/types.js';
+} from '../mercadoPago.js';
+import { timingSafeTokenEqual, verifyAdmin } from '../orderGuard.js';
+import { ensureOrderPwaToken, isValidPwaToken } from '../pwaData.js';
+import { getSupabaseAdmin } from '../supabaseAdmin.js';
+import type { ApiRequest, ApiResponse } from '../types.js';
 
 const NUMERIC_PAYMENT_ID_RE = /^\d{1,32}$/;
 const NEGATIVE_STATUSES = new Set(['rejected', 'cancelled', 'refunded']);
@@ -361,7 +361,7 @@ export async function processPaymentStatus(
   };
 }
 
-export default async function handler(req: ApiRequest, res: ApiResponse) {
+export default async function paymentsStatusHandler(req: ApiRequest, res: ApiResponse) {
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
   res.setHeader('Cache-Control', 'no-store');
 

@@ -195,22 +195,52 @@ function buildSecondaryPoses(speciesProfile?: SpeciesProfile): SheetPoseSpec[] {
   const jumpHint = ov.jump ? ` (${ov.jump})` : '';
   const stretchHint = ov.stretch ? ` (${ov.stretch})` : '';
 
+  if (loco === 'hopper') {
+    return [
+      {
+        name: 'run1',
+        promptHint: `continuous dynamic gallop/running cycle facing right (STRICTLY FORBIDDEN to sit or stand still) — phase 1: powerful rear push-off with body leaning forward${runHint}`,
+      },
+      {
+        name: 'run2',
+        promptHint: `continuous dynamic gallop/running cycle facing right (STRICTLY FORBIDDEN to sit or stand still) — phase 2: extended aerial gallop suspension phase with all 4 paws stretched out${runHint}`,
+      },
+      {
+        name: 'run3',
+        promptHint: `continuous dynamic gallop/running cycle facing right (STRICTLY FORBIDDEN to sit or stand still) — phase 3: front paws landing forward absorbing impact${runHint}`,
+      },
+      {
+        name: 'run4',
+        promptHint: `continuous dynamic gallop/running cycle facing right (STRICTLY FORBIDDEN to sit or stand still) — phase 4: gathered tucked body with hind paws brought under torso ready for next impulse${runHint}`,
+      },
+      { name: 'crouch', promptHint: 'low crouched ready stance facing right, focused cute eyes' },
+      { name: 'stalk', promptHint: 'stealthy low sneaking stride facing right, intense curious eyes' },
+      { name: 'jump', promptHint: `energetic upward jump facing right${jumpHint}` },
+      { name: 'sprint', promptHint: `maximum-speed dash facing right, dynamic lean${runHint}` },
+      { name: 'sleep1', promptHint: `curled up peacefully asleep on ground, eyes gently closed${sleepHint}` },
+      { name: 'sleep2', promptHint: `curled up peacefully asleep on ground, gentle breathing rise${sleepHint}` },
+      { name: 'stretch2', promptHint: `proud full body stretch facing right${stretchHint}` },
+      { name: 'grab', promptHint: 'gently lifted mid-air by the torso, limbs dangling softly, surprised cute face' },
+    ];
+  }
+
+  // Quadruped grounded low gallop: at least 3 of 4 frames have paws planted on the ground baseline
   return [
     {
       name: 'run1',
-      promptHint: `continuous dynamic gallop/running cycle facing right (STRICTLY FORBIDDEN to sit or stand still) — phase 1: powerful rear push-off with body leaning forward${runHint}`,
+      promptHint: `grounded low gallop/running cycle facing right (STRICTLY FORBIDDEN to sit or stand still; at least 3 of 4 run frames MUST have paws planted on the ground line; STRICTLY FORBIDDEN to draw 3 consecutive airborne stretched frames) — phase 1: powerful rear push-off with hind paws firmly planted on the ground line and front paws projected forward${runHint}`,
     },
     {
       name: 'run2',
-      promptHint: `continuous dynamic gallop/running cycle facing right (STRICTLY FORBIDDEN to sit or stand still) — phase 2: extended aerial gallop suspension phase with all 4 paws stretched out${runHint}`,
+      promptHint: `grounded low gallop/running cycle facing right (STRICTLY FORBIDDEN to sit or stand still; ONLY frame without ground contact; STRICTLY FORBIDDEN to draw 3 consecutive airborne stretched frames) — phase 2: brief low aerial gallop suspension skimming close to the ground line${runHint}`,
     },
     {
       name: 'run3',
-      promptHint: `continuous dynamic gallop/running cycle facing right (STRICTLY FORBIDDEN to sit or stand still) — phase 3: front paws landing forward absorbing impact${runHint}`,
+      promptHint: `grounded low gallop/running cycle facing right (STRICTLY FORBIDDEN to sit or stand still; at least 3 of 4 run frames MUST have paws planted on the ground line) — phase 3: front paws landing firmly planted on the ground line absorbing the stride${runHint}`,
     },
     {
       name: 'run4',
-      promptHint: `continuous dynamic gallop/running cycle facing right (STRICTLY FORBIDDEN to sit or stand still) — phase 4: gathered tucked body with hind paws brought under torso ready for next impulse${runHint}`,
+      promptHint: `grounded low gallop/running cycle facing right (STRICTLY FORBIDDEN to sit or stand still; at least 3 of 4 run frames MUST have paws planted on the ground line) — phase 4: low gathered tucked body with hind paws brought under torso touching the ground line ready for next impulse${runHint}`,
     },
     { name: 'crouch', promptHint: 'low crouched ready stance facing right, focused cute eyes' },
     { name: 'stalk', promptHint: 'stealthy low sneaking stride facing right, intense curious eyes' },
@@ -616,10 +646,11 @@ export function buildAnchoredSheetPrompt(params: {
   const mandatoryTraitsText = formatVisualTraitsBlock(pet, visualTraits);
 
   const runCycleRule =
-    grid.sheet === 'secondary' &&
-    (profile.locomotionType === 'quadruped' || profile.locomotionType === 'hopper')
-      ? '\n- STRICT RUN/GALLOP CYCLE RULE: ALL four run poses (run1, run2, run3, run4) MUST be distinct continuous dynamic gallop/running phases in full motion — STRICTLY FORBIDDEN to draw the pet sitting or standing still in ANY run1..run4 frame.'
-      : '';
+    grid.sheet === 'secondary' && profile.locomotionType === 'quadruped'
+      ? '\n- STRICT GROUNDED LOW GALLOP RULE: ALL four run poses (run1, run2, run3, run4) MUST be a low grounded gallop — at least 3 of the 4 frames (run1, run3, run4) MUST have paws firmly planted on the ground baseline, and ONLY run2 may show a brief low suspension close to the ground (STRICTLY FORBIDDEN to draw 3 consecutive airborne/flying stretched frames or to sit/stand still).'
+      : grid.sheet === 'secondary' && profile.locomotionType === 'hopper'
+        ? '\n- STRICT RUN/GALLOP CYCLE RULE: ALL four run poses (run1, run2, run3, run4) MUST be distinct continuous dynamic gallop/running phases in full motion — STRICTLY FORBIDDEN to draw the pet sitting or standing still in ANY run1..run4 frame.'
+        : '';
 
   return `Create the ${grid.title} (exact ${grid.cols} columns x ${grid.rows} rows = ${grid.poses.length} widely separated sprites) for the EXACT SAME pixel art character shown in the attached PRIMARY MASTER SPRITE SHEET reference image (presented on a neutral light-gray #EFEFEF background strictly for clean color reference; draw THIS NEW sheet on pure flat #00FF00 chroma green).
 

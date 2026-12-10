@@ -1,13 +1,13 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { consumeCouponUse } from '../_lib/coupons.js';
-import { parseRequestBody } from '../_lib/defaults.js';
+import { consumeCouponUse } from '../coupons.js';
+import { parseRequestBody } from '../defaults.js';
 import {
   MercadoPagoConfigError,
   buildMercadoPagoDebug,
   getMercadoPagoTokenOrThrow,
-} from '../_lib/mercadoPago.js';
-import { getSupabaseAdmin } from '../_lib/supabaseAdmin.js';
-import type { ApiRequest, ApiResponse } from '../_lib/types.js';
+} from '../mercadoPago.js';
+import { getSupabaseAdmin } from '../supabaseAdmin.js';
+import type { ApiRequest, ApiResponse } from '../types.js';
 
 const NUMERIC_PAYMENT_ID_RE = /^\d{1,32}$/;
 const NEGATIVE_STATUSES = new Set(['rejected', 'cancelled', 'refunded']);
@@ -187,7 +187,7 @@ export async function processPaymentWebhook(
   return { statusCode: 200, body: { ok: true } };
 }
 
-export default async function handler(req: ApiRequest, res: ApiResponse) {
+export default async function paymentsWebhookHandler(req: ApiRequest, res: ApiResponse) {
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
 
   if (req.method === 'OPTIONS') {

@@ -8,21 +8,21 @@ import {
   sanitizePalette,
   sanitizeSpeciesProfile,
   sanitizeVisualTraits,
-} from '../_lib/defaults.js';
+} from '../defaults.js';
 import {
   callGeminiWithRetryAndFallback,
   formatPipelineErrorResponse,
-} from '../_lib/geminiRetry.js';
+} from '../geminiRetry.js';
 import {
   assertOrderAuthorizedForPipeline,
   commitOrderGenerationAttempt,
   downloadOrderPhotosFromStorage,
-} from '../_lib/orderGuard.js';
-import { createCompactAnchorJpeg } from '../_lib/spriteProcessor.js';
+} from '../orderGuard.js';
+import { createCompactAnchorJpeg } from '../spriteProcessor.js';
 import {
   buildStrictAccessoryPromptDirective,
   resolvePetSelectedAccessoryNames,
-} from '../_lib/storeCatalog.js';
+} from '../storeCatalog.js';
 import type {
   AnimalTypeId,
   ApiRequest,
@@ -30,9 +30,7 @@ import type {
   CustomActionDef,
   PetPalette,
   SpeciesProfile,
-} from '../_lib/types.js';
-
-export const maxDuration = 60;
+} from '../types.js';
 
 const ALLOWED_IMAGE_MIMES = new Set(['image/jpeg', 'image/png', 'image/webp']);
 const ANALYZE_STAGE = 'Análise multimodal das fotos';
@@ -97,7 +95,7 @@ function getGeminiClient(): GoogleGenAI | null {
   });
 }
 
-export default async function handler(req: ApiRequest, res: ApiResponse) {
+export default async function pipelineAnalyzeHandler(req: ApiRequest, res: ApiResponse) {
   const invocationStartedAt = Date.now();
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
 

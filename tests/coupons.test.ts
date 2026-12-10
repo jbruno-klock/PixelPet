@@ -7,10 +7,10 @@ import {
   validateAndCalculateCoupon,
   type DiscountCouponRow,
 } from '../api/_lib/coupons.js';
-import { processValidateCoupon } from '../api/coupons/validate.js';
-import { processCreatePayment } from '../api/payments/create.js';
-import { processPaymentWebhook } from '../api/payments/webhook.js';
-import { processPaymentStatus } from '../api/payments/status.js';
+import { processValidateCoupon } from '../api/_lib/handlers/couponsValidate.js';
+import { processCreatePayment } from '../api/_lib/handlers/paymentsCreate.js';
+import { processPaymentWebhook } from '../api/_lib/handlers/paymentsWebhook.js';
+import { processPaymentStatus } from '../api/_lib/handlers/paymentsStatus.js';
 import {
   formatCouponDiscountSummary,
   getCouponDynamicStatus,

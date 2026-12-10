@@ -16,16 +16,14 @@ import {
   IMAGE_SHEET_TIMEOUT_ERROR_MESSAGE,
   IMAGE_SHEET_TOTAL_BUDGET_MS,
   getImageModelFallbackChain,
-  maxDuration as generateSheetMaxDuration,
-} from '../api/pipeline/generate-sheet.js';
+} from '../api/_lib/handlers/pipelineGenerateSheet.js';
 import {
   getAnalyzeModelFallbackChain,
-  maxDuration as analyzeMaxDuration,
   parseAnalyzeJsonResponse,
-} from '../api/pipeline/analyze.js';
-import { maxDuration as cropMaxDuration } from '../api/pipeline/crop.js';
-import { maxDuration as packageMaxDuration } from '../api/pipeline/package.js';
-import { maxDuration as previewPetMaxDuration } from '../api/preview-pet.js';
+} from '../api/_lib/handlers/pipelineAnalyze.js';
+import { maxDuration as pipelineMaxDuration } from '../api/pipeline/[step].js';
+import { maxDuration as paymentsMaxDuration } from '../api/payments/[action].js';
+import { maxDuration as pwaMaxDuration } from '../api/pwa/[action].js';
 
 test('getImageModelFallbackChain uses only gemini-2.5-flash-image (no dead preview/pro models) and honors GEMINI_IMAGE_MODEL', () => {
   const previous = process.env.GEMINI_IMAGE_MODEL;
@@ -54,12 +52,10 @@ test('getImageModelFallbackChain uses only gemini-2.5-flash-image (no dead previ
   }
 });
 
-test('all api/pipeline and preview-pet routes export maxDuration=60 and vercel.json matches only existing api/**/*.ts functions', () => {
-  assert.equal(analyzeMaxDuration, 60);
-  assert.equal(generateSheetMaxDuration, 60);
-  assert.equal(cropMaxDuration, 60);
-  assert.equal(packageMaxDuration, 60);
-  assert.equal(previewPetMaxDuration, 60);
+test('all consolidated api routes export maxDuration=60 and vercel.json matches only existing api/**/*.ts functions', () => {
+  assert.equal(pipelineMaxDuration, 60);
+  assert.equal(paymentsMaxDuration, 60);
+  assert.equal(pwaMaxDuration, 60);
   assert.equal(IMAGE_SHEET_TOTAL_BUDGET_MS, 45_000);
   assert.equal(IMAGE_SHEET_ATTEMPT_TIMEOUT_MS, 45_000);
   assert.equal(IMAGE_SHEET_MAX_ELAPSED_FOR_RETRY_MS, 20_000);

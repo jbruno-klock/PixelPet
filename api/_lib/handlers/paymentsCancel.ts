@@ -1,9 +1,9 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { parseRequestBody } from '../_lib/defaults.js';
-import { resolveMercadoPagoToken } from '../_lib/mercadoPago.js';
-import { timingSafeTokenEqual, verifyAdmin } from '../_lib/orderGuard.js';
-import { getSupabaseAdmin } from '../_lib/supabaseAdmin.js';
-import type { ApiRequest, ApiResponse } from '../_lib/types.js';
+import { parseRequestBody } from '../defaults.js';
+import { resolveMercadoPagoToken } from '../mercadoPago.js';
+import { timingSafeTokenEqual, verifyAdmin } from '../orderGuard.js';
+import { getSupabaseAdmin } from '../supabaseAdmin.js';
+import type { ApiRequest, ApiResponse } from '../types.js';
 
 const NUMERIC_PAYMENT_ID_RE = /^\d{1,32}$/;
 
@@ -161,7 +161,7 @@ export async function processCancelPayment(
   };
 }
 
-export default async function handler(req: ApiRequest, res: ApiResponse) {
+export default async function paymentsCancelHandler(req: ApiRequest, res: ApiResponse) {
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
   res.setHeader('Cache-Control', 'no-store');
 
