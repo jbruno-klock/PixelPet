@@ -190,7 +190,7 @@ export interface Coupon {
   updatedAt?: unknown;
 }
 
-export type SpriteSheetKind = 'primary' | 'secondary' | 'tertiary';
+export type SpriteSheetKind = 'primary' | 'gallop' | 'secondary' | 'tertiary';
 
 export interface GeneratedSpriteAsset {
   name: string;

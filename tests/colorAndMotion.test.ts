@@ -18,6 +18,7 @@ import {
 import {
   buildAnchoredSheetPrompt,
   buildPrimarySheetPrompt,
+  getGallopSheetGrid,
   getPrimarySheetGrid,
   getSecondarySheetGrid,
   getTertiarySheetGrid,
@@ -333,14 +334,16 @@ test('Sheet 2 & Sheet 3 prompts enforce STRICT COLOR & PALETTE LOCK and continuo
   assert.ok(walkPoses[2].promptHint.includes('FULL STANDING wide stride B') && walkPoses[2].promptHint.includes('HIND-LEFT leg stepping forward'));
   assert.ok(walkPoses[3].promptHint.includes('FULL STANDING passing B') && walkPoses[3].promptHint.includes('HIND-RIGHT hind paw lifted'));
 
-  // Grounded 4-phase gallop run cycle forbidding flat Superman or sitting upright
-  const secondaryGrid = getSecondarySheetGrid('carinhoso', catProfile);
-  const runPoses = secondaryGrid.poses.filter((p) => p.name.startsWith('run'));
+  // Dedicated 2x2 gallop run cycle for quadrupeds forbidding calm walking, flat Superman, or sitting upright
+  const gallopGrid = getGallopSheetGrid(catProfile);
+  assert.equal(gallopGrid.cols, 2);
+  assert.equal(gallopGrid.rows, 2);
+  const runPoses = gallopGrid.poses.filter((p) => p.name.startsWith('run'));
   assert.equal(runPoses.length, 4);
-  assert.ok(runPoses[0].promptHint.includes('run1 (REAR PUSH-OFF)') && runPoses[0].promptHint.includes('Back paws firmly planted on the bottom ground line'));
-  assert.ok(runPoses[1].promptHint.includes('run2 (ELEVATED STRIDE EXTENSION)') && runPoses[1].promptHint.includes('clear background gap under the belly'));
-  assert.ok(runPoses[2].promptHint.includes('run3 (FRONT LANDING / CATCH)') && runPoses[2].promptHint.includes('Front paws firmly planted on the bottom ground line'));
-  assert.ok(runPoses[3].promptHint.includes('run4 (COILED / GATHERED SPRING)') && runPoses[3].promptHint.includes('NEVER sitting upright on its butt!'));
+  assert.ok(runPoses[0].promptHint.includes('Top-Left = run1 (DRIVE / PUSH-OFF)') && runPoses[0].promptHint.includes('Hind paws planted on the bottom line'));
+  assert.ok(runPoses[1].promptHint.includes('Top-Right = run2 (FULL AIRBORNE LEAP)') && runPoses[1].promptHint.includes('generous empty space under the belly'));
+  assert.ok(runPoses[2].promptHint.includes('Bottom-Left = run3 (FRONT CATCH / LANDING)') && runPoses[2].promptHint.includes('Front paws firmly planted on the bottom line'));
+  assert.ok(runPoses[3].promptHint.includes('Bottom-Right = run4 (TIGHT COILED SPRING)') && runPoses[3].promptHint.includes('NEVER sitting upright on its butt!'));
 });
 
 test('Windows C# 5.0 engine uses smooth Vx inertia, dynamic WalkFrames, 18px/24px stride-synced frames, and 1.5px ground stride micro-bob', () => {

@@ -56,7 +56,7 @@ export type PersonalityId =
   | 'dorminhoco'
   | 'personalizado';
 
-export type SpriteSheetKind = 'primary' | 'secondary' | 'tertiary';
+export type SpriteSheetKind = 'primary' | 'gallop' | 'secondary' | 'tertiary';
 
 export interface PetPalette {
   primary: string;

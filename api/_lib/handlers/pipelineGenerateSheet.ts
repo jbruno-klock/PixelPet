@@ -18,6 +18,7 @@ import {
 import { ensureNeutralAnchorJpeg } from '../spriteProcessor.js';
 import {
   buildAnchoredSheetPrompt,
+  buildGallopSheetPrompt,
   buildPrimarySheetPrompt,
   getSheetGridSpec,
 } from '../spritePrompts.js';
@@ -32,7 +33,7 @@ import type {
 } from '../types.js';
 
 const ALLOWED_IMAGE_MIMES = new Set(['image/jpeg', 'image/png', 'image/webp']);
-const VALID_SHEETS = new Set<SpriteSheetKind>(['primary', 'secondary', 'tertiary']);
+const VALID_SHEETS = new Set<SpriteSheetKind>(['primary', 'gallop', 'secondary', 'tertiary']);
 const DEFAULT_IMAGE_MODEL_CHAIN = ['gemini-2.5-flash-image'] as const;
 
 export const IMAGE_SHEET_TOTAL_BUDGET_MS = 45_000;
@@ -69,10 +70,13 @@ function getStageLabel(sheet: SpriteSheetKind): string {
   if (sheet === 'primary') {
     return 'Fábrica de Sprites — Folha 1 (âncora visual · 12 poses base)';
   }
-  if (sheet === 'secondary') {
-    return 'Fábrica de Sprites — Folha 2 (movimento e sono · 12 poses)';
+  if (sheet === 'gallop') {
+    return 'Fábrica de Sprites — Folha Galope 2x2 (run1..run4)';
   }
-  return 'Fábrica de Sprites — Folha 3 (ações e personalidade · 12 poses)';
+  if (sheet === 'secondary') {
+    return 'Fábrica de Sprites — Folha 2 (física, sono e queda)';
+  }
+  return 'Fábrica de Sprites — Folha 3 (ações e personalidade)';
 }
 
 export default async function pipelineGenerateSheetHandler(req: ApiRequest, res: ApiResponse) {
@@ -135,7 +139,7 @@ export default async function pipelineGenerateSheetHandler(req: ApiRequest, res:
 
     if (!sheet || !VALID_SHEETS.has(sheet)) {
       res.status(400).json({
-        error: 'Informe sheet="primary", sheet="secondary" ou sheet="tertiary".',
+        error: 'Informe sheet="primary", sheet="gallop", sheet="secondary" ou sheet="tertiary".',
       });
       return;
     }
@@ -147,8 +151,18 @@ export default async function pipelineGenerateSheetHandler(req: ApiRequest, res:
       return;
     }
 
-    const isAnchoredSheet = sheet === 'secondary' || sheet === 'tertiary';
-    if (isAnchoredSheet && (!anchorSheetBase64 || typeof anchorSheetBase64 !== 'string')) {
+    const isGallopSheet = sheet === 'gallop';
+    const isAnchoredSheet = sheet === 'secondary' || sheet === 'tertiary' || isGallopSheet;
+    const hasRawAnchor = typeof anchorSheetBase64 === 'string' && anchorSheetBase64.length > 32;
+    const hasRawStanding = typeof standingAnchorBase64 === 'string' && standingAnchorBase64.length > 32;
+    if (isGallopSheet && !hasRawStanding && !hasRawAnchor) {
+      res.status(400).json({
+        error:
+          'O sprite walk1 (standingAnchorBase64) ou a folha principal (anchorSheetBase64) é obrigatório para gerar a folha 2x2 de galope.',
+      });
+      return;
+    }
+    if ((sheet === 'secondary' || sheet === 'tertiary') && !hasRawAnchor) {
       res.status(400).json({
         error:
           'A folha principal (anchorSheetBase64) é obrigatória como âncora visual para gerar a Folha 2 e a Folha 3.',
@@ -241,16 +255,27 @@ export default async function pipelineGenerateSheetHandler(req: ApiRequest, res:
             hasPreviewAnchor: hasValidPreviewAnchor,
             selectedAccessory: effectiveSelectedAccessory,
           })
-        : buildAnchoredSheetPrompt({
-            pet,
-            characterSheet: safeCharacterSheet,
-            palette: safePalette,
-            grid,
-            visualTraits: safeVisualTraits,
-            speciesProfile: safeSpeciesProfile,
-            selectedAccessory: effectiveSelectedAccessory,
-            hasStandingAnchor: hasValidStandingAnchor,
-          });
+        : isGallopSheet
+          ? buildGallopSheetPrompt({
+              pet,
+              characterSheet: safeCharacterSheet,
+              palette: safePalette,
+              grid,
+              visualTraits: safeVisualTraits,
+              speciesProfile: safeSpeciesProfile,
+              selectedAccessory: effectiveSelectedAccessory,
+              hasStandingAnchor: hasValidStandingAnchor,
+            })
+          : buildAnchoredSheetPrompt({
+              pet,
+              characterSheet: safeCharacterSheet,
+              palette: safePalette,
+              grid,
+              visualTraits: safeVisualTraits,
+              speciesProfile: safeSpeciesProfile,
+              selectedAccessory: effectiveSelectedAccessory,
+              hasStandingAnchor: hasValidStandingAnchor,
+            });
 
     const parts: Array<
       { inlineData: { mimeType: string; data: string } } | { text: string }
@@ -272,34 +297,64 @@ export default async function pipelineGenerateSheetHandler(req: ApiRequest, res:
       });
     }
 
-    // Sheet 2 and Sheet 3 always use Sheet 1 as visual anchor reference image (composited on neutral #E6E6E6)
-    if (isAnchoredSheet && anchorSheetBase64) {
-      const safeAnchorMime =
-        typeof anchorSheetMimeType === 'string' && ALLOWED_IMAGE_MIMES.has(anchorSheetMimeType)
-          ? anchorSheetMimeType
-          : 'image/jpeg';
-      const sanitizedAnchor = ensureNeutralAnchorJpeg(anchorSheetBase64, safeAnchorMime);
-      parts.push({
-        inlineData: {
-          mimeType: sanitizedAnchor.mimeType,
-          data: sanitizedAnchor.base64,
-        },
-      });
-    }
+    // Dedicated 2x2 gallop sheet prioritizes clean standing walk1 sprite ONLY (zero sitting Sheet 1 poses!),
+    // falling back to anchorSheetBase64 only if standing walk1 wasn't supplied.
+    if (isGallopSheet) {
+      if (hasValidStandingAnchor && standingAnchorBase64) {
+        const safeStandingMime =
+          typeof standingAnchorMimeType === 'string' && ALLOWED_IMAGE_MIMES.has(standingAnchorMimeType)
+            ? standingAnchorMimeType
+            : 'image/png';
+        const sanitizedStanding = ensureNeutralAnchorJpeg(standingAnchorBase64, safeStandingMime);
+        parts.push({
+          inlineData: {
+            mimeType: sanitizedStanding.mimeType,
+            data: sanitizedStanding.base64,
+          },
+        });
+      } else if (anchorSheetBase64) {
+        const safeAnchorMime =
+          typeof anchorSheetMimeType === 'string' && ALLOWED_IMAGE_MIMES.has(anchorSheetMimeType)
+            ? anchorSheetMimeType
+            : 'image/jpeg';
+        const sanitizedAnchor = ensureNeutralAnchorJpeg(anchorSheetBase64, safeAnchorMime);
+        parts.push({
+          inlineData: {
+            mimeType: sanitizedAnchor.mimeType,
+            data: sanitizedAnchor.base64,
+          },
+        });
+      }
+    } else {
+      // Sheet 2 and Sheet 3 always use Sheet 1 as visual anchor reference image (composited on neutral #E6E6E6)
+      if (isAnchoredSheet && anchorSheetBase64) {
+        const safeAnchorMime =
+          typeof anchorSheetMimeType === 'string' && ALLOWED_IMAGE_MIMES.has(anchorSheetMimeType)
+            ? anchorSheetMimeType
+            : 'image/jpeg';
+        const sanitizedAnchor = ensureNeutralAnchorJpeg(anchorSheetBase64, safeAnchorMime);
+        parts.push({
+          inlineData: {
+            mimeType: sanitizedAnchor.mimeType,
+            data: sanitizedAnchor.base64,
+          },
+        });
+      }
 
-    // For quadrupeds/hoppers, also attach standing walk1 sprite on neutral #E6E6E6 so Sheet 2/3 see all 4 extended legs
-    if (hasValidStandingAnchor && standingAnchorBase64) {
-      const safeStandingMime =
-        typeof standingAnchorMimeType === 'string' && ALLOWED_IMAGE_MIMES.has(standingAnchorMimeType)
-          ? standingAnchorMimeType
-          : 'image/png';
-      const sanitizedStanding = ensureNeutralAnchorJpeg(standingAnchorBase64, safeStandingMime);
-      parts.push({
-        inlineData: {
-          mimeType: sanitizedStanding.mimeType,
-          data: sanitizedStanding.base64,
-        },
-      });
+      // For quadrupeds/hoppers, also attach standing walk1 sprite on neutral #E6E6E6 so Sheet 2/3 see all 4 extended legs
+      if (hasValidStandingAnchor && standingAnchorBase64) {
+        const safeStandingMime =
+          typeof standingAnchorMimeType === 'string' && ALLOWED_IMAGE_MIMES.has(standingAnchorMimeType)
+            ? standingAnchorMimeType
+            : 'image/png';
+        const sanitizedStanding = ensureNeutralAnchorJpeg(standingAnchorBase64, safeStandingMime);
+        parts.push({
+          inlineData: {
+            mimeType: sanitizedStanding.mimeType,
+            data: sanitizedStanding.base64,
+          },
+        });
+      }
     }
 
     // Attach client pet reference photos (up to 3 for Sheet 1, 1 supplementary for Sheet 2/3)

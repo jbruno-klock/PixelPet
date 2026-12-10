@@ -29,10 +29,11 @@ import type {
   SpriteSheetKind,
 } from '../types.js';
 
-const VALID_SHEETS = new Set<SpriteSheetKind>(['primary', 'secondary', 'tertiary']);
+const VALID_SHEETS = new Set<SpriteSheetKind>(['primary', 'gallop', 'secondary', 'tertiary']);
 
 function getCropStageLabel(sheet: SpriteSheetKind): string {
   if (sheet === 'primary') return 'Recorte por detecção de ilhas — Folha 1';
+  if (sheet === 'gallop') return 'Recorte por detecção de ilhas — Folha Galope 2x2';
   if (sheet === 'secondary') return 'Recorte por detecção de ilhas — Folha 2';
   return 'Recorte por detecção de ilhas — Folha 3';
 }
@@ -85,7 +86,7 @@ export default async function pipelineCropHandler(req: ApiRequest, res: ApiRespo
 
     if (!sheet || !VALID_SHEETS.has(sheet)) {
       res.status(400).json({
-        error: 'Informe sheet="primary", sheet="secondary" ou sheet="tertiary" para o recorte.',
+        error: 'Informe sheet="primary", sheet="gallop", sheet="secondary" ou sheet="tertiary" para o recorte.',
       });
       return;
     }

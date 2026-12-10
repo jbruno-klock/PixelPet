@@ -38,22 +38,29 @@ import {
 } from '../api/_lib/spriteProcessor.js';
 import {
   buildAnchoredSheetPrompt,
+  buildGallopSheetPrompt,
   buildPrimarySheetPrompt,
   CHROMA_BG_HEX,
   FLYER_DIRECTION_LOCK_RULE,
+  GALLOP_2X2_DIFFERENTIATION_RULE,
+  getGallopSheetGrid,
   getPrimarySheetGrid,
   getSecondarySheetGrid,
   getTertiarySheetGrid,
   isWingedSpecies,
+  MANDATORY_LEFT_TO_RIGHT_ANATOMY_RULE,
+  MANDATORY_LEFT_TO_RIGHT_GALLOP_RULE,
   NEUTRAL_ANCHOR_HEX,
   QUADRUPED_ANCHOR_STYLE_ONLY_RULE,
   QUADRUPED_ANTI_POSE_BLEED_RULE,
   QUADRUPED_GALLOP_ANTI_SUPERMAN_RULE,
   QUADRUPED_HIND_LEG_PROHIBITION,
   QUADRUPED_STANDING_WALK_RULE,
+  SINGLE_PET_PER_CELL_RULE,
   STRICT_DIRECTION_LOCK_RULE,
   WINGED_SPECIES_MANDATORY_RULE,
 } from '../api/_lib/spritePrompts.js';
+import { hasExplicitCustomActionRequest } from '../api/_lib/handlers/pipelineAnalyze.js';
 
 function makeRgbaSheet(
   width: number,
@@ -514,9 +521,9 @@ test('Surgical Prompt Rules 1 & 2: STRICT DIRECTION LOCK at top of Sheet 1 & 2, 
   assert.ok(catP1.includes('Clear empty background gap (daylight) under belly'));
   assert.ok(catP1.includes(QUADRUPED_HIND_LEG_PROHIBITION));
 
-  // Every walk1..4 and run1..4 pose must specify STRICT 90-DEGREE SIDE PROFILE FACING RIGHT
+  // Every walk1..4 (Sheet 1) and run1..4 (dedicated 2x2 gallop sheet) pose must specify STRICT 90-DEGREE SIDE PROFILE FACING RIGHT
   const catWalkPoses = getPrimarySheetGrid(catProfile).poses.filter((p) => p.name.startsWith('walk'));
-  const catRunPoses = getSecondarySheetGrid('eletrico', catProfile).poses.filter((p) => p.name.startsWith('run'));
+  const catRunPoses = getGallopSheetGrid(catProfile).poses.filter((p) => p.name.startsWith('run'));
   assert.equal(catWalkPoses.length, 4);
   assert.equal(catRunPoses.length, 4);
   for (const p of [...catWalkPoses, ...catRunPoses]) {
@@ -683,18 +690,38 @@ test('Surgical Quadruped Rules 1-5: anti-pose bleed, standing horizontal walk1..
       assert.ok(w.promptHint.includes('gap') && w.promptHint.includes('belly'), `${w.name} must require clear gap under belly`);
     }
 
-    // Rule 3: 4 distinct gallop silhouettes + anti-Superman + low side-profile sprint
-    assert.ok(p2WithStand.includes(QUADRUPED_GALLOP_ANTI_SUPERMAN_RULE), `${tc.customAnimalLabel} Sheet 2 missing QUADRUPED_GALLOP_ANTI_SUPERMAN_RULE`);
+    // Rule 3: 4 distinct gallop silhouettes + anti-Superman (2x2 gallop sheet for quadruped, secondary for hopper)
     const secPoses = getSecondarySheetGrid('brabo', profile).poses;
     const byName = new Map(secPoses.map((p) => [p.name, p.promptHint]));
-    assert.ok(byName.get('run1')?.includes('REAR PUSH-OFF') && byName.get('run1')?.includes('Distinct silhouette #1'));
-    assert.ok(byName.get('run2')?.includes('ELEVATED STRIDE EXTENSION') && byName.get('run2')?.includes('Distinct silhouette #2'));
-    assert.ok(byName.get('run3')?.includes('FRONT LANDING / CATCH') && byName.get('run3')?.includes('Distinct silhouette #3'));
-    assert.ok(byName.get('run4')?.includes('COILED / GATHERED SPRING') && byName.get('run4')?.includes('Distinct silhouette #4'));
-    assert.ok(
-      byName.get('sprint')?.includes('NEVER standing upright on two hind legs looking up'),
-      `${tc.customAnimalLabel} sprint must forbid upright 2-legged pose`
-    );
+    if (profile.locomotionType === 'quadruped') {
+      const gallopGrid = getGallopSheetGrid(profile);
+      assert.equal(gallopGrid.cols, 2);
+      assert.equal(gallopGrid.rows, 2);
+      assert.equal(gallopGrid.poses.length, 4);
+      const gallopPrompt = buildGallopSheetPrompt({
+        pet,
+        characterSheet: tc.customAnimalLabel,
+        palette,
+        grid: gallopGrid,
+        speciesProfile: profile,
+        hasStandingAnchor: true,
+      });
+      assert.ok(gallopPrompt.includes(QUADRUPED_GALLOP_ANTI_SUPERMAN_RULE), `${tc.customAnimalLabel} Gallop 2x2 missing QUADRUPED_GALLOP_ANTI_SUPERMAN_RULE`);
+      assert.ok(gallopPrompt.includes(GALLOP_2X2_DIFFERENTIATION_RULE), `${tc.customAnimalLabel} Gallop 2x2 missing GALLOP_2X2_DIFFERENTIATION_RULE`);
+      const gallopByName = new Map(gallopGrid.poses.map((p) => [p.name, p.promptHint]));
+      assert.ok(gallopByName.get('run1')?.includes('DRIVE / PUSH-OFF') && gallopByName.get('run1')?.includes('Distinct silhouette #1'));
+      assert.ok(gallopByName.get('run2')?.includes('FULL AIRBORNE LEAP') && gallopByName.get('run2')?.includes('Distinct silhouette #2'));
+      assert.ok(gallopByName.get('run3')?.includes('FRONT CATCH / LANDING') && gallopByName.get('run3')?.includes('Distinct silhouette #3'));
+      assert.ok(gallopByName.get('run4')?.includes('TIGHT COILED SPRING') && gallopByName.get('run4')?.includes('Distinct silhouette #4'));
+      assert.ok(!byName.has('sprint'), `${tc.customAnimalLabel} must NOT generate a frozen sprint cell`);
+      assert.ok(!byName.has('run1'), `${tc.customAnimalLabel} secondary sheet must NOT mix run1..4 with physics poses`);
+    } else {
+      assert.ok(p2WithStand.includes(QUADRUPED_GALLOP_ANTI_SUPERMAN_RULE), `${tc.customAnimalLabel} Sheet 2 missing QUADRUPED_GALLOP_ANTI_SUPERMAN_RULE`);
+      assert.ok(byName.get('run1')?.includes('REAR PUSH-OFF') && byName.get('run1')?.includes('Distinct silhouette #1'));
+      assert.ok(byName.get('run2')?.includes('ELEVATED STRIDE EXTENSION') && byName.get('run2')?.includes('Distinct silhouette #2'));
+      assert.ok(byName.get('run3')?.includes('FRONT LANDING / CATCH') && byName.get('run3')?.includes('Distinct silhouette #3'));
+      assert.ok(byName.get('run4')?.includes('COILED / GATHERED SPRING') && byName.get('run4')?.includes('Distinct silhouette #4'));
+    }
 
     // Rule 4: Anti-seated Sheet 1 -> Sheet 2/3 anchoring + optional standing walk1 reference
     assert.ok(p2NoStand.includes(QUADRUPED_ANCHOR_STYLE_ONLY_RULE), `${tc.customAnimalLabel} Sheet 2 missing QUADRUPED_ANCHOR_STYLE_ONLY_RULE`);
@@ -767,5 +794,158 @@ test('Surgical Quadruped Rules 1-5: anti-pose bleed, standing horizontal walk1..
     assert.ok(f1.includes(FLYER_DIRECTION_LOCK_RULE), `Flyer ${customLabel} Sheet 1 must preserve FLYER_DIRECTION_LOCK_RULE`);
     assert.ok(f2.includes(FLYER_DIRECTION_LOCK_RULE), `Flyer ${customLabel} Sheet 2 must preserve FLYER_DIRECTION_LOCK_RULE`);
   }
+});
+
+test('Surgical Quadruped 4-Fix Suite: opt-in customActions gate, dedicated 2x2 gallop sheet (+ cropper), left-to-right walk4 lock, single-pet guard, and fixed grab/fall/jump/hiss/scratch/flip/screen_tap/stretch', () => {
+  // 1. Hard opt-in customActions gate: empty fields MUST return false (never invent custom1_1..custom3_2)
+  assert.equal(hasExplicitCustomActionRequest({}), false);
+  assert.equal(hasExplicitCustomActionRequest({ customBehaviors: [], customDescription: '   ', notes: '' }, ''), false);
+  assert.equal(hasExplicitCustomActionRequest({ customBehaviors: [''] }), false);
+  assert.equal(hasExplicitCustomActionRequest({ customDescription: 'rolar no chão' }), true);
+  assert.equal(hasExplicitCustomActionRequest({ customBehaviors: ['dar patinha'] }), true);
+  assert.equal(hasExplicitCustomActionRequest({ notes: 'pular no sofá' }), true);
+  assert.equal(hasExplicitCustomActionRequest({}, 'fazer cambalhota'), true);
+
+  // Verify ALL mandatory standard poses exist across quadruped sheets when customActions=[] (ZERO custom* poses!)
+  const catProfile = buildDefaultSpeciesProfile('gato', 'Gato');
+  const p1Grid = getPrimarySheetGrid(catProfile);
+  const gallopGrid = getGallopSheetGrid(catProfile);
+  const p2Grid = getSecondarySheetGrid('brabo', catProfile);
+  const p3GridEmpty = getTertiarySheetGrid('brabo', [], catProfile);
+
+  assert.equal(p1Grid.cols * p1Grid.rows, p1Grid.poses.length);
+  assert.equal(gallopGrid.cols, 2);
+  assert.equal(gallopGrid.rows, 2);
+  assert.equal(gallopGrid.poses.length, 4);
+  assert.equal(p2Grid.cols, 3);
+  assert.equal(p2Grid.rows, 3);
+  assert.equal(p2Grid.poses.length, 9);
+  assert.equal(p3GridEmpty.cols, 4);
+  assert.equal(p3GridEmpty.rows, 2);
+  assert.equal(p3GridEmpty.poses.length, 8);
+
+  const allStandardNames = new Set([
+    ...p1Grid.poses.map((p) => p.name),
+    ...gallopGrid.poses.map((p) => p.name),
+    ...p2Grid.poses.map((p) => p.name),
+    ...p3GridEmpty.poses.map((p) => p.name),
+  ]);
+  for (const requiredPose of [
+    'idle1', 'idle2', 'idle3', 'sit_front',
+    'walk1', 'walk2', 'walk3', 'walk4',
+    'run1', 'run2', 'run3', 'run4',
+    'happy1', 'happy2', 'happy3',
+    'sleep1', 'sleep2',
+    'stretch1', 'stretch2',
+    'crouch', 'stalk', 'jump', 'grab',
+    'fall1', 'fall2',
+    'screen_tap1', 'screen_tap2',
+  ]) {
+    assert.ok(allStandardNames.has(requiredPose), `Mandatory pose "${requiredPose}" missing from quadruped sheets`);
+  }
+  for (const name of allStandardNames) {
+    assert.ok(!name.startsWith('custom'), `Unrequested custom pose "${name}" must NOT appear when customActions=[]`);
+  }
+  assert.ok(!allStandardNames.has('sprint'), 'Static frozen sprint sprite must NOT be generated for quadrupeds');
+
+  // 2. Left-to-right anatomy lock + single pet per cell lock in primary (walk1..4) and gallop 2x2 (run1..4)
+  const catPet = { name: 'Frajola', animalType: 'gato' as const, personality: 'brabo' as const, accessories: [] };
+  const primaryPrompt = buildPrimarySheetPrompt({
+    pet: catPet,
+    characterSheet: 'Gato preto e branco.',
+    palette: DEFAULT_PALETTES.gato,
+    speciesProfile: catProfile,
+  });
+  const gallopPrompt = buildGallopSheetPrompt({
+    pet: catPet,
+    characterSheet: 'Gato preto e branco.',
+    palette: DEFAULT_PALETTES.gato,
+    grid: gallopGrid,
+    speciesProfile: catProfile,
+    hasStandingAnchor: true,
+  });
+
+  assert.ok(primaryPrompt.includes(MANDATORY_LEFT_TO_RIGHT_ANATOMY_RULE));
+  assert.ok(primaryPrompt.includes(SINGLE_PET_PER_CELL_RULE));
+  assert.ok(gallopPrompt.includes(MANDATORY_LEFT_TO_RIGHT_GALLOP_RULE));
+  assert.ok(gallopPrompt.includes(SINGLE_PET_PER_CELL_RULE));
+  assert.ok(gallopPrompt.includes(GALLOP_2X2_DIFFERENTIATION_RULE));
+  assert.ok(gallopPrompt.includes('CLEAN STANDING "walk1" VISUAL ANCHOR'));
+
+  const walk4Pose = p1Grid.poses.find((p) => p.name === 'walk4');
+  assert.ok(walk4Pose?.promptHint.includes('HEAD & NOSE on RIGHT, TAIL on LEFT') && walk4Pose.promptHint.includes('NEVER facing left!'));
+
+  // 3. Fixed quadruped poses (grab, fall1, fall2, jump, hiss, scratch, flip, screen_tap1, screen_tap2, stretch1, stretch2)
+  const p1Map = new Map(p1Grid.poses.map((p) => [p.name, p.promptHint]));
+  const p2Map = new Map(p2Grid.poses.map((p) => [p.name, p.promptHint]));
+  const p3Map = new Map(p3GridEmpty.poses.map((p) => [p.name, p.promptHint]));
+
+  assert.ok(p2Map.get('grab')?.includes('dangling helplessly in mid-air') && p2Map.get('grab')?.includes('NEVER lying down or sleeping!'));
+  assert.ok(p2Map.get('fall1')?.includes('upright/belly-down') && p2Map.get('fall1')?.includes('all 4 legs spread out bracing to land'));
+  assert.ok(p2Map.get('fall2')?.includes('upright/belly-down') && p2Map.get('fall2')?.includes('all 4 legs spread out bracing to land'));
+  assert.ok(p2Map.get('jump')?.includes('Dynamic upward diagonal leap') && p2Map.get('jump')?.includes('front paws reaching up-right'));
+  assert.ok(p1Map.get('stretch1')?.includes('Classic downward-dog morning stretch'));
+  assert.ok(p2Map.get('stretch2')?.includes('Classic downward-dog morning stretch'));
+  assert.ok(p3Map.get('hiss')?.includes('NO dinosaur spikes, NO shark fin, NO bumpy alien ridge on the back!'));
+  assert.ok(p3Map.get('scratch')?.includes('NO spikes/ridge on back'));
+  assert.ok(p3Map.get('flip')?.includes('NO weird dorsal fin/ridge'));
+  assert.ok(p3Map.get('screen_tap1')?.includes('NEVER standing like a human T-posing'));
+  assert.ok(p3Map.get('screen_tap2')?.includes('NEVER standing like a human T-posing'));
+
+  // 4. End-to-end 2x2 gallop sheet slicing through UNTOUCHED sliceAndProcessSpriteSheet produces 4 clean grounded sprites
+  const sheetW = 800;
+  const sheetH = 600;
+  const png = new PNG({ width: sheetW, height: sheetH });
+  for (let i = 0; i < sheetW * sheetH; i++) {
+    png.data[i * 4] = 255;
+    png.data[i * 4 + 1] = 0;
+    png.data[i * 4 + 2] = 255;
+    png.data[i * 4 + 3] = 255;
+  }
+  const boxes = [
+    { x0: 90, y0: 70, w: 220, h: 150 },   // Top-Left = run1
+    { x0: 490, y0: 70, w: 220, h: 150 },  // Top-Right = run2
+    { x0: 90, y0: 370, w: 220, h: 150 },  // Bottom-Left = run3
+    { x0: 490, y0: 370, w: 220, h: 150 }, // Bottom-Right = run4
+  ];
+  for (const b of boxes) {
+    for (let y = b.y0; y < b.y0 + b.h; y++) {
+      for (let x = b.x0; x < b.x0 + b.w; x++) {
+        const idx = (y * sheetW + x) * 4;
+        const border = x === b.x0 || x === b.x0 + b.w - 1 || y === b.y0 || y === b.y0 + b.h - 1;
+        png.data[idx] = border ? 24 : 210;
+        png.data[idx + 1] = border ? 24 : 130;
+        png.data[idx + 2] = border ? 28 : 60;
+        png.data[idx + 3] = 255;
+      }
+    }
+  }
+  const sliced = sliceAndProcessSpriteSheet({
+    imageBuffer: PNG.sync.write(png),
+    poseNames: ['run1', 'run2', 'run3', 'run4'],
+    cols: 2,
+    rows: 2,
+    sheet: 'gallop',
+    alignmentMode: 'bottom',
+    locomotionType: 'quadruped',
+  });
+  assert.equal(sliced.sprites.length, 4);
+  assert.deepEqual(
+    sliced.sprites.map((s) => s.name),
+    ['run1', 'run2', 'run3', 'run4']
+  );
+  for (const sp of sliced.sprites) {
+    assert.equal(sp.sheet, 'gallop');
+    assert.equal(sp.width, TARGET_FRAME_WIDTH);
+    assert.equal(sp.height, TARGET_FRAME_HEIGHT);
+  }
+
+  // 5. Verify pipelineGenerateSheet.ts, pipelineCrop.ts, and App.tsx wire 'gallop' cleanly without affecting flyers
+  const genSrc = fs.readFileSync(path.resolve(process.cwd(), 'api/_lib/handlers/pipelineGenerateSheet.ts'), 'utf8');
+  const cropSrc = fs.readFileSync(path.resolve(process.cwd(), 'api/_lib/handlers/pipelineCrop.ts'), 'utf8');
+  const appSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/App.tsx'), 'utf8');
+  assert.ok(genSrc.includes("'gallop'") && genSrc.includes('buildGallopSheetPrompt'));
+  assert.ok(cropSrc.includes("'gallop'"));
+  assert.ok(appSrc.includes("sheet: 'gallop'") && appSrc.includes("const isQuadrupedPet = locoType === 'quadruped'"));
 });
 

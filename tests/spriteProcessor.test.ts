@@ -439,12 +439,12 @@ test('sanitizeVisualTraits & sanitizeCustomActions normalize traits, enforce max
       assert.ok(names.includes(`custom${i}_1`), `Sheet 3 must include custom${i}_1`);
       assert.ok(names.includes(`custom${i}_2`), `Sheet 3 must include custom${i}_2`);
     }
-    // Core interaction poses on Sheet 3 must never be evicted
-    assert.ok(names.includes('fall1'));
+    // Core interaction poses on Sheet 3 must never be evicted (fall1 & fall2 live safely in Sheet 2 for quadrupeds)
     assert.ok(names.includes('hiss'));
     assert.ok(names.includes('scratch'));
     assert.ok(names.includes('screen_tap1'));
     assert.ok(names.includes('screen_tap2'));
+    assert.ok(names.includes('flip'));
   }
 
   // Verify visualTraits appear in ALL 3 sheet prompts and custom frame prompts appear in Sheet 3

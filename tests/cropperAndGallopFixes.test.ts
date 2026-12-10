@@ -18,6 +18,8 @@ import {
 } from '../api/_lib/spriteProcessor.js';
 import {
   buildAnchoredSheetPrompt,
+  buildGallopSheetPrompt,
+  getGallopSheetGrid,
   getSecondarySheetGrid,
 } from '../api/_lib/spritePrompts.js';
 import { buildWindowsEnginePs1 } from '../api/_lib/windowsEngine.js';
@@ -352,28 +354,31 @@ test('Fix 1D: buildOrderZipBuffer does NOT clone walk1..4 to walk5..8 or run1..4
   }
 });
 
-test('Fix 2: Quadruped Sheet 2 prompt enforces grounded low gallop (3/4 grounded) and cropper grounds quadruped run1..4 while leaving flyer/hopper untouched', () => {
+test('Fix 2: Quadruped dedicated 2x2 gallop prompt enforces grounded low gallop (4 distinct silhouettes) and cropper grounds quadruped run1..4 while leaving flyer/hopper untouched', () => {
   const dogProfile = buildDefaultSpeciesProfile('cachorro');
-  const grid = getSecondarySheetGrid('carinhoso', dogProfile);
-  const runPoses = grid.poses.filter((p) => p.name.startsWith('run'));
+  const gallopGrid = getGallopSheetGrid(dogProfile);
+  assert.equal(gallopGrid.cols, 2);
+  assert.equal(gallopGrid.rows, 2);
+  const runPoses = gallopGrid.poses.filter((p) => p.name.startsWith('run'));
   assert.equal(runPoses.length, 4);
 
-  assert.ok(runPoses[0].promptHint.includes('run1 (REAR PUSH-OFF)') && runPoses[0].promptHint.includes('Back paws firmly planted on the bottom ground line'));
-  assert.ok(runPoses[1].promptHint.includes('run2 (ELEVATED STRIDE EXTENSION)') && runPoses[1].promptHint.includes('clear background gap under the belly'));
-  assert.ok(runPoses[2].promptHint.includes('run3 (FRONT LANDING / CATCH)') && runPoses[2].promptHint.includes('Front paws firmly planted on the bottom ground line'));
-  assert.ok(runPoses[3].promptHint.includes('run4 (COILED / GATHERED SPRING)') && runPoses[3].promptHint.includes('NEVER sitting upright on its butt!'));
+  assert.ok(runPoses[0].promptHint.includes('Top-Left = run1 (DRIVE / PUSH-OFF)') && runPoses[0].promptHint.includes('Hind paws planted on the bottom line'));
+  assert.ok(runPoses[1].promptHint.includes('Top-Right = run2 (FULL AIRBORNE LEAP)') && runPoses[1].promptHint.includes('generous empty space under the belly'));
+  assert.ok(runPoses[2].promptHint.includes('Bottom-Left = run3 (FRONT CATCH / LANDING)') && runPoses[2].promptHint.includes('Front paws firmly planted on the bottom line'));
+  assert.ok(runPoses[3].promptHint.includes('Bottom-Right = run4 (TIGHT COILED SPRING)') && runPoses[3].promptHint.includes('NEVER sitting upright on its butt!'));
 
-  const secondaryPrompt = buildAnchoredSheetPrompt({
+  const gallopPrompt = buildGallopSheetPrompt({
     pet: { name: 'Rex', animalType: 'cachorro', personality: 'eletrico', accessories: [] },
     characterSheet: 'Cachorro caramelo',
     palette: DEFAULT_PALETTES.cachorro,
-    grid,
+    grid: gallopGrid,
     speciesProfile: dogProfile,
+    hasStandingAnchor: true,
   });
-  assert.ok(secondaryPrompt.includes('STRICT GROUNDED 4-PHASE GALLOP RULE'));
-  assert.ok(secondaryPrompt.includes('NEVER draw the pet flat on its belly like a rug or flying horizontally like Superman'));
+  assert.ok(gallopPrompt.includes('EXACT 2x2 GRID'));
+  assert.ok(gallopPrompt.includes('NEVER draw the pet flat on its belly like a rug or flying horizontally like Superman'));
 
-  // Flyer uses explicit 4-beat wing cycle & hopper uses grounded 4-phase bounding gallop
+  // Flyer uses explicit 4-beat wing cycle & hopper uses grounded 4-phase bounding gallop on secondary
   const flyerProfile = buildDefaultSpeciesProfile('passaro');
   const flyerGrid = getSecondarySheetGrid('carinhoso', flyerProfile);
   assert.ok(flyerGrid.poses[0].promptHint.includes('upstroke: solid opaque outlined wings spread wide upward'));

@@ -39,6 +39,18 @@ export const QUADRUPED_GALLOP_ANTI_SUPERMAN_RULE =
 export const QUADRUPED_ANCHOR_STYLE_ONLY_RULE =
   'CRITICAL ANCHOR USAGE (STYLE & COLORS ONLY — NEVER COPY SITTING POSE): Use the attached Sheet 1 visual reference strictly to preserve 16-bit HD pixel art style, coat/fur colors, markings, face, eye color, and proportions. NEVER copy the sitting pose of idle1/idle2 into run1..4, sprint, jump, crouch, stalk, sleep1..2, bite, hiss, scratch, flip, or spin_jump!';
 
+export const MANDATORY_LEFT_TO_RIGHT_ANATOMY_RULE =
+  "MANDATORY LEFT-TO-RIGHT ANATOMY IN EVERY SINGLE CELL: The pet's HEAD and NOSE must ALWAYS be on the RIGHT side of the cell, and the pet's TAIL must ALWAYS be on the LEFT side of the cell. Check all 4 cells (walk1, walk2, walk3, walk4): ZERO cells may face left!";
+
+export const MANDATORY_LEFT_TO_RIGHT_GALLOP_RULE =
+  "MANDATORY LEFT-TO-RIGHT ANATOMY IN EVERY SINGLE CELL: The pet's HEAD and NOSE must ALWAYS be on the RIGHT side of the cell, and the pet's TAIL must ALWAYS be on the LEFT side of the cell. Check all 4 cells (run1, run2, run3, run4): ZERO cells may face left!";
+
+export const SINGLE_PET_PER_CELL_RULE =
+  'STRICTLY ONE SINGLE ANIMAL per cell, NEVER draw two pets hugging or duplicate characters.';
+
+export const GALLOP_2X2_DIFFERENTIATION_RULE =
+  'ALL 4 CELLS MUST HAVE VISIBLY DIFFERENT LEG POSITIONS AND SPINE ANGLES. NEVER repeat the same pose in run2 and run3. NEVER draw a calm walking pose in run1. NEVER draw a sitting pose.';
+
 const WINGED_SPECIES_RE =
   /(abelha|\bbee\b|joaninha|ladybug|borboleta|butterfly|lib[eé]lula|dragonfly|vespa|wasp|mariposa|moth|besouro|beetle|vagalume|firefly|inseto|insect|\bave\b|p[aá]ssaro|bird|calopsita|cockatiel|coruja|owl|periquito|parakeet|papagaio|parrot|arara|macaw|can[aá]rio|canary|pombo|pigeon|morcego|\bbat\b|drag[aã]o|dragon|\bfada\b|fairy|wing|asa)/i;
 
@@ -159,24 +171,49 @@ function buildPrimaryPoses(speciesProfile?: SpeciesProfile): SheetPoseSpec[] {
     { name: 'sit_front', promptHint: 'resting/sitting calmly facing slightly toward viewer, warm adorable smile' },
     {
       name: 'walk1',
-      promptHint: `STRICT 90-DEGREE SIDE PROFILE FACING RIGHT (wider than tall, NEVER sitting) — FULL STANDING wide stride A: front-left leg reaching forward, front-right leg angled back; HIND-RIGHT leg stepping forward under belly, HIND-LEFT leg stretched backward. Clear empty background gap (daylight) under belly${walkHint}`,
+      promptHint: `STRICT 90-DEGREE SIDE PROFILE FACING RIGHT (HEAD & NOSE on RIGHT, TAIL on LEFT, wider than tall, NEVER sitting, NEVER facing left) — FULL STANDING wide stride A: front-left leg reaching forward, front-right leg angled back; HIND-RIGHT leg stepping forward under belly, HIND-LEFT leg stretched backward. Clear empty background gap (daylight) under belly${walkHint}`,
     },
     {
       name: 'walk2',
-      promptHint: `STRICT 90-DEGREE SIDE PROFILE FACING RIGHT (wider than tall, NEVER sitting) — FULL STANDING passing A: front-left leg vertical supporting weight, front-right paw lifted bent forward; HIND-RIGHT leg vertical under hip, HIND-LEFT hind paw lifted mid-stride. Body elevated with clear gap under belly${walkHint}`,
+      promptHint: `STRICT 90-DEGREE SIDE PROFILE FACING RIGHT (HEAD & NOSE on RIGHT, TAIL on LEFT, wider than tall, NEVER sitting, NEVER facing left) — FULL STANDING passing A: front-left leg vertical supporting weight, front-right paw lifted bent forward; HIND-RIGHT leg vertical under hip, HIND-LEFT hind paw lifted mid-stride. Body elevated with clear gap under belly${walkHint}`,
     },
     {
       name: 'walk3',
-      promptHint: `STRICT 90-DEGREE SIDE PROFILE FACING RIGHT (wider than tall, NEVER sitting) — FULL STANDING wide stride B: front-right leg reaching forward, front-left leg angled back; HIND-LEFT leg stepping forward under belly, HIND-RIGHT leg stretched backward. Clear empty background gap (daylight) under belly${walkHint}`,
+      promptHint: `STRICT 90-DEGREE SIDE PROFILE FACING RIGHT (HEAD & NOSE on RIGHT, TAIL on LEFT, wider than tall, NEVER sitting, NEVER facing left) — FULL STANDING wide stride B: front-right leg reaching forward, front-left leg angled back; HIND-LEFT leg stepping forward under belly, HIND-RIGHT leg stretched backward. Clear empty background gap (daylight) under belly${walkHint}`,
     },
     {
       name: 'walk4',
-      promptHint: `STRICT 90-DEGREE SIDE PROFILE FACING RIGHT (wider than tall, NEVER sitting) — FULL STANDING passing B: front-right leg vertical supporting weight, front-left paw lifted bent forward; HIND-LEFT leg vertical under hip, HIND-RIGHT hind paw lifted mid-stride. Body elevated with clear gap under belly${walkHint}`,
+      promptHint: `STRICT 90-DEGREE SIDE PROFILE FACING RIGHT (HEAD & NOSE on RIGHT, TAIL on LEFT, wider than tall, NEVER sitting, NEVER facing left!) — FULL STANDING passing B: front-right leg vertical supporting weight, front-left paw lifted bent forward; HIND-LEFT leg vertical under hip, HIND-RIGHT hind paw lifted mid-stride. Body elevated with clear gap under belly${walkHint}`,
     },
     { name: 'happy1', promptHint: `happy joyful pose facing right, cheerful squinted smiling eyes${happyHint}` },
     { name: 'happy2', promptHint: `excited happy bounce pose, beaming expression${happyHint}` },
     { name: 'happy3', promptHint: `affectionate content smiling pose${happyHint}` },
-    { name: 'stretch1', promptHint: `stretching forward low and playfully${stretchHint}` },
+    {
+      name: 'stretch1',
+      promptHint: `Classic downward-dog morning stretch facing right (head on right, tail on left) — front paws extended far forward low to the floor, chest low, hind legs tall and rump raised high with tail curled up${stretchHint}`,
+    },
+  ];
+}
+
+function buildGallopPoses(speciesProfile?: SpeciesProfile): SheetPoseSpec[] {
+  const runHint = speciesProfile?.poseOverrides?.run ? ` (${speciesProfile.poseOverrides.run})` : '';
+  return [
+    {
+      name: 'run1',
+      promptHint: `Top-Left = run1 (DRIVE / PUSH-OFF) — STRICT 90-DEGREE SIDE PROFILE FACING RIGHT (HEAD & NOSE on RIGHT, TAIL on LEFT): Hind paws planted on the bottom line pushing hard backward; body angled slightly upward; front legs lifted high reaching forward; tail stretched straight back. Distinct silhouette #1 (NEVER a calm walking pose, NEVER flat Superman)${runHint}`,
+    },
+    {
+      name: 'run2',
+      promptHint: `Top-Right = run2 (FULL AIRBORNE LEAP) — STRICT 90-DEGREE SIDE PROFILE FACING RIGHT (HEAD & NOSE on RIGHT, TAIL on LEFT): Classic full gallop extension — front legs stretched far forward-down, hind legs kicked far backward, body stretched horizontally with generous empty space under the belly (NOT flat on the floor, NOT standing upright). Distinct silhouette #2${runHint}`,
+    },
+    {
+      name: 'run3',
+      promptHint: `Bottom-Left = run3 (FRONT CATCH / LANDING) — STRICT 90-DEGREE SIDE PROFILE FACING RIGHT (HEAD & NOSE on RIGHT, TAIL on LEFT): Front paws firmly planted on the bottom line taking the weight; hind quarters raised higher as hind legs swing forward under the belly toward the front paws. Distinct silhouette #3 (NEVER repeat run2)${runHint}`,
+    },
+    {
+      name: 'run4',
+      promptHint: `Bottom-Right = run4 (TIGHT COILED SPRING) — STRICT 90-DEGREE SIDE PROFILE FACING RIGHT (HEAD & NOSE on RIGHT, TAIL on LEFT): Back visibly arched upward in a tight curve; front paws tucked backward and hind paws tucked forward CROSSING underneath the belly near the ground, ready to spring into run1 (NEVER sitting upright on its butt!). Distinct silhouette #4${runHint}`,
+    },
   ];
 }
 
@@ -263,38 +300,89 @@ function buildSecondaryPoses(speciesProfile?: SpeciesProfile): SheetPoseSpec[] {
   const sleepHint = ov.sleep ? ` (${ov.sleep})` : '';
   const jumpHint = ov.jump ? ` (${ov.jump})` : '';
   const stretchHint = ov.stretch ? ` (${ov.stretch})` : '';
+  const fallHint = ov.fall ? ` (${ov.fall})` : '';
 
-  const quadrupedGallopPoses: SheetPoseSpec[] = [
+  // For quadrupeds, run1..run4 live in their own dedicated 2x2 gallop sheet (ZERO frozen sprint sprite).
+  // Sheet 2 (secondary) becomes a super-roomy 3x3 (9-pose) physics, sleep & falling sheet so jump, grab,
+  // stretch2, fall1, and fall2 are ALWAYS generated with huge detail and can never be overwritten!
+  if (loco === 'quadruped') {
+    return [
+      {
+        name: 'crouch',
+        promptHint:
+          'STRICT 90-DEGREE SIDE PROFILE FACING RIGHT (head on right, tail on left) — low hunting pounce crouch ready to strike: chest and belly pressed low near ground, rear haunches raised slightly wiggling, EYES WIDE OPEN and intensely focused to the RIGHT (NEVER sleeping, NEVER eyes closed, NEVER sitting upright!)',
+      },
+      {
+        name: 'stalk',
+        promptHint:
+          'STRICT 90-DEGREE SIDE PROFILE FACING RIGHT (head on right, tail on left) — stealthy low sneaking stride on all four bent legs, belly close to ground, intense wide-open curious eyes focused right (NEVER sitting upright)',
+      },
+      {
+        name: 'jump',
+        promptHint: `Dynamic upward diagonal leap off the ground facing right (head on right, tail on left), front paws reaching up-right, hind legs trailing down-left, all four paws clearly off the ground${jumpHint}`,
+      },
+      {
+        name: 'sleep1',
+        promptHint: `COMPLETELY LYING DOWN / CURLED UP FLAT ON THE GROUND fast asleep with eyes tightly closed, head resting down on paws/floor, tail wrapped cozily around body (NEVER sitting upright awake, NEVER sitting upright with eyes closed!)${sleepHint}`,
+      },
+      {
+        name: 'sleep2',
+        promptHint: `SAME COMPLETELY LYING DOWN / CURLED UP SLEEPING POSE ON THE GROUND as sleep1 with eyes tightly closed — ONLY a subtle gentle breathing rise of the back/ribcage (NEVER sitting upright, NEVER awake!)${sleepHint}`,
+      },
+      {
+        name: 'stretch2',
+        promptHint: `Classic downward-dog morning stretch facing right (head on right, tail on left) — slightly deeper front stretch and cozy yawn, front paws extended far forward low to the floor, chest low, hind legs tall and rump raised high with tail curled up${stretchHint}`,
+      },
+      {
+        name: 'grab',
+        promptHint:
+          'The pet dangling helplessly in mid-air as if lifted gently by the scruff of its back/neck, all four paws hanging loosely downward, surprised wide cute eyes, slight vertical stretch. NEVER lying down or sleeping!',
+      },
+      {
+        name: 'fall1',
+        promptHint: `Falling through the air upright/belly-down facing right (head on right, tail on left) with all 4 legs spread out bracing to land, tail flared for balance, frame 1${fallHint}`,
+      },
+      {
+        name: 'fall2',
+        promptHint: `Falling through the air upright/belly-down facing right (head on right, tail on left) with all 4 legs spread out bracing to land, tail flared for balance, frame 2 preparing for touchdown${fallHint}`,
+      },
+    ];
+  }
+
+  const hopperGallopPoses: SheetPoseSpec[] = [
     {
       name: 'run1',
-      promptHint: `STRICT 90-DEGREE SIDE PROFILE FACING RIGHT — 4-phase gallop — run1 (REAR PUSH-OFF): Back paws firmly planted on the bottom ground line pushing forward, hind legs driving diagonally back, chest lifted slightly, front paws lifted and reaching forward. Distinct silhouette #1 (NEVER flat Superman)${runHint}`,
+      promptHint: `STRICT 90-DEGREE SIDE PROFILE FACING RIGHT (HEAD & NOSE on RIGHT, TAIL on LEFT) — 4-phase gallop — run1 (REAR PUSH-OFF): Back paws firmly planted on the bottom ground line pushing forward, hind legs driving diagonally back, chest lifted slightly, front paws lifted and reaching forward. Distinct silhouette #1 (NEVER flat Superman)${runHint}`,
     },
     {
       name: 'run2',
-      promptHint: `STRICT 90-DEGREE SIDE PROFILE FACING RIGHT — 4-phase gallop — run2 (ELEVATED STRIDE EXTENSION): Elevated horizontal running torso (clear background gap under the belly), front legs reaching forward-and-down toward the ground, hind legs trailing back off the ground, tail streaming behind. Distinct silhouette #2 (NEVER flat on belly like a rug or stiff Superman)${runHint}`,
+      promptHint: `STRICT 90-DEGREE SIDE PROFILE FACING RIGHT (HEAD & NOSE on RIGHT, TAIL on LEFT) — 4-phase gallop — run2 (ELEVATED STRIDE EXTENSION): Elevated horizontal running torso (clear background gap under the belly), front legs reaching forward-and-down toward the ground, hind legs trailing back off the ground, tail streaming behind. Distinct silhouette #2 (NEVER flat on belly like a rug or stiff Superman)${runHint}`,
     },
     {
       name: 'run3',
-      promptHint: `STRICT 90-DEGREE SIDE PROFILE FACING RIGHT — 4-phase gallop — run3 (FRONT LANDING / CATCH): Front paws firmly planted on the bottom ground line absorbing impact, front legs angled under chest, hind legs swinging forward underneath the belly to land. Distinct silhouette #3 (NEVER repeat run1/run2)${runHint}`,
+      promptHint: `STRICT 90-DEGREE SIDE PROFILE FACING RIGHT (HEAD & NOSE on RIGHT, TAIL on LEFT) — 4-phase gallop — run3 (FRONT LANDING / CATCH): Front paws firmly planted on the bottom ground line absorbing impact, front legs angled under chest, hind legs swinging forward underneath the belly to land. Distinct silhouette #3 (NEVER repeat run1/run2)${runHint}`,
     },
     {
       name: 'run4',
-      promptHint: `STRICT 90-DEGREE SIDE PROFILE FACING RIGHT — 4-phase gallop — run4 (COILED / GATHERED SPRING): Spine visibly arched upward like a coiled spring, front and hind legs pulled inward and crossing tightly underneath the belly near the ground ready to launch again (NEVER sitting upright on its butt!). Distinct silhouette #4${runHint}`,
+      promptHint: `STRICT 90-DEGREE SIDE PROFILE FACING RIGHT (HEAD & NOSE on RIGHT, TAIL on LEFT) — 4-phase gallop — run4 (COILED / GATHERED SPRING): Spine visibly arched upward like a coiled spring, front and hind legs pulled inward and crossing tightly underneath the belly near the ground ready to launch again (NEVER sitting upright on its butt!). Distinct silhouette #4${runHint}`,
     },
     {
       name: 'crouch',
       promptHint:
-        'STRICT 90-DEGREE SIDE PROFILE FACING RIGHT — low hunting pounce crouch ready to strike: chest and belly pressed low near ground, rear haunches raised slightly wiggling, EYES WIDE OPEN and intensely focused to the RIGHT (NEVER sleeping, NEVER eyes closed, NEVER sitting upright!)',
+        'STRICT 90-DEGREE SIDE PROFILE FACING RIGHT (head on right, tail on left) — low hunting pounce crouch ready to strike: chest and belly pressed low near ground, rear haunches raised slightly wiggling, EYES WIDE OPEN and intensely focused to the RIGHT (NEVER sleeping, NEVER eyes closed, NEVER sitting upright!)',
     },
     {
       name: 'stalk',
       promptHint:
-        'STRICT 90-DEGREE SIDE PROFILE FACING RIGHT — stealthy low sneaking stride on all four bent legs, belly close to ground, intense wide-open curious eyes focused right (NEVER sitting upright)',
+        'STRICT 90-DEGREE SIDE PROFILE FACING RIGHT (head on right, tail on left) — stealthy low sneaking stride on all four bent legs, belly close to ground, intense wide-open curious eyes focused right (NEVER sitting upright)',
     },
-    { name: 'jump', promptHint: `energetic upward mid-air leap facing right with all four paws off the ground${jumpHint}` },
+    {
+      name: 'jump',
+      promptHint: `Dynamic upward diagonal leap off the ground facing right (head on right, tail on left), front paws reaching up-right, hind legs trailing down-left, all four paws clearly off the ground${jumpHint}`,
+    },
     {
       name: 'sprint',
-      promptHint: `STRICT 90-DEGREE SIDE PROFILE FACING RIGHT — low crouched side-profile full-speed gallop sprint with bent legs actively driving underneath the elevated torso and ears swept back (NEVER standing upright on two hind legs looking up, NEVER sitting)${runHint}`,
+      promptHint: `STRICT 90-DEGREE SIDE PROFILE FACING RIGHT (head on right, tail on left) — low crouched side-profile full-speed gallop sprint with bent legs actively driving underneath the elevated torso and ears swept back (NEVER standing upright on two hind legs looking up, NEVER sitting)${runHint}`,
     },
     {
       name: 'sleep1',
@@ -304,12 +392,18 @@ function buildSecondaryPoses(speciesProfile?: SpeciesProfile): SheetPoseSpec[] {
       name: 'sleep2',
       promptHint: `SAME COMPLETELY LYING DOWN / CURLED UP SLEEPING POSE ON THE GROUND as sleep1 with eyes tightly closed — ONLY a subtle gentle breathing rise of the back/ribcage (NEVER sitting upright, NEVER awake!)${sleepHint}`,
     },
-    { name: 'stretch2', promptHint: `standing proud full body stretch on all four extended legs facing right${stretchHint}` },
-    { name: 'grab', promptHint: 'gently lifted mid-air by the torso, limbs dangling softly, surprised cute face' },
+    {
+      name: 'stretch2',
+      promptHint: `Classic downward-dog morning stretch facing right (head on right, tail on left) — slightly deeper stretch and cozy yawn, front paws extended far forward low to the floor, chest low, hind legs tall and rump raised high${stretchHint}`,
+    },
+    {
+      name: 'grab',
+      promptHint:
+        'The pet dangling helplessly in mid-air as if lifted gently by the scruff of its back/neck, all four paws hanging loosely downward, surprised wide cute eyes, slight vertical stretch. NEVER lying down or sleeping!',
+    },
   ];
 
-  // Both quadruped and hopper (rabbits, cats, dogs, capybaras) share the strict 4-silhouette gallop & non-seated action poses
-  return quadrupedGallopPoses;
+  return hopperGallopPoses;
 }
 
 /**
@@ -325,12 +419,25 @@ export const PRIMARY_SHEET_GRID: SheetGridSpec = {
 };
 
 /**
- * Sheet 2 (Movement, Sleep & Physics): 4x3 = 12 roomy poses anchored to Sheet 1.
+ * Dedicated 2x2 Gallop Sheet (Quadrupeds ONLY): 4 large widely spaced cells (run1..run4).
+ */
+export const GALLOP_SHEET_GRID: SheetGridSpec = {
+  sheet: 'gallop',
+  title: 'DEDICATED 2x2 QUADRUPED GALLOP SHEET (run1..run4)',
+  cols: 2,
+  rows: 2,
+  aspectRatio: '4:3',
+  poses: buildGallopPoses(),
+};
+
+/**
+ * Sheet 2 (Movement, Sleep & Physics): 3x3 = 9 roomy poses for quadrupeds (run1..4 live in dedicated 2x2 gallop sheet),
+ * or 4x3 = 12 roomy poses for flyers/aquatic/crawlers/hoppers.
  */
 export const SECONDARY_SHEET_GRID: SheetGridSpec = {
   sheet: 'secondary',
-  title: 'MOVEMENT & SLEEP SPRITE SHEET (Sheet 2 of 3)',
-  cols: 4,
+  title: 'PHYSICS, SLEEP & FALL SPRITE SHEET (Sheet 2 — 3x3)',
+  cols: 3,
   rows: 3,
   aspectRatio: '4:3',
   poses: buildSecondaryPoses(),
@@ -347,17 +454,40 @@ export function getPrimarySheetGrid(speciesProfile?: SpeciesProfile): SheetGridS
   };
 }
 
+export function getGallopSheetGrid(speciesProfile?: SpeciesProfile): SheetGridSpec {
+  return {
+    sheet: 'gallop',
+    title: 'DEDICATED 2x2 QUADRUPED GALLOP SHEET (run1..run4)',
+    cols: 2,
+    rows: 2,
+    aspectRatio: '4:3',
+    poses: buildGallopPoses(speciesProfile),
+  };
+}
+
 export function getSecondarySheetGrid(
   _personality?: PersonalityId,
   speciesProfile?: SpeciesProfile
 ): SheetGridSpec {
+  const loco = speciesProfile?.locomotionType || 'quadruped';
+  const poses = buildSecondaryPoses(speciesProfile);
+  if (loco === 'quadruped') {
+    return {
+      sheet: 'secondary',
+      title: 'PHYSICS, SLEEP & FALL SPRITE SHEET (3x3)',
+      cols: 3,
+      rows: 3,
+      aspectRatio: '4:3',
+      poses,
+    };
+  }
   return {
     sheet: 'secondary',
     title: 'MOVEMENT & SLEEP SPRITE SHEET (Sheet 2 of 3)',
     cols: 4,
     rows: 3,
     aspectRatio: '4:3',
-    poses: buildSecondaryPoses(speciesProfile),
+    poses,
   };
 }
 
@@ -378,113 +508,123 @@ function buildPersonalityPoses(
 
   const isQuadrupedOrHopper = loco === 'quadruped' || loco === 'hopper';
   if (isQuadrupedOrHopper) {
+    const smoothBackGuard =
+      'CRITICAL: smooth realistic fur contour ONLY — NO dinosaur spikes, NO shark fin, NO bumpy alien ridge on the back!';
     switch (personality) {
       case 'brabo':
         return [
           {
             name: 'hiss',
-            promptHint: `DYNAMIC STANDING DEFENSIVE POSE on all four legs with high arched bristled back, puffed tail, fierce scowl and open mouth hissing (NEVER a calm sitting idle1 clone!)${hissOv}, body isolated on solid ${CHROMA_BG_HEX}`,
+            promptHint: `DYNAMIC classic angry cat/dog defensive pose in side profile — smooth arched back with subtly puffed tail, ears pinned flat back, mouth open hissing. ${smoothBackGuard} (NEVER a calm sitting idle1 clone!)${hissOv}, body isolated on solid ${CHROMA_BG_HEX}`,
           },
           {
             name: 'bite',
-            promptHint: `DYNAMIC FORWARD LUNGE on moving legs with mouth wide open snapping/biting forward, ears pinned, intense eyes (NEVER a static sitting idle1 clone!), body isolated on solid ${CHROMA_BG_HEX}`,
+            promptHint: `DYNAMIC FORWARD LUNGE on moving legs with mouth wide open snapping/biting forward, ears pinned, intense eyes, smooth normal back contour (NEVER a static sitting idle1 clone!), body isolated on solid ${CHROMA_BG_HEX}`,
           },
           {
             name: 'scratch_prep',
-            promptHint: `DYNAMIC STANDING WIND-UP shifted back on hind legs with one front paw cocked high ready to swipe, grumpy focused eyebrows (NEVER sitting calmly like idle1!), body ONLY with zero props or lines`,
+            promptHint: `DYNAMIC STANDING WIND-UP on hind/three paws with one front paw cocked high ready to swipe, grumpy focused eyebrows, smooth normal back contour (NEVER sitting calmly like idle1!), body ONLY with zero props or lines`,
           },
           {
             name: 'scratch',
-            promptHint: `DYNAMIC STANDING SWIPE LUNGE with front paw stretched far forward batting/swiping energetically (NEVER a static sitting idle1 clone!), body ONLY isolated on solid ${CHROMA_BG_HEX} with NO slash lines, NO glass, NO frame`,
+            promptHint: `DYNAMIC standing on hind/three paws swiping one front paw forward dynamically (smooth normal back contour, NO spikes/ridge on back, NEVER a static sitting idle1 clone!), body ONLY isolated on solid ${CHROMA_BG_HEX} with NO slash lines, NO glass, NO frame`,
           },
           {
             name: 'flip',
-            promptHint: 'DYNAMIC MID-AIR SIDEWAYS ACROBATIC ROLL/FLIP with all four paws tucked off the ground (NEVER sitting upright!)',
+            promptHint:
+              'DYNAMIC cute playful mid-air somersault/roll tucked neatly (smooth normal back contour, NO weird dorsal fin/ridge, NEVER sitting upright!)',
           },
           {
             name: 'spin_jump',
-            promptHint: 'DYNAMIC MID-AIR SPINNING LEAP with body twisting/turning in the air and paws outstretched (NEVER a static sitting idle1 clone!)',
+            promptHint:
+              'DYNAMIC MID-AIR SPINNING LEAP with body twisting/turning in the air and paws outstretched, smooth normal back contour (NEVER a static sitting idle1 clone!)',
           },
         ];
       case 'eletrico':
         return [
           {
             name: 'hiss',
-            promptHint: `DYNAMIC STANDING STARTLED POSE on all four legs with arched back, puffed tail, and wide sparkling eyes (NEVER a calm sitting idle1 clone!)${hissOv}, body isolated on solid ${CHROMA_BG_HEX}`,
+            promptHint: `DYNAMIC classic startled cat/dog defensive pose in side profile — smooth arched back with subtly puffed tail, ears angled back, wide sparkling eyes. ${smoothBackGuard} (NEVER a calm sitting idle1 clone!)${hissOv}, body isolated on solid ${CHROMA_BG_HEX}`,
           },
           {
             name: 'bite',
-            promptHint: `DYNAMIC PLAYFUL FORWARD LUNGE with mouth wide open chomping forward energetically (NEVER a static sitting idle1 clone!), body isolated on solid ${CHROMA_BG_HEX}`,
+            promptHint: `DYNAMIC PLAYFUL FORWARD LUNGE with mouth wide open chomping forward energetically, smooth normal back contour (NEVER a static sitting idle1 clone!), body isolated on solid ${CHROMA_BG_HEX}`,
           },
           {
             name: 'scratch_prep',
-            promptHint: `DYNAMIC STANDING EAGER WIND-UP with one front paw raised high ready to swipe playfully (NEVER sitting calmly like idle1!), body ONLY with zero props or lines`,
+            promptHint: `DYNAMIC STANDING EAGER WIND-UP on hind/three paws with one front paw raised high ready to swipe playfully, smooth normal back contour (NEVER sitting calmly like idle1!), body ONLY with zero props or lines`,
           },
           {
             name: 'scratch',
-            promptHint: `DYNAMIC STANDING FAST SWIPE with front paw stretched far forward batting playfully (NEVER a static sitting idle1 clone!), body ONLY isolated on solid ${CHROMA_BG_HEX} with NO slash lines, NO glass, NO frame`,
+            promptHint: `DYNAMIC standing on hind/three paws swiping one front paw forward dynamically batting playfully (smooth normal back contour, NO spikes/ridge on back, NEVER a static sitting idle1 clone!), body ONLY isolated on solid ${CHROMA_BG_HEX} with NO slash lines, NO glass, NO frame`,
           },
           {
             name: 'flip',
-            promptHint: 'DYNAMIC MID-AIR ACROBATIC SOMERSAULT/TWIRL with body inverted in mid-air (NEVER sitting upright!)',
+            promptHint:
+              'DYNAMIC cute playful mid-air somersault/roll tucked neatly (smooth normal back contour, NO weird dorsal fin/ridge, NEVER sitting upright!)',
           },
           {
             name: 'spin_jump',
-            promptHint: 'DYNAMIC MID-AIR SPINNING STAR-BURST LEAP with body rotating in the air and all four paws off the ground (NEVER a static sitting idle1 clone!)',
+            promptHint:
+              'DYNAMIC MID-AIR SPINNING STAR-BURST LEAP with body rotating in the air and all four paws off the ground, smooth normal back contour (NEVER a static sitting idle1 clone!)',
           },
         ];
       case 'dorminhoco':
         return [
           {
             name: 'hiss',
-            promptHint: `DYNAMIC STANDING ARCHED-BACK GRUMBLE POSE with bristled fur and sleepy annoyed squint (NEVER a calm sitting idle1 clone!)${hissOv}, body isolated on solid ${CHROMA_BG_HEX}`,
+            promptHint: `DYNAMIC classic annoyed sleepy cat/dog defensive pose in side profile — smooth arched back with subtly puffed tail, ears back, sleepy grumble expression. ${smoothBackGuard} (NEVER a calm sitting idle1 clone!)${hissOv}, body isolated on solid ${CHROMA_BG_HEX}`,
           },
           {
             name: 'bite',
-            promptHint: `DYNAMIC FORWARD LEANING BIG WIDE-MOUTH YAWN/NIBBLE stretching head forward (NEVER a static sitting idle1 clone!), body isolated on solid ${CHROMA_BG_HEX}`,
+            promptHint: `DYNAMIC FORWARD LEANING BIG WIDE-MOUTH YAWN/NIBBLE stretching head forward, smooth normal back contour (NEVER a static sitting idle1 clone!), body isolated on solid ${CHROMA_BG_HEX}`,
           },
           {
             name: 'scratch_prep',
-            promptHint: `DYNAMIC STANDING WIND-UP lifting one front paw ready to bat gently (NEVER sitting calmly like idle1!), body ONLY with zero props or lines`,
+            promptHint: `DYNAMIC STANDING WIND-UP lifting one front paw ready to bat gently, smooth normal back contour (NEVER sitting calmly like idle1!), body ONLY with zero props or lines`,
           },
           {
             name: 'scratch',
-            promptHint: `DYNAMIC STANDING PAW SWIPE stretching one front paw far forward in a playful pat (NEVER a static sitting idle1 clone!), body ONLY isolated on solid ${CHROMA_BG_HEX} with NO slash lines, NO glass, NO frame`,
+            promptHint: `DYNAMIC standing on hind/three paws swiping one front paw forward dynamically in a playful pat (smooth normal back contour, NO spikes/ridge on back, NEVER a static sitting idle1 clone!), body ONLY isolated on solid ${CHROMA_BG_HEX} with NO slash lines, NO glass, NO frame`,
           },
           {
             name: 'flip',
-            promptHint: 'DYNAMIC PLAYFUL ROLL ON ITS BACK showing cozy belly and paws in the air (NEVER sitting upright!)',
+            promptHint:
+              'DYNAMIC cute playful mid-air somersault/roll tucked neatly showing cozy belly (smooth normal back contour, NO weird dorsal fin/ridge, NEVER sitting upright!)',
           },
           {
             name: 'spin_jump',
-            promptHint: 'DYNAMIC MID-AIR TWIRLING BOUNCE LEAP with all four paws off the ground (NEVER a static sitting idle1 clone!)',
+            promptHint:
+              'DYNAMIC MID-AIR TWIRLING BOUNCE LEAP with all four paws off the ground, smooth normal back contour (NEVER a static sitting idle1 clone!)',
           },
         ];
       default:
         return [
           {
             name: 'hiss',
-            promptHint: `DYNAMIC STANDING STARTLED SPOOK POSE on all four legs with high arched back and puffed fur (NEVER a calm sitting idle1 clone!)${hissOv}, body isolated on solid ${CHROMA_BG_HEX}`,
+            promptHint: `DYNAMIC classic startled cat/dog defensive pose in side profile — smooth arched back with subtly puffed tail, ears pinned back, mouth open hissing. ${smoothBackGuard} (NEVER a calm sitting idle1 clone!)${hissOv}, body isolated on solid ${CHROMA_BG_HEX}`,
           },
           {
             name: 'bite',
-            promptHint: `DYNAMIC FORWARD LUNGE with mouth open in a playful forward nibble/snap (NEVER a static sitting idle1 clone!), body isolated on solid ${CHROMA_BG_HEX}`,
+            promptHint: `DYNAMIC FORWARD LUNGE with mouth open in a playful forward nibble/snap, smooth normal back contour (NEVER a static sitting idle1 clone!), body isolated on solid ${CHROMA_BG_HEX}`,
           },
           {
             name: 'scratch_prep',
-            promptHint: `DYNAMIC STANDING WIND-UP lifting one front paw high ready to bat forward (NEVER sitting calmly like idle1!), body ONLY with zero props or lines`,
+            promptHint: `DYNAMIC STANDING WIND-UP lifting one front paw high ready to bat forward, smooth normal back contour (NEVER sitting calmly like idle1!), body ONLY with zero props or lines`,
           },
           {
             name: 'scratch',
-            promptHint: `DYNAMIC STANDING FORWARD PAW SWIPE with one front paw stretched far forward batting playfully (NEVER a static sitting idle1 clone!), body ONLY isolated on solid ${CHROMA_BG_HEX} with NO slash lines, NO glass, NO frame`,
+            promptHint: `DYNAMIC standing on hind/three paws swiping one front paw forward dynamically batting playfully (smooth normal back contour, NO spikes/ridge on back, NEVER a static sitting idle1 clone!), body ONLY isolated on solid ${CHROMA_BG_HEX} with NO slash lines, NO glass, NO frame`,
           },
           {
             name: 'flip',
-            promptHint: 'DYNAMIC MID-AIR JOYFUL TWIRL/FLIP with all four paws off the ground (NEVER sitting upright!)',
+            promptHint:
+              'DYNAMIC cute playful mid-air somersault/roll tucked neatly (smooth normal back contour, NO weird dorsal fin/ridge, NEVER sitting upright!)',
           },
           {
             name: 'spin_jump',
-            promptHint: 'DYNAMIC MID-AIR SPINNING CELEBRATORY LEAP with body turning in the air and paws outstretched (NEVER a static sitting idle1 clone!)',
+            promptHint:
+              'DYNAMIC MID-AIR SPINNING CELEBRATORY LEAP with body turning in the air and paws outstretched, smooth normal back contour (NEVER a static sitting idle1 clone!)',
           },
         ];
     }
@@ -543,13 +683,16 @@ export function getTertiarySheetGrid(
   const ov = speciesProfile?.poseOverrides || {};
   const loco = speciesProfile?.locomotionType || 'quadruped';
 
+  const isQuadrupedOrHopper = loco === 'quadruped' || loco === 'hopper';
   const fall1Hint =
     ov.fall ||
     (loco === 'flyer'
       ? 'gliding smoothly downward with both solid opaque outlined wings open wide'
       : loco === 'aquatic'
         ? 'drifting gracefully suspended in water with fins spread'
-        : 'mid-air falling pose 1, balanced and cute');
+        : isQuadrupedOrHopper
+          ? 'Falling through the air upright/belly-down facing right (head on right, tail on left) with all 4 legs spread out bracing to land, tail flared for balance, frame 1'
+          : 'mid-air falling pose 1, balanced and cute');
   const fall2Hint =
     ov.fall
       ? `${ov.fall}, alternate frame 2 preparing to settle`
@@ -557,7 +700,9 @@ export function getTertiarySheetGrid(
         ? 'gliding softly downward with solid opaque outlined wings angled ready to settle'
         : loco === 'aquatic'
           ? 'drifting gently stabilizing fins calmly'
-          : 'mid-air falling pose 2, preparing to land safely';
+          : isQuadrupedOrHopper
+            ? 'Falling through the air upright/belly-down facing right (head on right, tail on left) with all 4 legs spread out bracing to land, tail flared for balance, frame 2 preparing for touchdown'
+            : 'mid-air falling pose 2, preparing to land safely';
 
   const tapBase =
     ov.screenTap ||
@@ -567,37 +712,116 @@ export function getTertiarySheetGrid(
         ? 'facing viewer pressing mouth softly forward curiously'
         : loco === 'crawler'
           ? 'facing viewer lifting head curiously forward'
-          : 'facing forward playfully raising one front limb in a cute patting gesture');
+          : 'Pet sitting/standing naturally in cute front-3/4 view leaning forward pressing one front paw gently against the viewer screen');
+
+  const screenTap1Pose: SheetPoseSpec = isQuadrupedOrHopper && !ov.screenTap
+    ? {
+        name: 'screen_tap1',
+        promptHint: `Pet sitting/standing naturally in cute front-3/4 view leaning forward with one front paw raised ready to gently press against the viewer's screen (NEVER standing like a human T-posing with both arms stretched wide sideways!) — draw ONLY the isolated pet body on solid ${CHROMA_BG_HEX}, NEVER draw a glass pane, screen border, diagonal reflection stripes, or rectangular frame`,
+      }
+    : {
+        name: 'screen_tap1',
+        promptHint: `${tapBase} (frame 1) — draw ONLY the isolated pet body on solid ${CHROMA_BG_HEX}, NEVER draw a glass pane, screen border, diagonal reflection stripes, or rectangular frame`,
+      };
+
+  const screenTap2Pose: SheetPoseSpec = isQuadrupedOrHopper && !ov.screenTap
+    ? {
+        name: 'screen_tap2',
+        promptHint: `Pet sitting/standing naturally in cute front-3/4 view leaning forward pressing one front paw gently forward against invisible glass with bright curious eyes (NEVER standing like a human T-posing with both arms stretched wide sideways!) — draw ONLY the isolated pet body on solid ${CHROMA_BG_HEX}, NEVER draw a glass pane, screen border, diagonal reflection stripes, or rectangular frame`,
+      }
+    : {
+        name: 'screen_tap2',
+        promptHint: `${tapBase} (frame 2 animated reaction with bright curious eyes) — draw ONLY the isolated pet body on solid ${CHROMA_BG_HEX}, NEVER draw a glass pane, screen border, diagonal reflection stripes, or rectangular frame`,
+      };
+
+  const groomPose: SheetPoseSpec = {
+    name: 'groom',
+    promptHint:
+      loco === 'flyer'
+        ? `calmly preening or resting peacefully with happy closed eyes, body isolated on solid ${CHROMA_BG_HEX}`
+        : loco === 'aquatic'
+          ? `calmly blowing a tiny cute expression while hovering happily, body isolated on solid ${CHROMA_BG_HEX}`
+          : `calm happy self-care/relaxing pose with eyes happily closed, body isolated on solid ${CHROMA_BG_HEX}`,
+  };
+
+  const curiousPose: SheetPoseSpec = {
+    name: 'curious',
+    promptHint: `leaning slightly forward attentively with big curious sparkling eyes, body isolated on solid ${CHROMA_BG_HEX}`,
+  };
+
+  const validCustoms = Array.isArray(customActions) ? customActions.slice(0, 3) : [];
+  const customPoses: SheetPoseSpec[] = [];
+  for (let i = 0; i < validCustoms.length; i++) {
+    const action = validCustoms[i];
+    const safeId = action.id || `custom${i + 1}`;
+    customPoses.push(
+      {
+        name: `${safeId}_1`,
+        promptHint: `EXCLUSIVE CLIENT TRICK "${action.label}" (frame 1 of 2): ${action.frame1Prompt}, STRICTLY ONE SINGLE ANIMAL per cell, strictly faithful to the real species anatomy, body isolated on solid ${CHROMA_BG_HEX} with NO text, NO props frame, NO shadows`,
+      },
+      {
+        name: `${safeId}_2`,
+        promptHint: `EXCLUSIVE CLIENT TRICK "${action.label}" (frame 2 of 2): ${action.frame2Prompt}, STRICTLY ONE SINGLE ANIMAL per cell, strictly faithful to the real species anatomy, body isolated on solid ${CHROMA_BG_HEX} with NO text, NO props frame, NO shadows`,
+      }
+    );
+  }
+
+  // For quadrupeds, fall1 & fall2 live safely in Sheet 2 (3x3).
+  // When no customActions were requested (default), render a super-clean 4x2 = 8-pose sheet with ZERO custom* poses!
+  if (loco === 'quadruped') {
+    const quadCore8: SheetPoseSpec[] = [...personalityPoses, screenTap1Pose, screenTap2Pose];
+    if (validCustoms.length === 0) {
+      return {
+        sheet: 'tertiary',
+        title: 'ACTIONS & PERSONALITY SPRITE SHEET (4x2)',
+        cols: 4,
+        rows: 2,
+        aspectRatio: '4:3',
+        poses: quadCore8,
+      };
+    }
+    if (validCustoms.length === 1) {
+      return {
+        sheet: 'tertiary',
+        title: 'ACTIONS, PERSONALITY & EXCLUSIVE TRICKS SPRITE SHEET (4x3)',
+        cols: 4,
+        rows: 3,
+        aspectRatio: '4:3',
+        poses: [...quadCore8, groomPose, curiousPose, ...customPoses].slice(0, 12),
+      };
+    }
+    if (validCustoms.length === 2) {
+      return {
+        sheet: 'tertiary',
+        title: 'ACTIONS, PERSONALITY & EXCLUSIVE TRICKS SPRITE SHEET (4x3)',
+        cols: 4,
+        rows: 3,
+        aspectRatio: '4:3',
+        poses: [...quadCore8, ...customPoses].slice(0, 12),
+      };
+    }
+    // 3 explicit custom actions (6 slots): keep hiss, bite, scratch, flip, screen_tap1, screen_tap2 (never dropping screen_tap1/2!)
+    const kept6 = quadCore8.filter((p) => p.name !== 'scratch_prep' && p.name !== 'spin_jump');
+    return {
+      sheet: 'tertiary',
+      title: 'ACTIONS, PERSONALITY & EXCLUSIVE TRICKS SPRITE SHEET (4x3)',
+      cols: 4,
+      rows: 3,
+      aspectRatio: '4:3',
+      poses: [...kept6, ...customPoses].slice(0, 12),
+    };
+  }
 
   const basePoses: SheetPoseSpec[] = [
     { name: 'fall1', promptHint: fall1Hint },
     { name: 'fall2', promptHint: fall2Hint },
     ...personalityPoses,
-    {
-      name: 'screen_tap1',
-      promptHint: `${tapBase} (frame 1) — draw ONLY the isolated pet body on solid ${CHROMA_BG_HEX}, NEVER draw a glass pane, screen border, diagonal reflection stripes, or rectangular frame`,
-    },
-    {
-      name: 'screen_tap2',
-      promptHint: `${tapBase} (frame 2 animated reaction with bright curious eyes) — draw ONLY the isolated pet body on solid ${CHROMA_BG_HEX}, NEVER draw a glass pane, screen border, diagonal reflection stripes, or rectangular frame`,
-    },
-    {
-      name: 'groom',
-      promptHint:
-        loco === 'flyer'
-          ? `calmly preening or resting peacefully with happy closed eyes, body isolated on solid ${CHROMA_BG_HEX}`
-          : loco === 'aquatic'
-            ? `calmly blowing a tiny cute expression while hovering happily, body isolated on solid ${CHROMA_BG_HEX}`
-            : `calm happy self-care/relaxing pose with eyes happily closed, body isolated on solid ${CHROMA_BG_HEX}`,
-    },
-    {
-      name: 'curious',
-      promptHint:
-        `leaning slightly forward attentively with big curious sparkling eyes, body isolated on solid ${CHROMA_BG_HEX}`,
-    },
+    screenTap1Pose,
+    screenTap2Pose,
+    groomPose,
+    curiousPose,
   ];
 
-  const validCustoms = Array.isArray(customActions) ? customActions.slice(0, 3) : [];
   if (validCustoms.length === 0) {
     return {
       sheet: 'tertiary',
@@ -609,25 +833,10 @@ export function getTertiarySheetGrid(
     };
   }
 
-  const removableOrder = ['groom', 'curious', 'fall2', 'scratch_prep', 'bite', 'spin_jump'];
+  // Never drop fall1, fall2, screen_tap1, screen_tap2 even when user explicitly requests up to 3 custom tricks!
+  const removableOrder = ['groom', 'curious', 'scratch_prep', 'bite', 'spin_jump', 'flip'];
   const toRemove = new Set(removableOrder.slice(0, validCustoms.length * 2));
   const keptBase = basePoses.filter((p) => !toRemove.has(p.name));
-
-  const customPoses: SheetPoseSpec[] = [];
-  for (let i = 0; i < validCustoms.length; i++) {
-    const action = validCustoms[i];
-    const safeId = action.id || `custom${i + 1}`;
-    customPoses.push(
-      {
-        name: `${safeId}_1`,
-        promptHint: `EXCLUSIVE CLIENT TRICK "${action.label}" (frame 1 of 2): ${action.frame1Prompt}, strictly faithful to the real species anatomy, body isolated on solid ${CHROMA_BG_HEX} with NO text, NO props frame, NO shadows`,
-      },
-      {
-        name: `${safeId}_2`,
-        promptHint: `EXCLUSIVE CLIENT TRICK "${action.label}" (frame 2 of 2): ${action.frame2Prompt}, strictly faithful to the real species anatomy, body isolated on solid ${CHROMA_BG_HEX} with NO text, NO props frame, NO shadows`,
-      }
-    );
-  }
 
   const finalPoses = [...keptBase, ...customPoses].slice(0, 12);
 
@@ -648,6 +857,7 @@ export function getSheetGridSpec(
   speciesProfile?: SpeciesProfile
 ): SheetGridSpec {
   if (sheet === 'primary') return getPrimarySheetGrid(speciesProfile);
+  if (sheet === 'gallop') return getGallopSheetGrid(speciesProfile);
   if (sheet === 'secondary') return getSecondarySheetGrid(personality, speciesProfile);
   return getTertiarySheetGrid(personality, customActions, speciesProfile);
 }
@@ -719,13 +929,20 @@ function formatGridInstructions(grid: SheetGridSpec): string {
   return lines.join('\n');
 }
 
-const CORE_STYLE_REQUIREMENTS = `MANDATORY ART DIRECTION (16-BIT HD DEFINITIVE STANDARD):
+function buildCoreStyleRequirements(grid: SheetGridSpec): string {
+  const layoutText =
+    grid.cols === 2 && grid.rows === 2
+      ? `clean, roomy 2x2 layout (ONLY 4 large widely spaced cells — each pose occupying ~60-70% of its quadrant with ~15-20% empty solid pure magenta ${CHROMA_BG_HEX} padding on ALL sides so NO sprite ever exceeds 42% of total image width/height)`
+      : `clean, roomy ${grid.cols}x${grid.rows} layout (${grid.poses.length} poses — never cramped) with generous wide empty solid pure magenta (${CHROMA_BG_HEX}) margins between every column and every row so NO two poses ever touch or overlap`;
+
+  return `MANDATORY ART DIRECTION (16-BIT HD DEFINITIVE STANDARD):
 - High-detail 16-bit / 32-bit modern pixel art sprite sheet (SNES/GBA anime-cute style), crisp 1px dark closed outline around the entire silhouette, rich 3-to-4 tone cel shading, expressive eyes with white specular highlights, faithful breed proportions, ears, tail, and coat markings from the reference photo.
 - Strictly FORBIDDEN: NOT chunky 8-bit Atari blocks, NO blurry anti-aliasing, NO semi-transparent feathers/wings, NO drop shadows, NO ground lines, NO glass frames/rectangles around poses, NO checkerboard background, NO text or labels. NEVER add mammal ears, extra legs, or fur if the real species does not have them.
-- HIGH-RES ROOMY CELLS: Draw large, finely detailed 16-bit HD sprites inside a clean, roomy 4x3 layout (12 poses max — never cramped) with generous wide empty solid pure magenta (${CHROMA_BG_HEX}) margins between every column and every row so NO two poses ever touch or overlap. NO grid lines, NO borders, NO frames, NO text labels.
+- HIGH-RES ROOMY CELLS: Draw large, finely detailed 16-bit HD sprites inside a ${layoutText}. NO grid lines, NO borders, NO frames, NO text labels.
 - BACKGROUND CHROMA KEY: 100% flat solid pure magenta (${CHROMA_BG_HEX}) background everywhere outside the sprites. NEVER let the ${CHROMA_BG_HEX} background tint or color-bleed onto fur, feathers, white wings, gray/yellow coats, or shading.
 - ISOLATED BODY RULE (CRITICAL FOR screen_tap AND scratch POSES): Draw ONLY the pet body isolated on solid ${CHROMA_BG_HEX} background — NEVER draw a glass pane, screen border, aquarium tank, window, diagonal reflection stripes, claw marks, or rectangular frame.
 - SCALE CONSISTENCY: Every pose must depict the EXACT SAME character at the EXACT SAME consistent body scale, silhouette proportion, and pixel density.`;
+}
 
 export function buildPrimarySheetPrompt(params: {
   pet: BackendPetInput;
@@ -775,7 +992,7 @@ APPROVED PIXEL ART PREVIEW ANCHOR (CRITICAL — 100% VISUAL CONSISTENCY):
     profile.locomotionType === 'quadruped' || profile.locomotionType === 'hopper';
 
   const walkCycleRule = isQuadrupedOrHopper
-    ? `\n- STRICT 4-PAW STANDING SIDE-PROFILE WALK CYCLE RULE: ${QUADRUPED_STANDING_WALK_RULE} NEVER freeze the back legs, NEVER draw a sitting or standing-still pose in walk1..walk4, all 4 legs must visibly alternate positions across the 4 frames. ${QUADRUPED_HIND_LEG_PROHIBITION}`
+    ? `\n- STRICT 4-PAW STANDING SIDE-PROFILE WALK CYCLE RULE: ${QUADRUPED_STANDING_WALK_RULE} ${MANDATORY_LEFT_TO_RIGHT_ANATOMY_RULE} NEVER freeze the back legs, NEVER draw a sitting or standing-still pose in walk1..walk4, all 4 legs must visibly alternate positions across the 4 frames. ${QUADRUPED_HIND_LEG_PROHIBITION}\n- SINGLE CHARACTER RULE: ${SINGLE_PET_PER_CELL_RULE}`
     : '';
 
   const wingedRule = winged
@@ -785,13 +1002,13 @@ APPROVED PIXEL ART PREVIEW ANCHOR (CRITICAL — 100% VISUAL CONSISTENCY):
   const directionLockTopBlock = winged || profile.locomotionType === 'flyer'
     ? `\n${STRICT_DIRECTION_LOCK_RULE}\n${FLYER_DIRECTION_LOCK_RULE}`
     : isQuadrupedOrHopper
-      ? `\n${STRICT_DIRECTION_LOCK_RULE}\n${QUADRUPED_ANTI_POSE_BLEED_RULE}`
+      ? `\n${STRICT_DIRECTION_LOCK_RULE}\n${QUADRUPED_ANTI_POSE_BLEED_RULE}\n${MANDATORY_LEFT_TO_RIGHT_ANATOMY_RULE}\n${SINGLE_PET_PER_CELL_RULE}`
       : `\n${STRICT_DIRECTION_LOCK_RULE}`;
 
   return `Create the ${grid.title} (exact ${grid.cols} columns x ${grid.rows} rows = ${grid.poses.length} widely separated 16-bit HD sprites) for a custom Windows Desktop Pet based faithfully on the attached reference image(s).
 ${directionLockTopBlock}
 ${previewAnchorBlock}
-${CORE_STYLE_REQUIREMENTS}${walkCycleRule}${wingedRule}
+${buildCoreStyleRequirements(grid)}${walkCycleRule}${wingedRule}
 
 ACCESSORY LOCK RULE (MANDATORY IN ALL ${grid.poses.length} POSES):
 - ${accessoryDirective}
@@ -813,6 +1030,84 @@ ${formatGridInstructions(grid)}
 Remember: Generous wide empty spacing between every sprite on a flat solid pure magenta (${CHROMA_BG_HEX}) background so NO two poses ever touch or overlap. NO grid lines, NO borders, NO frames, NO drop shadows, NO ground lines, NO text labels. ${accessoryDirective}`;
 }
 
+export function buildGallopSheetPrompt(params: {
+  pet: BackendPetInput;
+  characterSheet: string;
+  palette: PetPalette;
+  grid?: SheetGridSpec;
+  visualTraits?: string[];
+  speciesProfile?: SpeciesProfile;
+  selectedAccessory?: string;
+  hasStandingAnchor?: boolean;
+}): string {
+  const {
+    pet,
+    characterSheet,
+    palette,
+    visualTraits,
+    selectedAccessory,
+    hasStandingAnchor = true,
+  } = params;
+  const profile =
+    params.speciesProfile ||
+    pet.speciesProfile ||
+    buildDefaultSpeciesProfile(pet.animalType, pet.customAnimalLabel);
+  const grid = params.grid || getGallopSheetGrid(profile);
+  const effectiveSelectedAccessory = selectedAccessory ?? pet.selectedAccessory;
+  const chosenAccessories = resolvePetSelectedAccessoryNames(
+    pet.accessories,
+    effectiveSelectedAccessory
+  );
+  const accessoriesText = chosenAccessories.length > 0 ? chosenAccessories.join(', ') : 'Nenhum';
+  const accessoryDirective = buildStrictAccessoryPromptDirective(
+    pet.accessories,
+    effectiveSelectedAccessory
+  );
+  const mandatoryTraitsText = formatVisualTraitsBlock(pet, visualTraits);
+
+  const anchorHeading = hasStandingAnchor
+    ? `CLEAN STANDING "walk1" VISUAL ANCHOR (NEUTRAL ${NEUTRAL_ANCHOR_HEX} BACKGROUND — ZERO CHROMA GREEN):
+- The FIRST attached reference image is the isolated standing side-profile "walk1" sprite of this exact pet on neutral light-gray (${NEUTRAL_ANCHOR_HEX}).
+- Match its EXACT 16-bit HD pixel art style, coat/fur RGB colors, markings, ear shape, face, eye color, tail pattern, 1px dark closed outline, and body proportions 100% identically.`
+    : `VISUAL ANCHOR CONSISTENCY (NEUTRAL ${NEUTRAL_ANCHOR_HEX} BACKGROUND):
+- Match the attached primary sprite reference's exact 16-bit HD pixel art style, coat/fur RGB colors, markings, face, eye color, tail pattern, and proportions 100% identically.`;
+
+  return `Create the ${grid.title} (EXACT 2x2 GRID = ONLY 4 LARGE WIDELY SPACED 16-BIT HD GALLOP SPRITES: run1, run2, run3, run4) for the EXACT SAME quadruped pixel art pet shown in the attached clean reference sprite (presented on neutral light-gray ${NEUTRAL_ANCHOR_HEX}; draw THIS NEW 2x2 sheet on 100% pure flat solid magenta ${CHROMA_BG_HEX}).
+
+${STRICT_DIRECTION_LOCK_RULE}
+${MANDATORY_LEFT_TO_RIGHT_GALLOP_RULE}
+${SINGLE_PET_PER_CELL_RULE}
+${QUADRUPED_ANTI_POSE_BLEED_RULE}
+${GALLOP_2X2_DIFFERENTIATION_RULE}
+
+${anchorHeading}
+- STRICT COLOR & PALETTE LOCK: Match the EXACT fur/coat RGB colors, warmth, and 3-to-4 tone shading of the reference sprite on ${NEUTRAL_ANCHOR_HEX}. NEVER let the ${CHROMA_BG_HEX} background tint or shift gray, white, yellow, brown, or cream colors.
+- ${QUADRUPED_GALLOP_ANTI_SUPERMAN_RULE}
+
+ACCESSORY LOCK RULE (MANDATORY IN ALL 4 CELLS):
+- ${accessoryDirective}
+
+${buildCoreStyleRequirements(grid)}
+
+PET IDENTITY, REAL ANATOMY & CHARACTER SHEET:
+- Name: ${pet.name}
+- Species: ${profile.speciesLabel} (locomotion archetype: ${profile.locomotionType})
+- MANDATORY REAL ANATOMY (FOLLOW STRICTLY IN ALL 4 CELLS): ${profile.anatomySummary}
+- Personality: ${pet.personality}
+- Chosen Accessory: ${accessoriesText}
+- ${chosenAccessories.length > 0 ? 'MANDATORY VISUAL TRAITS & ACCESSORIES (MUST APPEAR IN ALL 4 CELLS)' : 'MANDATORY VISUAL TRAITS (MUST APPEAR IN ALL 4 CELLS, NO ACCESSORIES)'}: ${mandatoryTraitsText}
+- Multimodal Character Sheet: ${characterSheet}
+- Color Palette Guide: ${formatPaletteGuide(palette, chosenAccessories.length > 0)}
+
+EXACT 2x2 QUADRUPED GALLOP CYCLE (CLASSIC 16-BIT CAT/DOG GALLOP — HEAD STRICTLY RIGHT, TAIL STRICTLY LEFT IN ALL 4 CELLS — NO TEXT LABELS):
+- Row 1, Col 1 (Top-Left = run1): ${grid.poses[0]?.promptHint}
+- Row 1, Col 2 (Top-Right = run2): ${grid.poses[1]?.promptHint}
+- Row 2, Col 1 (Bottom-Left = run3): ${grid.poses[2]?.promptHint}
+- Row 2, Col 2 (Bottom-Right = run4): ${grid.poses[3]?.promptHint}
+
+Remember: EXACTLY 4 large widely spaced cells in a clean 2x2 grid on 100% pure flat solid magenta (${CHROMA_BG_HEX}), with generous empty ${CHROMA_BG_HEX} margins around EVERY sprite so NO sprite touches a neighbor or exceeds 42% of total image width/height. ${GALLOP_2X2_DIFFERENTIATION_RULE} ${MANDATORY_LEFT_TO_RIGHT_GALLOP_RULE} ${SINGLE_PET_PER_CELL_RULE} ${accessoryDirective}`;
+}
+
 export function buildAnchoredSheetPrompt(params: {
   pet: BackendPetInput;
   characterSheet: string;
@@ -832,6 +1127,11 @@ export function buildAnchoredSheetPrompt(params: {
     selectedAccessory,
     hasStandingAnchor,
   } = params;
+
+  if (grid.sheet === 'gallop') {
+    return buildGallopSheetPrompt(params);
+  }
+
   const profile =
     params.speciesProfile ||
     pet.speciesProfile ||
@@ -858,11 +1158,13 @@ export function buildAnchoredSheetPrompt(params: {
     profile.locomotionType === 'quadruped' || profile.locomotionType === 'hopper';
 
   const runCycleRule =
-    grid.sheet === 'secondary' && isQuadrupedOrHopper
+    grid.sheet === 'secondary' && profile.locomotionType === 'hopper'
       ? `\n- STRICT GROUNDED 4-PHASE GALLOP RULE: ${QUADRUPED_GALLOP_ANTI_SUPERMAN_RULE} run1 (REAR PUSH-OFF: back paws planted pushing forward, chest slightly lifted, front paws reaching forward), run2 (ELEVATED STRIDE EXTENSION: elevated horizontal torso with clear belly gap, front legs reaching forward-and-down, hind legs trailing back, tail streaming), run3 (FRONT LANDING / CATCH: front paws firmly planted absorbing impact, hind legs swinging forward under belly), run4 (COILED / GATHERED SPRING: spine arched upward like a spring, front and hind legs pulled tightly underneath belly ready to launch — NEVER sitting upright!).`
       : grid.sheet === 'secondary' && profile.locomotionType === 'flyer'
         ? `\n- STRICT 4-BEAT FLIGHT CYCLE RULE: ALL four run poses (run1, run2, run3, run4) MUST clearly alternate wing angles (upstroke, mid-downstroke, downstroke, mid-upstroke) with the body centered inside each cell and wide clear empty margin around the wings. ${FLYER_DIRECTION_LOCK_RULE}`
         : '';
+
+  const singlePetRule = isQuadrupedOrHopper ? `\n- SINGLE CHARACTER RULE: ${SINGLE_PET_PER_CELL_RULE}` : '';
 
   const wingedRule = winged
     ? `\n- WINGED SPECIES RULE (MANDATORY IN EVERY POSE): ${WINGED_SPECIES_MANDATORY_RULE}`
@@ -873,15 +1175,15 @@ export function buildAnchoredSheetPrompt(params: {
       ? winged || profile.locomotionType === 'flyer'
         ? `\n${STRICT_DIRECTION_LOCK_RULE}\n${FLYER_DIRECTION_LOCK_RULE}\n`
         : isQuadrupedOrHopper
-          ? `\n${STRICT_DIRECTION_LOCK_RULE}\n${QUADRUPED_ANTI_POSE_BLEED_RULE}\n`
+          ? `\n${STRICT_DIRECTION_LOCK_RULE}\n${QUADRUPED_ANTI_POSE_BLEED_RULE}\n${SINGLE_PET_PER_CELL_RULE}\n`
           : `\n${STRICT_DIRECTION_LOCK_RULE}\n`
       : isQuadrupedOrHopper
-        ? `\n${QUADRUPED_ANTI_POSE_BLEED_RULE}\n`
+        ? `\n${QUADRUPED_ANTI_POSE_BLEED_RULE}\n${SINGLE_PET_PER_CELL_RULE}\n`
         : '';
 
   const standingAnchorLine =
     isQuadrupedOrHopper && hasStandingAnchor
-      ? `\n- STANDING FOUR-LEGGED REFERENCE (walk1): An isolated standing side-profile sprite ("walk1") on neutral ${NEUTRAL_ANCHOR_HEX} is ALSO attached so you clearly see all four extended legs, full torso length, and belly clearance — use it as your anatomical proportion guide for running, crouching, stalking, and standing action poses.`
+      ? `\n- STANDING FOUR-LEGGED REFERENCE (walk1): An isolated standing side-profile sprite ("walk1") on neutral ${NEUTRAL_ANCHOR_HEX} is ALSO attached so you clearly see all four extended legs, full torso length, and belly clearance — use it as your anatomical proportion guide for crouching, stalking, jumping, and standing action poses.`
       : '';
 
   const quadrupedAnchorGuardLine = isQuadrupedOrHopper
@@ -898,7 +1200,7 @@ VISUAL ANCHOR CONSISTENCY (CRITICAL):
 ACCESSORY LOCK RULE (MANDATORY IN ALL ${grid.poses.length} POSES):
 - ${accessoryDirective}
 
-${CORE_STYLE_REQUIREMENTS}${runCycleRule}${wingedRule}
+${buildCoreStyleRequirements(grid)}${runCycleRule}${singlePetRule}${wingedRule}
 
 PET IDENTITY, REAL ANATOMY & CHARACTER SHEET:
 - Name: ${pet.name}

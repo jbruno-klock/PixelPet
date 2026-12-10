@@ -111,7 +111,7 @@ const LEGACY_PREVIEW_POSES: Array<{ pose: SpritePoseName; label: string }> = [
 ];
 
 type PreviewBgMode = 'split' | 'black' | 'light';
-type SheetFilterMode = 'all' | 'primary' | 'secondary' | 'tertiary';
+type SheetFilterMode = 'all' | 'primary' | 'gallop' | 'secondary' | 'tertiary';
 
 const ANIMATION_CYCLES: Array<{ id: string; label: string; poses: string[] }> = [
   { id: 'idle', label: 'Idle', poses: ['idle1', 'idle2', 'idle3', 'idle1'] },
@@ -1369,6 +1369,14 @@ export function OrdersTracker({
                           id: 'primary',
                           label: `Folha 1 (${activeHdSprites.filter((s) => s.sheet === 'primary').length})`,
                         },
+                        ...(activeHdSprites.some((s) => s.sheet === 'gallop')
+                          ? [
+                              {
+                                id: 'gallop' as const,
+                                label: `Galope 2x2 (${activeHdSprites.filter((s) => s.sheet === 'gallop').length})`,
+                              },
+                            ]
+                          : []),
                         {
                           id: 'secondary',
                           label: `Folha 2 (${activeHdSprites.filter((s) => s.sheet === 'secondary').length})`,

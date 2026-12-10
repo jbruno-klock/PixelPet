@@ -500,14 +500,16 @@ function PixelPetApp() {
 
       const sheetMetaLabel = (sheet: SpriteSheetKind): string => {
         if (sheet === 'primary') return 'Folha 1 — Base & Caminhada (Âncora)';
-        if (sheet === 'secondary') return 'Folha 2 — Corrida, Sono & Física';
+        if (sheet === 'gallop') return 'Folha Galope 2x2 — Corrida (run1..run4)';
+        if (sheet === 'secondary') return 'Folha 2 — Física, Sono & Queda';
         return 'Folha 3 — Ações, Personalidade & Interação';
       };
 
       const sheetNumberLabel = (sheet: SpriteSheetKind): string => {
-        if (sheet === 'primary') return 'Folha 1/3';
-        if (sheet === 'secondary') return 'Folha 2/3';
-        return 'Folha 3/3';
+        if (sheet === 'primary') return 'Folha 1';
+        if (sheet === 'gallop') return 'Folha Galope 2x2';
+        if (sheet === 'secondary') return 'Folha 2';
+        return 'Folha 3';
       };
 
       // Reuse partial checkpoint if resuming after an error so completed analysis / earlier sheets are never redone
@@ -537,12 +539,13 @@ function PixelPetApp() {
 
       const collectOrderedSprites = (cache: PetPipelineSheetCache): GeneratedSpriteAsset[] => [
         ...(cache.croppedSprites.primary || []),
+        ...(cache.croppedSprites.gallop || []),
         ...(cache.croppedSprites.secondary || []),
         ...(cache.croppedSprites.tertiary || []),
       ];
 
       const collectOrderedPreviews = (cache: PetPipelineSheetCache): RawSpriteSheetPreview[] =>
-        (['primary', 'secondary', 'tertiary'] as const)
+        (['primary', 'gallop', 'secondary', 'tertiary'] as const)
           .map((s) => cache.rawPreviews[s])
           .filter((item): item is RawSpriteSheetPreview => Boolean(item));
 
@@ -870,11 +873,40 @@ function PixelPetApp() {
           ? standingWalk1Sprite.dataUrl.replace(/^data:image\/[a-zA-Z0-9.+-]+;base64,/, '')
           : undefined;
 
+        const isQuadrupedPet = locoType === 'quadruped';
+
+        // 2c) Para quadrúpedes, gera a folha dedicada 2x2 exclusiva de galope (run1..run4) ancorada no walk1 limpo
+        let rawGallop: GeneratedRawSheetAsset | undefined;
+        if (isQuadrupedPet) {
+          patchLocal({
+            status: 'cleaning',
+            pipelineStep: stepForPhase('sheet2'),
+            pipelineStatusMessage: `Gerando Folha Galope 2x2 de ${petLabel} (run1..run4 ancorada em walk1)...`,
+          });
+          rawGallop = await generateSingleSheet({
+            sheet: 'gallop',
+            pet: params.pet,
+            petLabel,
+            petPhotos: params.petPhotos,
+            characterSheet: params.characterSheet,
+            palette: params.palette,
+            visualTraits: params.visualTraits,
+            speciesProfile: params.speciesProfile,
+            anchorBase64: anchorRef.base64,
+            anchorMimeType: anchorRef.mimeType,
+            standingAnchorBase64,
+            standingAnchorMimeType: 'image/png',
+            sheetCache: params.sheetCache,
+          });
+        }
+
         // 3) Gerar SOMENTE a Folha 2 usando a Folha 1 limpa sobre fundo neutro #EFEFEF como âncora (+ walk1 em pé para quadrúpedes)
         patchLocal({
           status: 'cleaning',
           pipelineStep: stepForPhase('sheet2'),
-          pipelineStatusMessage: `Gerando Folha 2/3 de ${petLabel} ancorada na Folha 1 (corrida, sono e física)...`,
+          pipelineStatusMessage: isQuadrupedPet
+            ? `Gerando Folha 2 de ${petLabel} ancorada na Folha 1 (física, sono e queda · 3x3)...`
+            : `Gerando Folha 2/3 de ${petLabel} ancorada na Folha 1 (corrida, sono e física)...`,
         });
         if (isCloud && params.petIndex === 1) {
           await updateCloudOrderPipeline(order.id, { status: 'cleaning', pipelineStep: 3 });
@@ -902,8 +934,8 @@ function PixelPetApp() {
           pipelineStep: stepForPhase('sheet3'),
           pipelineStatusMessage:
             params.customActions.length > 0
-              ? `Gerando Folha 3/3 de ${petLabel} com ${params.customActions.length} truque(s) exclusivo(s) do pedido...`
-              : `Gerando Folha 3/3 de ${petLabel} ancorada na Folha 1 (ações, personalidade e interação)...`,
+              ? `Gerando Folha 3 de ${petLabel} com ${params.customActions.length} truque(s) exclusivo(s) do pedido...`
+              : `Gerando Folha 3 de ${petLabel} ancorada na Folha 1 (ações, personalidade e interação)...`,
         });
         if (isCloud && params.petIndex === 1) {
           await updateCloudOrderPipeline(order.id, { status: 'packaging', pipelineStep: 4 });
@@ -928,6 +960,7 @@ function PixelPetApp() {
 
         // 5) Recorte isolado por detecção de ilhas, despill anti-verde e equalização RGB com a Folha 1
         const sheetsToCrop: Array<{ sheet: SpriteSheetKind; raw: GeneratedRawSheetAsset }> = [
+          ...(rawGallop ? [{ sheet: 'gallop' as const, raw: rawGallop }] : []),
           { sheet: 'secondary', raw: rawSecondary },
           { sheet: 'tertiary', raw: rawTertiary },
         ];

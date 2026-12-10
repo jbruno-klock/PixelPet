@@ -48,6 +48,44 @@ export function getAnalyzeModelFallbackChain(): string[] {
   return Array.from(new Set(ordered));
 }
 
+export interface CustomActionRequestCheckInput {
+  customBehaviors?: string[];
+  customDescription?: string;
+  notes?: string;
+  customActions?: CustomActionDef[];
+}
+
+/**
+ * Hard server-side opt-in gate: returns true ONLY when the customer explicitly
+ * provided custom behaviors, notes/description, or pre-selected custom actions.
+ * When false, the pipeline MUST return customActions: [] and NEVER invent tricks.
+ */
+export function hasExplicitCustomActionRequest(
+  pet: CustomActionRequestCheckInput | undefined,
+  orderNotes?: string
+): boolean {
+  if (!pet) return false;
+  if (Array.isArray(pet.customActions) && pet.customActions.length > 0) {
+    return true;
+  }
+  if (
+    Array.isArray(pet.customBehaviors) &&
+    pet.customBehaviors.some((b) => typeof b === 'string' && b.trim().length > 0)
+  ) {
+    return true;
+  }
+  if (typeof pet.customDescription === 'string' && pet.customDescription.trim().length > 0) {
+    return true;
+  }
+  if (typeof pet.notes === 'string' && pet.notes.trim().length > 0) {
+    return true;
+  }
+  if (typeof orderNotes === 'string' && orderNotes.trim().length > 0) {
+    return true;
+  }
+  return false;
+}
+
 export function parseAnalyzeJsonResponse(rawText: string): Record<string, unknown> {
   const trimmed = String(rawText || '').trim();
   if (!trimmed) return {};
@@ -268,6 +306,33 @@ export default async function pipelineAnalyzeHandler(req: ApiRequest, res: ApiRe
         ? `Observações gerais do pedido: ${orderNotes.trim().slice(0, 300)}.`
         : '';
 
+    const pet1AllowsCustomActions = hasExplicitCustomActionRequest(normalizedPets[0], orderNotes);
+    const pet2AllowsCustomActions =
+      effectiveIsDuo && normalizedPets[1]
+        ? hasExplicitCustomActionRequest(normalizedPets[1], orderNotes)
+        : false;
+
+    const customActionsPolicyPrompt =
+      !pet1AllowsCustomActions && !pet2AllowsCustomActions
+        ? `5. "customActions" (e "secondaryCustomActions" se Dupla): REGRA BLOQUEADORA OBRIGATÓRIA — O cliente NÃO solicitou nenhuma ação ou truque customizado neste pedido. Retorne OBRIGATORIAMENTE "customActions": []${effectiveIsDuo ? ' e "secondaryCustomActions": []' : ''}. É TERMINANTEMENTE PROIBIDO inventar truques, ações mágicas, estrelas, dois pets abraçados ou comportamentos extras por conta própria!`
+        : `5. "customActions" (e "secondaryCustomActions" se Dupla): SOMENTE inclua até 3 truques exclusivos se o cliente tiver pedido EXPLICITAMENTE uma ação/truque nos campos "Comportamentos marcados" ou "Observações livres e manias" daquele pet específico.
+   - ${pet1AllowsCustomActions ? 'Pet 1: só crie itens em "customActions" para truques/ações explicitamente pedidos pelo cliente; se o texto do Pet 1 descrever APENAS aparência física/marcas/pelagem (sem pedir truque), retorne OBRIGATORIAMENTE "customActions": []. NUNCA invente truques.' : 'Pet 1: o cliente NÃO pediu ações customizadas para o Pet 1 — retorne OBRIGATORIAMENTE "customActions": [].'}
+   ${effectiveIsDuo ? `- ${pet2AllowsCustomActions ? 'Pet 2: só crie itens em "secondaryCustomActions" para truques/ações explicitamente pedidos para o Pet 2; se o texto descrever apenas aparência física, retorne []. NUNCA invente truques.' : 'Pet 2: o cliente NÃO pediu ações customizadas para o Pet 2 — retorne OBRIGATORIAMENTE "secondaryCustomActions": [].'}` : ''}
+   Quando houver truque explicitamente pedido, cada item DEVE conter:
+   - "id": "custom1", "custom2" ou "custom3"
+   - "label": nome curto em português para o menu (ex.: "Cantar levantando a crista", "Entrar no casco", "Soltar bolhas girando", "Rolar no chão")
+   - "frame1Prompt" e "frame2Prompt": descrições visuais precisas em INGLÊS respeitando a anatomia real do animal (SEMPRE apenas 1 animal isolado por célula, NUNCA 2 pets abraçados) para 2 quadros em pixel art 16-bit sobre fundo #FF00FF puro (sem texto/moldura/vidro).
+   - "motionType": escolha o mais adequado entre os 7 tipos:
+     * "stationary" (parado alternando 2 quadros — cantar, entrar no casco, barriga para cima, dar patinha)
+     * "roll" (rolando/deslizando na horizontal)
+     * "hop" (pulinhos animados)
+     * "dart" (arrancada rápida horizontal — bote, mergulho, corrida curta)
+     * "fly_loop" (voo em arco/círculo pela tela e pouso — ideal para aves ou truques aéreos)
+     * "float_spin" (flutuar girando/ondulando com bolhas ou estrelas — ideal para aquáticos/mágicos)
+     * "tremble" (balançar/vibrar rápido no lugar — chacoalhar penas/pelo, balançar cauda/chocalho)
+   - "reactionText": texto curto flutuante (ex.: "♪ FIU FIU!", "BLUB!", "ROLA!", "SNAP!", "♥").
+   - "triggerOnPet": true se fizer sentido disparar também ao fazer carinho, senão false.`;
+
     safeParts.push({
       text: `Você é um diretor de arte, biólogo de animação e designer de comportamento especializado em Pixel Art 16-bit/32-bit para Desktop Pets de Windows que suportam QUALQUER espécie de animal (mamíferos, aves/voadores, peixes/aquáticos, répteis/rastejadores, anfíbios/saltadores, exóticos ou até pelúcias/personagens).
 Analise cuidadosamente TODAS as fotos enviadas (se houver) e TODOS os campos do pedido abaixo.
@@ -300,21 +365,7 @@ INSTRUÇÕES OBRIGATÓRIAS:
      * "action" (ex.: "WOOSH!", "BOING!", "SPLASH!", "SNAP!", "POW!")
    - "poseOverrides": instruções curtas em INGLÊS adaptando cada grupo de poses para aquela espécie (idle, walk, run, sleep, fall, screenTap, stretch, happy, hiss, jump) mantendo os MESMOS nomes de slots (ex.: para flyer: walk = hopping/stepping perched, run = full wing-flap flying cycle, fall = gliding with wings open, screenTap = facing forward pecking curiously with NO glass; para aquatic: walk = gentle swimming fin strokes, run = fast darting swim, sleep = floating calmly with eyes closed, screenTap = facing viewer pressing mouth softly with NO glass; para crawler: walk = slithering/crawling low to ground, sleep = coiled up or tucked inside shell).
 4. "visualTraits" (e "secondaryVisualTraits" se Dupla): lista de detalhes físicos e acessórios obrigatórios (ex.: "crista amarela arrepiada", "bandana vermelha", "mancha branca na nadadeira") que DEVEM aparecer em TODAS as 3 folhas de sprites.
-5. "customActions" (e "secondaryCustomActions" se Dupla): array com ATÉ 3 comportamentos/truques exclusivos extraídos do que o cliente escreveu ou marcou (ou array vazio [] se não pediu nenhum truque específico).
-   Cada item DEVE conter:
-   - "id": "custom1", "custom2" ou "custom3"
-   - "label": nome curto em português para o menu (ex.: "Cantar levantando a crista", "Entrar no casco", "Soltar bolhas girando", "Rolar no chão")
-   - "frame1Prompt" e "frame2Prompt": descrições visuais precisas em INGLÊS respeitando a anatomia real do animal para 2 quadros em pixel art 16-bit sobre fundo #FF00FF puro (sem texto/moldura/vidro).
-   - "motionType": escolha o mais adequado entre os 7 tipos:
-     * "stationary" (parado alternando 2 quadros — cantar, entrar no casco, barriga para cima, dar patinha)
-     * "roll" (rolando/deslizando na horizontal)
-     * "hop" (pulinhos animados)
-     * "dart" (arrancada rápida horizontal — bote, mergulho, corrida curta)
-     * "fly_loop" (voo em arco/círculo pela tela e pouso — ideal para aves ou truques aéreos)
-     * "float_spin" (flutuar girando/ondulando com bolhas ou estrelas — ideal para aquáticos/mágicos)
-     * "tremble" (balançar/vibrar rápido no lugar — chacoalhar penas/pelo, balançar cauda/chocalho)
-   - "reactionText": texto curto flutuante (ex.: "♪ FIU FIU!", "BLUB!", "ROLA!", "SNAP!", "♥").
-   - "triggerOnPet": true se fizer sentido disparar também ao fazer carinho, senão false.
+${customActionsPolicyPrompt}
 
 Retorne estritamente JSON no schema especificado.`,
     });
@@ -615,7 +666,7 @@ Retorne estritamente JSON no schema especificado.`,
       normalizedPets[0].accessories,
       normalizedPets[0].selectedAccessory ?? orderSelectedAccessory
     );
-    const customActions = sanitizeCustomActions(parsed.customActions);
+    const customActions = pet1AllowsCustomActions ? sanitizeCustomActions(parsed.customActions) : [];
     const secondaryVisualTraits =
       effectiveIsDuo && normalizedPets[1]
         ? filterVisualTraitsForAccessoryLock(
@@ -626,7 +677,9 @@ Retorne estritamente JSON no schema especificado.`,
         : undefined;
     const secondaryCustomActions =
       effectiveIsDuo && normalizedPets[1]
-        ? sanitizeCustomActions(parsed.secondaryCustomActions)
+        ? pet2AllowsCustomActions
+          ? sanitizeCustomActions(parsed.secondaryCustomActions)
+          : []
         : undefined;
 
     res.status(200).json({
