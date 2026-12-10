@@ -26,6 +26,9 @@ export interface GuardedOrderRecord {
   second_pet_species?: string | null;
   second_pet_personality?: string | null;
   second_pet_notes?: string | null;
+  selected_addons?: string[] | null;
+  selected_accessory?: string | null;
+  addons_total?: number | string | null;
   customer_name?: string | null;
   customer_email?: string | null;
 }
@@ -132,7 +135,7 @@ export async function assertOrderAuthorizedForPipeline(
   const { data: orderData, error: fetchError } = await client
     .from('orders')
     .select(
-      'id, access_token, status, payment_status, payment_provider, payment_method, payment_id, paid_at, total_price, generation_attempts, max_generation_attempts, photo_paths, pet_name, pet_species, pet_size, pet_personality, pet_notes, plan_type, second_pet_name, second_pet_species, second_pet_personality, second_pet_notes'
+      'id, access_token, status, payment_status, payment_provider, payment_method, payment_id, paid_at, total_price, generation_attempts, max_generation_attempts, photo_paths, selected_addons, selected_accessory, addons_total, pet_name, pet_species, pet_size, pet_personality, pet_notes, plan_type, second_pet_name, second_pet_species, second_pet_personality, second_pet_notes'
     )
     .eq('id', cleanOrderId)
     .maybeSingle();

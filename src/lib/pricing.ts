@@ -24,14 +24,26 @@ export function normalizeCouponCode(raw: string): string {
   return raw.trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '');
 }
 
+function normalizeLegacyToyAlias(rawId: string): string {
+  const k = rawId.trim().toLowerCase();
+  if (k === 'bolinha') return 'ball';
+  if (k === 'ratinho') return 'mouse';
+  if (k === 'borboleta') return 'butterfly';
+  if (k === 'pacote_completo') return 'bundle';
+  return k;
+}
+
 export function calculateToysTotal(selectedToyIds: string[], config: StoreConfig): number {
   if (!selectedToyIds.length) return 0;
-  const bundle = config.toys.find((t) => t.isBundle && t.enabled && selectedToyIds.includes(t.id));
+  const normalizedSet = new Set(selectedToyIds.map((id) => normalizeLegacyToyAlias(id)));
+  const bundle = config.toys.find(
+    (t) => t.isBundle && t.enabled && normalizedSet.has(normalizeLegacyToyAlias(t.id))
+  );
   if (bundle) {
     return roundCurrency(Math.max(0, bundle.price));
   }
-  const sum = selectedToyIds.reduce((acc, id) => {
-    const toy = config.toys.find((t) => t.id === id && t.enabled);
+  const sum = Array.from(normalizedSet).reduce((acc, normId) => {
+    const toy = config.toys.find((t) => normalizeLegacyToyAlias(t.id) === normId && t.enabled);
     if (!toy || toy.includedByDefault) return acc;
     return acc + Math.max(0, toy.price);
   }, 0);

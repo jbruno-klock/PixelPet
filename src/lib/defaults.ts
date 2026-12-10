@@ -36,12 +36,12 @@ export const DEFAULT_STORE_CONFIG: StoreConfig = {
     },
   ],
   accessories: [
-    { id: 'coleira', label: 'Coleira colorida', enabled: true },
-    { id: 'lacinho', label: 'Lacinho', enabled: true },
-    { id: 'bandana', label: 'Bandana', enabled: true },
-    { id: 'oculos', label: 'Óculos', enabled: true },
-    { id: 'chapeu', label: 'Chapéu', enabled: true },
-    { id: 'nenhum', label: 'Nenhum', enabled: true },
+    { id: 'nenhum', label: 'Nenhum', price: 0, isNone: true, enabled: true },
+    { id: 'coleira', label: 'Coleira colorida', price: 0, enabled: true },
+    { id: 'lacinho', label: 'Lacinho', price: 0, enabled: true },
+    { id: 'bandana', label: 'Bandana', price: 0, enabled: true },
+    { id: 'oculos', label: 'Óculos', price: 0, enabled: true },
+    { id: 'chapeu', label: 'Chapéu', price: 0, enabled: true },
   ],
   personalities: [
     {
@@ -92,7 +92,7 @@ export const DEFAULT_STORE_CONFIG: StoreConfig = {
   ],
   toys: [
     {
-      id: 'bolinha',
+      id: 'ball',
       label: 'Bolinha de Lã / Tênis',
       description: 'Física de arremesso, gravidade e quique nas bordas da tela (ball1–4).',
       price: 0,
@@ -100,21 +100,21 @@ export const DEFAULT_STORE_CONFIG: StoreConfig = {
       enabled: true,
     },
     {
-      id: 'ratinho',
+      id: 'mouse',
       label: 'Ratinho de Corda',
       description: 'Corre, foge e dribla nos cantos da barra de tarefas (mouse1–2).',
       price: 9.9,
       enabled: true,
     },
     {
-      id: 'borboleta',
+      id: 'butterfly',
       label: 'Borboleta Azul',
       description: 'Voa em trajetória senoidal fazendo seu pet saltar para caçar (butterfly1–2).',
       price: 9.9,
       enabled: true,
     },
     {
-      id: 'pacote_completo',
+      id: 'bundle',
       label: 'Pacote Completo de Brincadeiras',
       description: 'Desbloqueia todos os brinquedos interativos + modo caça automático.',
       price: 14.9,

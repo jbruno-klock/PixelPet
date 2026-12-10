@@ -14,6 +14,10 @@ import {
   buildMercadoPagoDebug,
   getMercadoPagoTokenOrThrow,
 } from '../_lib/mercadoPago.js';
+import {
+  resolveSelectedAccessoryAndPrice,
+  resolveSelectedAddonsAndPrice,
+} from '../_lib/storeCatalog.js';
 import { getSupabaseAdmin } from '../_lib/supabaseAdmin.js';
 import type { ApiRequest, ApiResponse, BackendPetInput } from '../_lib/types.js';
 
@@ -186,6 +190,8 @@ export async function processCreatePayment(
     price_two_pets?: number | string;
     pix_discount_percent?: number | string | null;
     accepting_orders?: boolean;
+    addons_config?: unknown;
+    accessories_config?: unknown;
   } | null;
 
   if (settingsError || !settings) {
@@ -214,7 +220,23 @@ export async function processCreatePayment(
     };
   }
 
-  // 2. Revalidate optional coupon strictly on the server
+  // 1B. Server-side recalculation of interactive toys (addons_config) and optional accessories (accessories_config)
+  const addonsResolved = resolveSelectedAddonsAndPrice(
+    body.selectedAddons ?? body.selected_addons ?? body.toys,
+    settings.addons_config
+  );
+  const activePetsForPricing = isTwoPets
+    ? [pet1, pet2].filter((p): p is BackendPetInput => Boolean(p))
+    : [pet1].filter((p): p is BackendPetInput => Boolean(p));
+  const accessoryResolved = resolveSelectedAccessoryAndPrice({
+    rawSelectedAccessory: body.selectedAccessory ?? body.selected_accessory,
+    pets: activePetsForPricing,
+    rawAccessoriesConfig: settings.accessories_config,
+  });
+  const extrasTotal = roundCurrency(addonsResolved.addonsTotal + accessoryResolved.accessoryPrice);
+  const subtotalBeforeDiscounts = roundCurrency(basePrice + extrasTotal);
+
+  // 2. Revalidate optional coupon strictly on the server against full authoritative subtotal
   let appliedCouponCode: string | null = null;
   let couponDiscount = 0;
 
@@ -223,7 +245,7 @@ export async function processCreatePayment(
       supabase: supabaseAdmin,
       code: requestedCouponCode,
       planType,
-      basePrice,
+      basePrice: subtotalBeforeDiscounts,
       nowDate: deps.nowDate,
     });
 
@@ -241,7 +263,7 @@ export async function processCreatePayment(
   // 3. Calculate Pix discount on top of post-coupon value (using store_settings.pix_discount_percent)
   const pixDiscountPercent = resolvePixDiscountPercent(settings.pix_discount_percent, 5);
   const totals = calculateFinalOrderTotals({
-    basePrice,
+    basePrice: subtotalBeforeDiscounts,
     couponDiscount,
     paymentMethod,
     pixDiscountPercent,
@@ -257,6 +279,9 @@ export async function processCreatePayment(
     coupon_code: appliedCouponCode,
     discount_amount: totals.totalDiscountAmount,
     total_price: totals.totalPrice,
+    selected_addons: addonsResolved.selectedAddons,
+    selected_accessory: accessoryResolved.selectedAccessory,
+    addons_total: extrasTotal,
     pet_name: petName,
     pet_species: petSpecies,
     pet_size: petSize,
@@ -311,6 +336,11 @@ export async function processCreatePayment(
       body: {
         orderId: String(freeOrder.id),
         accessToken: String(freeOrder.access_token || generatedToken),
+        basePrice,
+        addonsTotal: addonsResolved.addonsTotal,
+        accessoryPrice: accessoryResolved.accessoryPrice,
+        selectedAddons: addonsResolved.selectedAddons,
+        selectedAccessory: accessoryResolved.selectedAccessory,
         subtotalPrice: totals.subtotalPrice,
         couponCode: appliedCouponCode,
         couponDiscount: totals.couponDiscount,
@@ -427,6 +457,11 @@ export async function processCreatePayment(
       body: {
         orderId,
         accessToken,
+        basePrice,
+        addonsTotal: addonsResolved.addonsTotal,
+        accessoryPrice: accessoryResolved.accessoryPrice,
+        selectedAddons: addonsResolved.selectedAddons,
+        selectedAccessory: accessoryResolved.selectedAccessory,
         subtotalPrice: totals.subtotalPrice,
         couponCode: appliedCouponCode,
         couponDiscount: totals.couponDiscount,
@@ -503,6 +538,11 @@ export async function processCreatePayment(
     body: {
       orderId,
       accessToken,
+      basePrice,
+      addonsTotal: addonsResolved.addonsTotal,
+      accessoryPrice: accessoryResolved.accessoryPrice,
+      selectedAddons: addonsResolved.selectedAddons,
+      selectedAccessory: accessoryResolved.selectedAccessory,
       subtotalPrice: totals.subtotalPrice,
       couponCode: appliedCouponCode,
       couponDiscount: totals.couponDiscount,

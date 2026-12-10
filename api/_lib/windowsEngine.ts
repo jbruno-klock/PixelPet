@@ -4,6 +4,7 @@ import {
   sanitizeCustomActions,
   sanitizeSpeciesProfile,
 } from './defaults.js';
+import { resolveAddonUnlockFlags } from './storeCatalog.js';
 
 export type WindowsPersonalityProfile = 'carinhoso' | 'brabo' | 'eletrico' | 'preguicoso';
 
@@ -130,10 +131,12 @@ export function encodeUtf8BomCrlf(text: string): Buffer {
 
 export function buildPetRuntimeConfig(order: BackendOrderInput): WindowsPetRuntimeConfig {
   const resolvedPets = resolveBackendOrderPetsForDuo(order.packageType, order.pets);
-  const toys = Array.isArray(order.toys) ? order.toys : [];
-  const expandedToys = toys.includes('pacote_completo')
-    ? ['bolinha', 'ratinho', 'borboleta']
-    : Array.from(new Set(['bolinha', ...toys]));
+  const rawAddons = order.selected_addons ?? order.selectedAddons ?? order.toys ?? [];
+  const unlocks = resolveAddonUnlockFlags(rawAddons);
+  const expandedToys: string[] = ['ball'];
+  if (unlocks.mouse) expandedToys.push('mouse');
+  if (unlocks.butterfly) expandedToys.push('butterfly');
+  if (unlocks.autoHunt) expandedToys.push('bundle');
 
   const hasHdSprites =
     Array.isArray(order.generatedSprites?.pet1) && order.generatedSprites.pet1.length > 0;
@@ -269,6 +272,12 @@ function buildSpeciesProfileInitCSharp(order?: BackendOrderInput): string {
 export function buildWindowsEnginePs1(order?: BackendOrderInput): string {
   const customActionsInitCode = buildCustomActionInitCSharp(order);
   const speciesProfileInitCode = buildSpeciesProfileInitCSharp(order);
+  const addonUnlocks = resolveAddonUnlockFlags(
+    order?.selected_addons ?? order?.selectedAddons ?? order?.toys
+  );
+  const unlockMouseLit = addonUnlocks.mouse ? 'true' : 'false';
+  const unlockButterflyLit = addonUnlocks.butterfly ? 'true' : 'false';
+  const unlockAutoHuntLit = addonUnlocks.autoHunt ? 'true' : 'false';
   const ps1 = `<#
   PixelBicho / PixelPet Studio — Motor Windows Nativo v9.4 (.NET Framework + C# 5.0)
   60 FPS fluido com Stopwatch deltaTime, física universal por espécie, cache de sprites pré-escalados, sono suave e truques exclusivos.
@@ -3844,6 +3853,14 @@ ${speciesProfileInitCode}
         private IntPtr trayIconHandle = IntPtr.Zero;
         internal ContextMenuStrip SharedMenu;
 
+        private const bool UNLOCK_MOUSE = ${unlockMouseLit};
+        private const bool UNLOCK_BUTTERFLY = ${unlockButterflyLit};
+        private const bool UNLOCK_AUTO_HUNT = ${unlockAutoHuntLit};
+
+        private static bool IsAddonUnlocked(bool flag) {
+            return flag;
+        }
+
         private bool followMouse = false;
         private bool autoEvents = true;
         internal bool FlyFreeEnabled = true;
@@ -4129,25 +4146,33 @@ ${speciesProfileInitCode}
             toysMenu.DropDownItems.Add(toggleBallItem);
             SharedMenu.Items.Add(toysMenu);
 
-            ToolStripMenuItem huntMenu = new ToolStripMenuItem("Caçar");
-            huntMenu.DropDownItems.Add("Soltar presa de chão (ratinho)", null, delegate(object s, EventArgs e) {
-                RegisterUserInteraction();
-                preyForm.Spawn("mouse");
-                for (int i = 0; i < pets.Count; i++) {
-                    if (pets[i].State == "sleep") pets[i].TriggerWalk();
+            bool canUseMouse = IsAddonUnlocked(UNLOCK_MOUSE);
+            bool canUseButterfly = IsAddonUnlocked(UNLOCK_BUTTERFLY);
+            if (canUseMouse || canUseButterfly) {
+                ToolStripMenuItem huntMenu = new ToolStripMenuItem("Caçar");
+                if (canUseMouse) {
+                    huntMenu.DropDownItems.Add("Soltar presa de chão (ratinho)", null, delegate(object s, EventArgs e) {
+                        RegisterUserInteraction();
+                        preyForm.Spawn("mouse");
+                        for (int i = 0; i < pets.Count; i++) {
+                            if (pets[i].State == "sleep") pets[i].TriggerWalk();
+                        }
+                    });
                 }
-            });
-            huntMenu.DropDownItems.Add("Soltar borboleta", null, delegate(object s, EventArgs e) {
-                RegisterUserInteraction();
-                preyForm.Spawn("butterfly");
-                for (int i = 0; i < pets.Count; i++) {
-                    if (pets[i].State == "sleep") pets[i].TriggerWalk();
+                if (canUseButterfly) {
+                    huntMenu.DropDownItems.Add("Soltar borboleta", null, delegate(object s, EventArgs e) {
+                        RegisterUserInteraction();
+                        preyForm.Spawn("butterfly");
+                        for (int i = 0; i < pets.Count; i++) {
+                            if (pets[i].State == "sleep") pets[i].TriggerWalk();
+                        }
+                    });
                 }
-            });
-            huntMenu.DropDownItems.Add("Recolher caça", null, delegate(object s, EventArgs e) {
-                preyForm.Hide();
-            });
-            SharedMenu.Items.Add(huntMenu);
+                huntMenu.DropDownItems.Add("Recolher caça", null, delegate(object s, EventArgs e) {
+                    preyForm.Hide();
+                });
+                SharedMenu.Items.Add(huntMenu);
+            }
 
             if (profiles.Count > 1) {
                 ToolStripMenuItem duoMenu = new ToolStripMenuItem("Brincadeiras em dupla");
@@ -4501,8 +4526,16 @@ ${speciesProfileInitCode}
                         StartDuoNap();
                     } else if (ballForm.Visible && !ballForm.Dragging && ev < 68) {
                         OnBallThrown();
-                    } else if (ev < 82) {
-                        preyForm.Spawn(rng.Next(2) == 0 ? "mouse" : "butterfly");
+                    } else if (ev < 82 && IsAddonUnlocked(UNLOCK_AUTO_HUNT)) {
+                        bool allowAutoMouse = IsAddonUnlocked(UNLOCK_MOUSE);
+                        bool allowAutoButterfly = IsAddonUnlocked(UNLOCK_BUTTERFLY);
+                        if (allowAutoMouse && allowAutoButterfly) {
+                            preyForm.Spawn(rng.Next(2) == 0 ? "mouse" : "butterfly");
+                        } else if (allowAutoMouse) {
+                            preyForm.Spawn("mouse");
+                        } else if (allowAutoButterfly) {
+                            preyForm.Spawn("butterfly");
+                        }
                     }
                 }
             }

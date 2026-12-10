@@ -15,6 +15,11 @@ import { LiveSpritePreviewCanvas } from './LiveSpritePreviewCanvas';
 import { formatBRL, normalizeCouponCode, roundCurrency } from '../lib/pricing';
 import { parseApiJsonResponse } from '../lib/httpResponse';
 import {
+  normalizeAddonId,
+  resolveClientAccessoriesPricing,
+  resolveClientAddonsPricing,
+} from '../lib/storeCatalog';
+import {
   buildPreviewInputSignature,
   formatPreviewCaption,
   MAX_FREE_PREVIEWS_PER_VISITOR,
@@ -46,6 +51,8 @@ export interface CheckoutSubmission {
   packageType: PackageType;
   pets: PetConfigInput[];
   toys: string[];
+  selectedAddons: string[];
+  selectedAccessory: string;
   paymentMethod: PaymentMethod;
   customerName: string;
   customerEmail: string;
@@ -137,7 +144,7 @@ export function PetConfigurator({
     animalType: initialDraft?.animalType || 'gato',
     customAnimalLabel: initialDraft?.customAnimalLabel || '',
     size: 'medio',
-    accessories: ['coleira'],
+    accessories: ['nenhum'],
     personality: initialDraft?.personality || 'carinhoso',
     customDescription: '',
     photoCount: initialDraft?.photos?.length || 0,
@@ -148,13 +155,13 @@ export function PetConfigurator({
     animalType: 'cachorro',
     customAnimalLabel: '',
     size: 'medio',
-    accessories: ['bandana'],
+    accessories: ['nenhum'],
     personality: 'eletrico',
     customDescription: '',
     photoCount: 0,
   });
 
-  const [selectedToys, setSelectedToys] = useState<string[]>(['bolinha']);
+  const [selectedToys, setSelectedToys] = useState<string[]>(['ball']);
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('pix');
   const [customerName, setCustomerName] = useState(user?.displayName || '');
   const [customerEmail, setCustomerEmail] = useState(user?.email || '');
@@ -212,15 +219,33 @@ export function PetConfigurator({
   const enabledPersonalities = useMemo(() => config.personalities.filter((p) => p.enabled), [config.personalities]);
   const enabledToys = useMemo(() => config.toys.filter((t) => t.enabled), [config.toys]);
 
+  const activePetsForSummary = useMemo(
+    () => (packageType === 'duo' ? [pet1, pet2] : [pet1]),
+    [packageType, pet1, pet2]
+  );
+
+  const addonsPricing = useMemo(
+    () => resolveClientAddonsPricing(selectedToys, enabledToys),
+    [selectedToys, enabledToys]
+  );
+
+  const accessoriesPricing = useMemo(
+    () => resolveClientAccessoriesPricing(activePetsForSummary, enabledAccessories),
+    [activePetsForSummary, enabledAccessories]
+  );
+
   const pricing = useMemo(() => {
     const basePrice = roundCurrency(
       packageType === 'duo' ? config.pricing.duoPrice : config.pricing.individualPrice
     );
+    const addonsTotal = addonsPricing.addonsTotal;
+    const accessoryPrice = accessoriesPricing.accessoryPrice;
+    const subtotal = roundCurrency(basePrice + addonsTotal + accessoryPrice);
     const couponDiscount =
       appliedCoupon && appliedCoupon.valid
-        ? roundCurrency(Math.min(basePrice, Math.max(0, Number(appliedCoupon.discountAmount) || 0)))
+        ? roundCurrency(Math.min(subtotal, Math.max(0, Number(appliedCoupon.discountAmount) || 0)))
         : 0;
-    const afterCoupon = Math.max(0, roundCurrency(basePrice - couponDiscount));
+    const afterCoupon = Math.max(0, roundCurrency(subtotal - couponDiscount));
     const pixPct =
       paymentMethod === 'pix' && afterCoupon > 0
         ? Math.min(90, Math.max(0, Number(config.pricing.pixDiscountPercent ?? 5) || 0))
@@ -230,7 +255,9 @@ export function PetConfigurator({
 
     return {
       basePrice,
-      subtotal: basePrice,
+      addonsTotal,
+      accessoryPrice,
+      subtotal,
       couponDiscount,
       afterCoupon,
       pixDiscountPercent: pixPct,
@@ -238,7 +265,14 @@ export function PetConfigurator({
       total,
       isFreeOrder: total <= 0 && Boolean(appliedCoupon?.valid),
     };
-  }, [packageType, paymentMethod, appliedCoupon, config.pricing]);
+  }, [
+    packageType,
+    paymentMethod,
+    appliedCoupon,
+    config.pricing,
+    addonsPricing.addonsTotal,
+    accessoriesPricing.accessoryPrice,
+  ]);
 
   const currentPet = activePetIdx === 0 ? pet1 : pet2;
   const setCurrentPet = (updater: (prev: PetConfigInput) => PetConfigInput) => {
@@ -285,23 +319,64 @@ export function PetConfigurator({
   };
 
   const toggleToy = (toyId: string) => {
-    const toy = enabledToys.find((t) => t.id === toyId);
-    if (!toy || toy.includedByDefault) return;
+    const targetNorm = normalizeAddonId(toyId);
+    const toy = enabledToys.find((t) => normalizeAddonId(t.id) === targetNorm);
+    if (!toy || toy.includedByDefault || targetNorm === 'ball') return;
+
+    const bundleToy = enabledToys.find((t) => t.isBundle || normalizeAddonId(t.id) === 'bundle');
+    const mouseToy = enabledToys.find((t) => normalizeAddonId(t.id) === 'mouse');
+    const butterflyToy = enabledToys.find((t) => normalizeAddonId(t.id) === 'butterfly');
 
     setSelectedToys((prev) => {
-      if (toy.isBundle) {
-        return prev.includes(toyId) ? ['bolinha'] : ['bolinha', toyId];
+      const prevNorm = new Set(prev.map((id) => normalizeAddonId(id)));
+      prevNorm.add('ball');
+
+      if (toy.isBundle || targetNorm === 'bundle') {
+        if (prevNorm.has('bundle')) {
+          return ['ball'];
+        }
+        const next: string[] = ['ball'];
+        if (mouseToy) next.push('mouse');
+        if (butterflyToy) next.push('butterfly');
+        next.push('bundle');
+        return next;
       }
-      const withoutBundle = prev.filter((id) => !enabledToys.find((t) => t.id === id)?.isBundle);
-      return withoutBundle.includes(toyId)
-        ? withoutBundle.filter((id) => id !== toyId)
-        : [...withoutBundle, toyId];
+
+      // If bundle was active and user clicks mouse or butterfly, uncheck bundle & that item, keeping the other
+      if (prevNorm.has('bundle')) {
+        prevNorm.delete('bundle');
+        prevNorm.delete(targetNorm);
+        return Array.from(prevNorm);
+      }
+
+      if (prevNorm.has(targetNorm)) {
+        prevNorm.delete(targetNorm);
+      } else {
+        prevNorm.add(targetNorm);
+      }
+
+      // Smart combo rule: if both mouse + butterfly are chosen and sum > bundle price, auto-upgrade to bundle
+      if (
+        bundleToy &&
+        mouseToy &&
+        butterflyToy &&
+        prevNorm.has('mouse') &&
+        prevNorm.has('butterfly') &&
+        roundCurrency(mouseToy.price + butterflyToy.price) > roundCurrency(bundleToy.price)
+      ) {
+        prevNorm.add('bundle');
+      }
+
+      return Array.from(prevNorm);
     });
   };
 
   const validateCouponCodeOnServer = async (
     rawCode: string,
-    targetPackage: PackageType
+    targetPackage: PackageType,
+    targetAddons: string[] = addonsPricing.selectedAddons,
+    targetAccessory: string = accessoriesPricing.selectedAccessory,
+    targetPets: PetConfigInput[] = activePetsForSummary
   ) => {
     const code = normalizeCouponCode(rawCode);
     if (code.length < 2) {
@@ -318,6 +393,9 @@ export function PetConfigurator({
         body: JSON.stringify({
           code,
           planType: targetPackage === 'duo' ? '2_pets' : '1_pet',
+          selectedAddons: targetAddons,
+          selectedAccessory: targetAccessory,
+          pets: targetPets,
         }),
       });
       const data = (await res.json().catch(() => ({}))) as Partial<CouponValidateApiResponse>;
@@ -369,7 +447,13 @@ export function PetConfigurator({
   };
 
   const handleApplyCoupon = async () => {
-    await validateCouponCodeOnServer(couponInput, packageType);
+    await validateCouponCodeOnServer(
+      couponInput,
+      packageType,
+      addonsPricing.selectedAddons,
+      accessoriesPricing.selectedAccessory,
+      activePetsForSummary
+    );
   };
 
   const handleRemoveCoupon = () => {
@@ -378,16 +462,23 @@ export function PetConfigurator({
     setCouponFeedback(null);
   };
 
-  // Re-validate applied coupon whenever the customer switches between 1 Pet and 2 Pets
-  const prevPackageRef = useRef<PackageType>(packageType);
+  // Re-validate applied coupon whenever package, toys/extras, or accessories change
+  const couponPricingSig = `${packageType}|${addonsPricing.selectedAddons.join(',')}|${accessoriesPricing.selectedAccessory}|${accessoriesPricing.accessoryPrice}`;
+  const prevCouponPricingSigRef = useRef<string>(couponPricingSig);
   useEffect(() => {
-    if (prevPackageRef.current === packageType) return;
-    prevPackageRef.current = packageType;
+    if (prevCouponPricingSigRef.current === couponPricingSig) return;
+    prevCouponPricingSigRef.current = couponPricingSig;
     if (appliedCoupon?.code) {
-      void validateCouponCodeOnServer(appliedCoupon.code, packageType);
+      void validateCouponCodeOnServer(
+        appliedCoupon.code,
+        packageType,
+        addonsPricing.selectedAddons,
+        accessoriesPricing.selectedAccessory,
+        activePetsForSummary
+      );
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [packageType]);
+  }, [couponPricingSig]);
 
   const previewSigPet1 = useMemo(
     () =>
@@ -684,7 +775,9 @@ export function PetConfigurator({
     await onSubmitOrder({
       packageType,
       pets: petsPayload,
-      toys: selectedToys,
+      toys: addonsPricing.selectedAddons,
+      selectedAddons: addonsPricing.selectedAddons,
+      selectedAccessory: accessoriesPricing.selectedAccessory,
       paymentMethod,
       customerName: customerName.trim(),
       customerEmail: customerEmail.trim(),
@@ -1074,22 +1167,35 @@ export function PetConfigurator({
                 <div className="flex flex-wrap gap-2">
                   {enabledAccessories.map((acc) => {
                     const active = currentPet.accessories.includes(acc.id);
+                    const accPrice = Number(acc.price ?? 0);
                     return (
                       <button
                         key={acc.id}
                         type="button"
                         onClick={() => toggleAccessory(acc.id)}
-                        className={`px-3.5 py-2 text-xs font-medium rounded-lg border transition-colors ${
+                        className={`px-3.5 py-2 text-xs font-medium rounded-lg border transition-colors inline-flex items-center gap-1.5 ${
                           active
                             ? 'bg-[#2A211C] text-white border-[#2A211C]'
                             : 'bg-[#FFFDF9] text-[#63564D] border-[#ECE2D0] hover:border-[#2A211C] hover:text-[#2A211C]'
                         }`}
                       >
-                        {acc.label}
+                        <span>{acc.label}</span>
+                        {accPrice > 0 && !acc.isNone && acc.id !== 'nenhum' && (
+                          <span
+                            className={`font-mono text-[11px] tabular-nums ${
+                              active ? 'text-[#FDE68A]' : 'text-[#E06D4D]'
+                            }`}
+                          >
+                            + {formatBRL(accPrice)}
+                          </span>
+                        )}
                       </button>
                     );
                   })}
                 </div>
+                <p className="text-xs text-[#63564D] mt-2">
+                  Com &quot;Nenhum&quot; selecionado, a IA gera seu pet com pelagem natural pura (sem coleiras, laços ou roupinhas).
+                </p>
               </div>
             </div>
           )}
@@ -1190,41 +1296,97 @@ export function PetConfigurator({
 
               <div className="space-y-3">
                 {enabledToys.map((toy) => {
-                  const bundleSelected = selectedToys.some(
-                    (id) => enabledToys.find((t) => t.id === id)?.isBundle
-                  );
+                  const normId = normalizeAddonId(toy.id);
+                  const isIncludedBall = Boolean(toy.includedByDefault || normId === 'ball');
+                  const isBundleCard = Boolean(toy.isBundle || normId === 'bundle');
+                  const includedInBundle =
+                    addonsPricing.bundleApplied &&
+                    !isBundleCard &&
+                    !isIncludedBall &&
+                    (normId === 'mouse' || normId === 'butterfly');
                   const active =
-                    toy.includedByDefault ||
-                    selectedToys.includes(toy.id) ||
-                    (bundleSelected && !toy.isBundle);
+                    isIncludedBall ||
+                    addonsPricing.selectedAddons.includes(normId) ||
+                    includedInBundle;
+
                   return (
                     <button
                       key={toy.id}
                       type="button"
-                      disabled={toy.includedByDefault}
+                      disabled={isIncludedBall}
                       onClick={() => toggleToy(toy.id)}
+                      data-testid={`addon-card-${normId}`}
+                      aria-pressed={active}
                       className={`w-full p-4 rounded-xl border text-left flex items-center justify-between gap-4 transition-colors ${
                         active
-                          ? 'border-[#E06D4D] bg-[#E06D4D]/[0.04]'
+                          ? 'border-[#E06D4D] bg-[#E06D4D]/[0.05]'
                           : 'border-[#ECE2D0] hover:border-[#98A2B3]'
-                      } ${toy.includedByDefault ? 'cursor-default' : ''}`}
+                      } ${isIncludedBall ? 'cursor-default' : ''}`}
                     >
-                      <div>
-                        <div className="flex items-center gap-2">
-                          <span className="text-sm font-semibold text-[#2A211C]">{toy.label}</span>
-                          {toy.includedByDefault && (
-                            <span className="text-xs font-medium text-[#16A34A]">· Incluso</span>
-                          )}
+                      <div className="flex items-start gap-3 min-w-0">
+                        <span
+                          aria-hidden="true"
+                          className={`mt-0.5 w-5 h-5 rounded-md border flex items-center justify-center shrink-0 transition-colors ${
+                            active
+                              ? 'bg-[#E06D4D] border-[#E06D4D] text-white'
+                              : 'border-[#D0D5DD] bg-white'
+                          }`}
+                        >
+                          {active && <Check className="w-3.5 h-3.5" />}
+                        </span>
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span className="text-sm font-semibold text-[#2A211C]">{toy.label}</span>
+                            {isIncludedBall && (
+                              <span className="text-xs font-medium text-[#16A34A]">· Incluso / Grátis</span>
+                            )}
+                            {includedInBundle && (
+                              <span className="text-xs font-medium text-[#16A34A]">
+                                · Incluso no Pacote Completo
+                              </span>
+                            )}
+                          </div>
+                          <p className="text-xs text-[#63564D] mt-1">{toy.description}</p>
                         </div>
-                        <p className="text-xs text-[#63564D] mt-1">{toy.description}</p>
                       </div>
-                      <span className="font-mono text-sm font-semibold text-[#2A211C] tabular-nums shrink-0">
-                        {toy.includedByDefault ? 'Grátis' : `+ ${formatBRL(toy.price)}`}
-                      </span>
+                      <div className="text-right shrink-0">
+                        {isIncludedBall ? (
+                          <span className="font-mono text-sm font-semibold text-[#16A34A] tabular-nums">
+                            Grátis
+                          </span>
+                        ) : includedInBundle ? (
+                          <div className="flex flex-col items-end">
+                            <span className="font-mono text-[11px] text-[#98A2B3] line-through tabular-nums">
+                              + {formatBRL(toy.price)}
+                            </span>
+                            <span className="font-mono text-xs font-semibold text-[#16A34A]">
+                              Incluso
+                            </span>
+                          </div>
+                        ) : (
+                          <span className="font-mono text-sm font-semibold text-[#2A211C] tabular-nums">
+                            + {formatBRL(toy.price)}
+                          </span>
+                        )}
+                      </div>
                     </button>
                   );
                 })}
               </div>
+
+              {addonsPricing.bundleApplied && addonsPricing.bundleSavings > 0 && (
+                <div
+                  role="status"
+                  className="p-3.5 rounded-xl bg-[#ECFDF5] border border-[#A7F3D0] text-xs text-[#065F46] flex items-center justify-between gap-3"
+                >
+                  <span>
+                    <strong>Combo aplicado automaticamente:</strong> Ratinho + Borboleta + Modo Caça Automático sem cobrança duplicada.
+                  </span>
+                  <span className="font-mono font-semibold whitespace-nowrap shrink-0">
+                    Economia de {formatBRL(addonsPricing.bundleSavings)}
+                  </span>
+                </div>
+              )}
             </div>
           )}
 
@@ -1556,15 +1718,54 @@ export function PetConfigurator({
           />
 
           <div className="space-y-2.5 text-sm pt-1 border-t border-[#ECE2D0]">
-            <div className="flex justify-between text-[#63564D]">
+            <div className="flex justify-between gap-3 text-[#63564D]">
               <span>
-                Subtotal ({packageType === 'duo' ? 'Pacote Dupla — 2 pets' : 'Pacote Individual'})
+                {packageType === 'duo' ? 'Pacote Dupla — 2 pets' : 'Pacote Individual'}
               </span>
-              <span className="font-mono tabular-nums text-[#2A211C]">{formatBRL(pricing.subtotal)}</span>
+              <span className="font-mono tabular-nums text-[#2A211C] whitespace-nowrap shrink-0">
+                {formatBRL(pricing.basePrice)}
+              </span>
+            </div>
+
+            {pricing.addonsTotal > 0 && (
+              <div
+                data-testid="summary-addons-row"
+                className="flex justify-between gap-3 text-[#63564D]"
+              >
+                <span>
+                  Brinquedos e Extras
+                  {addonsPricing.bundleApplied ? ' (Pacote Completo)' : ''}
+                </span>
+                <span className="font-mono tabular-nums text-[#2A211C] whitespace-nowrap shrink-0">
+                  + {formatBRL(pricing.addonsTotal)}
+                </span>
+              </div>
+            )}
+
+            {pricing.accessoryPrice > 0 && (
+              <div
+                data-testid="summary-accessories-row"
+                className="flex justify-between gap-3 text-[#63564D]"
+              >
+                <span>Acessórios ({accessoriesPricing.selectedAccessory})</span>
+                <span className="font-mono tabular-nums text-[#2A211C] whitespace-nowrap shrink-0">
+                  + {formatBRL(pricing.accessoryPrice)}
+                </span>
+              </div>
+            )}
+
+            <div className="flex justify-between gap-3 text-[#63564D] pt-1 border-t border-dashed border-[#ECE2D0]">
+              <span className="font-medium text-[#2A211C]">Subtotal</span>
+              <span
+                data-testid="summary-subtotal-value"
+                className="font-mono font-medium tabular-nums text-[#2A211C] whitespace-nowrap shrink-0"
+              >
+                {formatBRL(pricing.subtotal)}
+              </span>
             </div>
 
             {pricing.couponDiscount > 0 && appliedCoupon && (
-              <div className="flex items-center justify-between gap-2 text-[#16A34A]">
+              <div className="flex items-center justify-between gap-3 text-[#16A34A]">
                 <span className="inline-flex items-center gap-1.5 flex-wrap">
                   <span>Desconto do Cupom</span>
                   <span className="px-1.5 py-0.5 text-[10px] font-mono font-semibold bg-[#ECFDF5] border border-[#A7F3D0] text-[#047857] rounded">
@@ -1578,22 +1779,27 @@ export function PetConfigurator({
                     Remover
                   </button>
                 </span>
-                <span className="font-mono tabular-nums shrink-0">
+                <span className="font-mono tabular-nums whitespace-nowrap shrink-0">
                   - {formatBRL(pricing.couponDiscount)}
                 </span>
               </div>
             )}
 
             {pricing.pixDiscount > 0 && (
-              <div className="flex justify-between text-[#16A34A]">
+              <div className="flex justify-between gap-3 text-[#16A34A]">
                 <span>Desconto no Pix ({pricing.pixDiscountPercent}%)</span>
-                <span className="font-mono tabular-nums">- {formatBRL(pricing.pixDiscount)}</span>
+                <span className="font-mono tabular-nums whitespace-nowrap shrink-0">
+                  - {formatBRL(pricing.pixDiscount)}
+                </span>
               </div>
             )}
 
-            <div className="pt-3 border-t border-[#ECE2D0] flex justify-between items-baseline">
+            <div className="pt-3 border-t border-[#ECE2D0] flex justify-between items-baseline gap-3">
               <span className="font-semibold text-[#2A211C]">Total Final</span>
-              <span className="font-mono text-xl font-semibold text-[#2A211C] tabular-nums">
+              <span
+                data-testid="summary-total-value"
+                className="font-mono text-xl font-semibold text-[#2A211C] tabular-nums whitespace-nowrap shrink-0"
+              >
                 {formatBRL(pricing.total)}
               </span>
             </div>

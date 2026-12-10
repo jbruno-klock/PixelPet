@@ -6,8 +6,12 @@ import {
   validateAndCalculateCoupon,
 } from '../_lib/coupons.js';
 import { parseRequestBody } from '../_lib/defaults.js';
+import {
+  resolveSelectedAccessoryAndPrice,
+  resolveSelectedAddonsAndPrice,
+} from '../_lib/storeCatalog.js';
 import { getSupabaseAdmin } from '../_lib/supabaseAdmin.js';
-import type { ApiRequest, ApiResponse } from '../_lib/types.js';
+import type { ApiRequest, ApiResponse, BackendPetInput } from '../_lib/types.js';
 
 const STORE_SETTINGS_ROW_ID = 1;
 
@@ -57,12 +61,20 @@ export async function processValidateCoupon(
     };
   }
 
-  // Always read authoritative plan price from store_settings (id = 1) on the server
-  const { data: settings, error: settingsError } = await supabaseAdmin
+  // Always read authoritative plan price & addon/accessory catalog from store_settings (id = 1) on the server
+  const { data: settingsData, error: settingsError } = await supabaseAdmin
     .from('store_settings')
-    .select('id, price_one_pet, price_two_pets')
+    .select('*')
     .eq('id', STORE_SETTINGS_ROW_ID)
     .maybeSingle();
+
+  const settings = settingsData as {
+    id?: number;
+    price_one_pet?: number | string;
+    price_two_pets?: number | string;
+    addons_config?: unknown;
+    accessories_config?: unknown;
+  } | null;
 
   if (settingsError || !settings) {
     console.error('coupons/validate store_settings error:', settingsError);
@@ -91,11 +103,25 @@ export async function processValidateCoupon(
     };
   }
 
+  const addonsResolved = resolveSelectedAddonsAndPrice(
+    body.selectedAddons ?? body.selected_addons ?? body.toys,
+    settings.addons_config
+  );
+  const petsArr = Array.isArray(body.pets) ? (body.pets as BackendPetInput[]) : undefined;
+  const accessoryResolved = resolveSelectedAccessoryAndPrice({
+    rawSelectedAccessory: body.selectedAccessory ?? body.selected_accessory,
+    pets: petsArr,
+    rawAccessoriesConfig: settings.accessories_config,
+  });
+  const effectiveSubtotal = roundCurrency(
+    basePrice + addonsResolved.addonsTotal + accessoryResolved.accessoryPrice
+  );
+
   const result = await validateAndCalculateCoupon({
     supabase: supabaseAdmin,
     code: normalizedCode,
     planType,
-    basePrice,
+    basePrice: effectiveSubtotal,
     nowDate: deps.nowDate,
   });
 
@@ -107,6 +133,8 @@ export async function processValidateCoupon(
       discountType: result.discountType,
       discountValue: result.discountValue,
       basePrice: result.basePrice,
+      addonsTotal: addonsResolved.addonsTotal,
+      accessoryPrice: accessoryResolved.accessoryPrice,
       discountAmount: result.discountAmount,
       finalPrice: result.finalPrice,
       message: result.message,

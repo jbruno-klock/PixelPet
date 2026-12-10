@@ -19,6 +19,10 @@ import {
   downloadOrderPhotosFromStorage,
 } from '../_lib/orderGuard.js';
 import { createCompactAnchorJpeg } from '../_lib/spriteProcessor.js';
+import {
+  buildStrictAccessoryPromptDirective,
+  resolvePetSelectedAccessoryNames,
+} from '../_lib/storeCatalog.js';
 import type {
   AnimalTypeId,
   ApiRequest,
@@ -112,25 +116,28 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
 
   try {
     const parsedBody = parseRequestBody(req.body);
-    const { orderId, accessToken, pets, packageType, photos, toys, orderNotes } = parsedBody as {
-      orderId?: string;
-      accessToken?: string;
-      packageType?: 'individual' | 'duo';
-      pets?: Array<{
-        name: string;
-        animalType: AnimalTypeId;
-        customAnimalLabel?: string;
-        size?: string;
-        accessories?: string[];
-        personality?: string;
-        customDescription?: string;
-        customBehaviors?: string[];
-        notes?: string;
-      }>;
-      photos?: Array<{ mimeType: string; base64: string }>;
-      toys?: string[];
-      orderNotes?: string;
-    };
+    const { orderId, accessToken, pets, packageType, photos, toys, orderNotes, selectedAccessory } =
+      parsedBody as {
+        orderId?: string;
+        accessToken?: string;
+        packageType?: 'individual' | 'duo';
+        pets?: Array<{
+          name: string;
+          animalType: AnimalTypeId;
+          customAnimalLabel?: string;
+          size?: string;
+          accessories?: string[];
+          selectedAccessory?: string;
+          personality?: string;
+          customDescription?: string;
+          customBehaviors?: string[];
+          notes?: string;
+        }>;
+        photos?: Array<{ mimeType: string; base64: string }>;
+        toys?: string[];
+        orderNotes?: string;
+        selectedAccessory?: string;
+      };
 
     if (!Array.isArray(pets) || pets.length === 0 || pets.length > 2) {
       res.status(400).json({ error: 'Informe entre 1 e 2 pets válidos para análise.' });
@@ -221,6 +228,13 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
       }
     }
 
+    const orderSelectedAccessory =
+      typeof selectedAccessory === 'string' && selectedAccessory.trim()
+        ? selectedAccessory.trim()
+        : typeof auth.order?.selected_accessory === 'string' && auth.order.selected_accessory.trim()
+          ? auth.order.selected_accessory.trim()
+          : undefined;
+
     const petSummary = normalizedPets
       .map((p, idx) => {
         const behaviors = Array.isArray(p.customBehaviors) ? p.customBehaviors.join(', ') : '';
@@ -230,11 +244,19 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
         const speciesText =
           p.customAnimalLabel?.trim() ||
           (p.animalType === 'outro' ? 'Detectar automaticamente pela foto' : p.animalType);
+        const petChosenAccs = resolvePetSelectedAccessoryNames(
+          p.accessories,
+          p.selectedAccessory ?? orderSelectedAccessory
+        );
+        const accDirective = buildStrictAccessoryPromptDirective(
+          p.accessories,
+          p.selectedAccessory ?? orderSelectedAccessory
+        );
         return `Pet ${idx + 1}: Nome="${String(p.name || 'Pet').slice(0, 60)}", Espécie informada="${speciesText}", Porte="${
           p.size || 'medio'
-        }", Personalidade="${p.personality || 'carinhoso'}", Acessórios marcados="${(
-          p.accessories || []
-        ).join(', ')}", Comportamentos marcados="${behaviors}", Observações livres e manias="${extraNotes.slice(
+        }", Personalidade="${p.personality || 'carinhoso'}", Acessórios escolhidos="${
+          petChosenAccs.length > 0 ? petChosenAccs.join(', ') : 'Nenhum'
+        }", REGRA ESTRITA DE ACESSÓRIO="${accDirective}", Comportamentos marcados="${behaviors}", Observações livres e manias="${extraNotes.slice(
           0,
           600
         )}"`;
@@ -257,7 +279,7 @@ ${toysLine}
 ${extraOrderNotes}
 
 INSTRUÇÕES OBRIGATÓRIAS:
-1. "characterSheet" (e "secondaryCharacterSheet" se Dupla): descrição técnica visual completa em português do Brasil (3 a 5 frases) para cada pet separadamente, capturando a anatomia REAL do ser na foto (penas, crista, bico, escamas, casco, barbatanas, pelagem, brânquias ou tecido de pelúcia), cores, marcas, olhos e acessórios. NUNCA presuma pelos, 4 patas ou orelhas pontudas se o animal da foto não tiver.
+1. "characterSheet" (e "secondaryCharacterSheet" se Dupla): descrição técnica visual completa em português do Brasil (3 a 5 frases) para cada pet separadamente, capturando a anatomia REAL do ser na foto (penas, crista, bico, escamas, casco, barbatanas, pelagem, brânquias ou tecido de pelúcia), cores, marcas e olhos. OBEDEÇA ESTRITAMENTE à "REGRA ESTRITA DE ACESSÓRIO": se o cliente escolheu "Nenhum", NUNCA mencione nem inclua coleira, laço, bandana, óculos, chapéu, cachecol ou roupinha (mesmo que apareçam na foto) — descreva apenas pelagem/corpo natural puro. Se escolheu um acessório específico, inclua EXCLUSIVAMENTE esse acessório. NUNCA presuma pelos, 4 patas ou orelhas pontudas se o animal da foto não tiver.
 2. "palette" (e "secondaryPalette" se Dupla): cores hexadecimais reais (#RRGGBB) fiéis às fotos e contorno escuro (#1E1B18 ou semelhante).
 3. "speciesProfile" (e "secondarySpeciesProfile" se Dupla): perfil biomecânico e anatômico completo da espécie detectada na foto/texto:
    - "speciesLabel": nome amigável curto em português (ex.: "Calopsita", "Peixe Betta", "Axolote", "Tartaruga", "Cobra", "Coelho", "Cachorro", "Gato", "Coruja").
@@ -547,11 +569,35 @@ Retorne estritamente JSON no schema especificado.`,
           )
         : undefined;
 
-    const visualTraits = sanitizeVisualTraits(parsed.visualTraits, normalizedPets[0].accessories);
+    const ACCESSORY_LEAK_RE =
+      /\b(coleira|collar|bandana|lacinho|laço|bow|óculos|oculos|glasses|chapéu|chapeu|hat|cachecol|scarf|roupa|roupinha|clothing|gravata|coroa|crown)\b/i;
+
+    const filterVisualTraitsForAccessoryLock = (
+      rawTraits: string[] | undefined,
+      petAccs: string[] | undefined,
+      petSelectedAcc?: string
+    ): string[] => {
+      const chosen = resolvePetSelectedAccessoryNames(petAccs, petSelectedAcc);
+      const sanitized = sanitizeVisualTraits(rawTraits, chosen);
+      if (chosen.length === 0) {
+        return sanitized.filter((trait) => !ACCESSORY_LEAK_RE.test(trait));
+      }
+      return sanitized;
+    };
+
+    const visualTraits = filterVisualTraitsForAccessoryLock(
+      parsed.visualTraits,
+      normalizedPets[0].accessories,
+      normalizedPets[0].selectedAccessory ?? orderSelectedAccessory
+    );
     const customActions = sanitizeCustomActions(parsed.customActions);
     const secondaryVisualTraits =
       effectiveIsDuo && normalizedPets[1]
-        ? sanitizeVisualTraits(parsed.secondaryVisualTraits, normalizedPets[1].accessories)
+        ? filterVisualTraitsForAccessoryLock(
+            parsed.secondaryVisualTraits,
+            normalizedPets[1].accessories,
+            normalizedPets[1].selectedAccessory ?? orderSelectedAccessory
+          )
         : undefined;
     const secondaryCustomActions =
       effectiveIsDuo && normalizedPets[1]

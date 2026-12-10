@@ -77,7 +77,7 @@ export async function processPaymentStatus(
   const { data: order, error: fetchError } = await supabaseAdmin
     .from('orders')
     .select(
-      'id, access_token, status, payment_status, payment_method, payment_id, total_price, coupon_code, paid_at, generation_attempts, max_generation_attempts, customer_name, customer_email, plan_type, pet_name, pet_species, pet_size, pet_personality, pet_notes, second_pet_name, second_pet_species, second_pet_personality, second_pet_notes, created_at'
+      'id, access_token, status, payment_status, payment_method, payment_id, total_price, coupon_code, paid_at, generation_attempts, max_generation_attempts, customer_name, customer_email, plan_type, selected_addons, selected_accessory, addons_total, pet_name, pet_species, pet_size, pet_personality, pet_notes, second_pet_name, second_pet_species, second_pet_personality, second_pet_notes, created_at'
     )
     .eq('id', orderId)
     .maybeSingle();
@@ -322,6 +322,15 @@ export async function processPaymentStatus(
         customerName: String(order.customer_name || 'Cliente'),
         customerEmail: String(order.customer_email || ''),
         planType: String(order.plan_type || '1_pet'),
+        selectedAddons: Array.isArray((order as { selected_addons?: unknown }).selected_addons)
+          ? ((order as { selected_addons?: unknown[] }).selected_addons || []).map((v) => String(v))
+          : ['ball'],
+        selectedAccessory:
+          typeof (order as { selected_accessory?: unknown }).selected_accessory === 'string' &&
+          String((order as { selected_accessory?: unknown }).selected_accessory).trim()
+            ? String((order as { selected_accessory?: unknown }).selected_accessory).trim()
+            : 'Nenhum',
+        addonsTotal: Number((order as { addons_total?: unknown }).addons_total ?? 0),
         petName: String(order.pet_name || 'Pet'),
         petSpecies: String(order.pet_species || 'gato'),
         petSize: String(order.pet_size || 'medio'),

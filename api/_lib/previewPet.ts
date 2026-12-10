@@ -1,5 +1,6 @@
 import { buildDefaultSpeciesProfile, sanitizeVisualTraits } from './defaults.js';
 import { isPetNaturallyGreen, sliceAndProcessSpriteSheet } from './spriteProcessor.js';
+import { buildStrictAccessoryPromptDirective } from './storeCatalog.js';
 import type {
   AnimalTypeId,
   LocomotionType,
@@ -594,7 +595,8 @@ export function buildSinglePetPreviewPrompt(input: NormalizedPreviewRequest): st
       'sitting upright and cozy facing forward (slight adorable 3/4 front view looking at the viewer) with authentic ears, paws, and plush silhouette';
   }
 
-  const accessoriesText = accessories.length > 0 ? accessories.join(', ') : 'none (unless visible in the photo)';
+  const accessoriesText = accessories.length > 0 ? accessories.join(', ') : 'Nenhum';
+  const accessoryDirective = buildStrictAccessoryPromptDirective(accessories);
   const detailsBlock = [speciesDescription, visualDetails].filter(Boolean).join(' | ');
 
   return `Create ONE SINGLE centered high-definition 16-bit pixel art sprite ("idle1") of this exact real pet based faithfully on the attached reference photo(s).
@@ -606,16 +608,19 @@ MANDATORY ART DIRECTION:
 - BACKGROUND: 100% flat solid pure chroma green (#00FF00) background from edge to edge with generous empty pure #00FF00 margin around the single centered character.
 - COMPOSITION: Draw ONLY ONE SINGLE sprite centered in the square canvas, occupying roughly 60% to 72% of the image height so nothing is ever clipped at the edges.
 
+ACCESSORY LOCK RULE (MANDATORY):
+- ${accessoryDirective}
+
 PET DETAILS:
 - Name: ${petName}
 - Species: ${speciesProfile.speciesLabel} (locomotion: ${loco})
 - Real anatomy (MANDATORY): ${speciesProfile.anatomySummary}
 - Pose ("idle1"): ${poseDirective}
 - Personality vibe: ${personality}
-- Accessories: ${accessoriesText}
+- Chosen Accessory: ${accessoriesText}
 ${detailsBlock ? `- Special markings / visual notes: ${detailsBlock}` : ''}
 
-Output ONLY this single clean centered pixel art sprite on pure solid #00FF00 chroma green background.`;
+Output ONLY this single clean centered pixel art sprite on pure solid #00FF00 chroma green background. ${accessoryDirective}`;
 }
 
 export interface ProcessedPreviewSpriteResult {

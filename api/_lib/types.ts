@@ -113,6 +113,7 @@ export interface BackendPetInput {
   customAnimalLabel?: string;
   size?: string;
   accessories?: string[];
+  selectedAccessory?: string;
   personality: PersonalityId;
   customDescription?: string;
   customBehaviors?: string[];
@@ -128,6 +129,12 @@ export interface BackendOrderInput {
   packageType: PackageType;
   pets: BackendPetInput[];
   toys?: string[];
+  selectedAddons?: string[];
+  selected_addons?: string[];
+  selectedAccessory?: string;
+  selected_accessory?: string;
+  addonsTotal?: number;
+  addons_total?: number;
   characterSheet?: string;
   speciesProfile?: SpeciesProfile;
   secondarySpeciesProfile?: SpeciesProfile;

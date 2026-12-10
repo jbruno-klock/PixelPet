@@ -7,6 +7,10 @@ import type {
   SpriteSheetKind,
 } from './types.js';
 import { buildDefaultSpeciesProfile } from './defaults.js';
+import {
+  buildStrictAccessoryPromptDirective,
+  resolvePetSelectedAccessoryNames,
+} from './storeCatalog.js';
 
 export interface SheetPoseSpec {
   name: string;
@@ -445,8 +449,8 @@ export function getSheetGridSpec(
   return getTertiarySheetGrid(personality, customActions, speciesProfile);
 }
 
-function formatPaletteGuide(palette: PetPalette): string {
-  return [
+function formatPaletteGuide(palette: PetPalette, hasAccessory: boolean): string {
+  const parts = [
     `Primary body color: ${palette.primary}`,
     `Markings/secondary shade: ${palette.secondary}`,
     `Accent details (crest/fins/highlights): ${palette.accent}`,
@@ -454,9 +458,12 @@ function formatPaletteGuide(palette: PetPalette): string {
     `Crisp 1px outline: ${palette.outline}`,
     `Eyes: ${palette.eyes}`,
     `Beak/nose/mouth: ${palette.nose}`,
-    `Accessory accent: ${palette.collar}`,
-    `Surface pattern: ${palette.pattern}`,
-  ].join(', ');
+  ];
+  if (hasAccessory) {
+    parts.push(`Accessory accent: ${palette.collar}`);
+  }
+  parts.push(`Surface pattern: ${palette.pattern}`);
+  return parts.join(', ');
 }
 
 function formatVisualTraitsBlock(pet: BackendPetInput, visualTraits?: string[]): string {
@@ -523,17 +530,24 @@ export function buildPrimarySheetPrompt(params: {
   visualTraits?: string[];
   speciesProfile?: SpeciesProfile;
   hasPreviewAnchor?: boolean;
+  selectedAccessory?: string;
 }): string {
-  const { pet, characterSheet, palette, visualTraits, hasPreviewAnchor } = params;
+  const { pet, characterSheet, palette, visualTraits, hasPreviewAnchor, selectedAccessory } = params;
   const profile =
     params.speciesProfile ||
     pet.speciesProfile ||
     buildDefaultSpeciesProfile(pet.animalType, pet.customAnimalLabel);
   const grid = getPrimarySheetGrid(profile);
-  const accessoriesText =
-    pet.accessories && pet.accessories.length > 0 && !pet.accessories.includes('nenhum')
-      ? pet.accessories.join(', ')
-      : 'none';
+  const effectiveSelectedAccessory = selectedAccessory ?? pet.selectedAccessory;
+  const chosenAccessories = resolvePetSelectedAccessoryNames(
+    pet.accessories,
+    effectiveSelectedAccessory
+  );
+  const accessoriesText = chosenAccessories.length > 0 ? chosenAccessories.join(', ') : 'Nenhum';
+  const accessoryDirective = buildStrictAccessoryPromptDirective(
+    pet.accessories,
+    effectiveSelectedAccessory
+  );
   const mandatoryTraitsText = formatVisualTraitsBlock(pet, visualTraits);
 
   const previewAnchorBlock = hasPreviewAnchor
@@ -555,21 +569,24 @@ APPROVED PIXEL ART PREVIEW ANCHOR (CRITICAL — 100% VISUAL CONSISTENCY):
 ${previewAnchorBlock}
 ${CORE_STYLE_REQUIREMENTS}${walkCycleRule}
 
+ACCESSORY LOCK RULE (MANDATORY IN ALL ${grid.poses.length} POSES):
+- ${accessoryDirective}
+
 PET IDENTITY, REAL ANATOMY & CHARACTER SHEET:
 - Name: ${pet.name}
 - Species: ${profile.speciesLabel} (locomotion archetype: ${profile.locomotionType})
 - MANDATORY REAL ANATOMY (FOLLOW STRICTLY IN EVERY POSE): ${profile.anatomySummary}
 - Personality: ${pet.personality}
-- Accessories to include consistently on every pose: ${accessoriesText}
-- MANDATORY VISUAL TRAITS & ACCESSORIES (MUST APPEAR IN EVERY SINGLE POSE): ${mandatoryTraitsText}
+- Chosen Accessory: ${accessoriesText}
+- ${chosenAccessories.length > 0 ? 'MANDATORY VISUAL TRAITS & ACCESSORIES (MUST APPEAR IN EVERY SINGLE POSE)' : 'MANDATORY VISUAL TRAITS (MUST APPEAR IN EVERY SINGLE POSE, NO ACCESSORIES)'}: ${mandatoryTraitsText}
 - Owner description: ${pet.customDescription || 'Keep faithful to the reference photos.'}
 - Multimodal Character Sheet: ${characterSheet}
-- Color Palette Guide: ${formatPaletteGuide(palette)}
+- Color Palette Guide: ${formatPaletteGuide(palette, chosenAccessories.length > 0)}
 
 EXACT ${grid.cols}x${grid.rows} POSES (LEFT-TO-RIGHT, TOP-TO-BOTTOM, WIDE EMPTY #00FF00 GAPS, NO TEXT LABELS):
 ${formatGridInstructions(grid)}
 
-Remember: Generous wide empty spacing between every sprite on a flat solid chroma green (#00FF00) background so NO two poses ever touch or overlap. NO grid lines, NO borders, NO frames, NO drop shadows, NO text labels.`;
+Remember: Generous wide empty spacing between every sprite on a flat solid chroma green (#00FF00) background so NO two poses ever touch or overlap. NO grid lines, NO borders, NO frames, NO drop shadows, NO text labels. ${accessoryDirective}`;
 }
 
 export function buildAnchoredSheetPrompt(params: {
@@ -579,16 +596,23 @@ export function buildAnchoredSheetPrompt(params: {
   grid: SheetGridSpec;
   visualTraits?: string[];
   speciesProfile?: SpeciesProfile;
+  selectedAccessory?: string;
 }): string {
-  const { pet, characterSheet, palette, grid, visualTraits } = params;
+  const { pet, characterSheet, palette, grid, visualTraits, selectedAccessory } = params;
   const profile =
     params.speciesProfile ||
     pet.speciesProfile ||
     buildDefaultSpeciesProfile(pet.animalType, pet.customAnimalLabel);
-  const accessoriesText =
-    pet.accessories && pet.accessories.length > 0 && !pet.accessories.includes('nenhum')
-      ? pet.accessories.join(', ')
-      : 'none';
+  const effectiveSelectedAccessory = selectedAccessory ?? pet.selectedAccessory;
+  const chosenAccessories = resolvePetSelectedAccessoryNames(
+    pet.accessories,
+    effectiveSelectedAccessory
+  );
+  const accessoriesText = chosenAccessories.length > 0 ? chosenAccessories.join(', ') : 'Nenhum';
+  const accessoryDirective = buildStrictAccessoryPromptDirective(
+    pet.accessories,
+    effectiveSelectedAccessory
+  );
   const mandatoryTraitsText = formatVisualTraitsBlock(pet, visualTraits);
 
   const runCycleRule =
@@ -604,6 +628,9 @@ VISUAL ANCHOR CONSISTENCY (CRITICAL):
 - STRICT COLOR & PALETTE LOCK: Match the EXACT fur/coat RGB colors, warmth, and shading tones of the reference sprites. NEVER let the #00FF00 background tint or shift gray, white, or brown fur toward green/olive.
 - Do NOT redesign the character, do NOT change colors or proportions, and keep the exact same character scale across every pose.
 
+ACCESSORY LOCK RULE (MANDATORY IN ALL ${grid.poses.length} POSES):
+- ${accessoryDirective}
+
 ${CORE_STYLE_REQUIREMENTS}${runCycleRule}
 
 PET IDENTITY, REAL ANATOMY & CHARACTER SHEET:
@@ -611,15 +638,15 @@ PET IDENTITY, REAL ANATOMY & CHARACTER SHEET:
 - Species: ${profile.speciesLabel} (locomotion archetype: ${profile.locomotionType})
 - MANDATORY REAL ANATOMY (FOLLOW STRICTLY IN EVERY POSE): ${profile.anatomySummary}
 - Personality: ${pet.personality}
-- Accessories: ${accessoriesText}
-- MANDATORY VISUAL TRAITS & ACCESSORIES (MUST APPEAR IN EVERY SINGLE POSE): ${mandatoryTraitsText}
+- Chosen Accessory: ${accessoriesText}
+- ${chosenAccessories.length > 0 ? 'MANDATORY VISUAL TRAITS & ACCESSORIES (MUST APPEAR IN EVERY SINGLE POSE)' : 'MANDATORY VISUAL TRAITS (MUST APPEAR IN EVERY SINGLE POSE, NO ACCESSORIES)'}: ${mandatoryTraitsText}
 - Multimodal Character Sheet: ${characterSheet}
-- Color Palette Guide: ${formatPaletteGuide(palette)}
+- Color Palette Guide: ${formatPaletteGuide(palette, chosenAccessories.length > 0)}
 
 EXACT ${grid.cols}x${grid.rows} POSES (LEFT-TO-RIGHT, TOP-TO-BOTTOM, WIDE EMPTY #00FF00 GAPS, NO TEXT LABELS):
 ${formatGridInstructions(grid)}
 
-Remember: Draw ONLY the pet body isolated on solid #00FF00 background — NEVER draw a glass pane, aquarium tank, screen border, diagonal reflection stripes, or rectangular frame. Generous wide empty spacing between every sprite on pure flat #00FF00 so NO two poses ever touch or overlap. STRICT COLOR & PALETTE LOCK: NEVER tint fur/coat toward green or olive.`;
+Remember: Draw ONLY the pet body isolated on solid #00FF00 background — NEVER draw a glass pane, aquarium tank, screen border, diagonal reflection stripes, or rectangular frame. Generous wide empty spacing between every sprite on pure flat #00FF00 so NO two poses ever touch or overlap. STRICT COLOR & PALETTE LOCK: NEVER tint fur/coat toward green or olive. ${accessoryDirective}`;
 }
 
 export function buildSecondarySheetPrompt(params: {
@@ -629,6 +656,7 @@ export function buildSecondarySheetPrompt(params: {
   grid: SheetGridSpec;
   visualTraits?: string[];
   speciesProfile?: SpeciesProfile;
+  selectedAccessory?: string;
 }): string {
   return buildAnchoredSheetPrompt(params);
 }
@@ -640,6 +668,7 @@ export function buildTertiarySheetPrompt(params: {
   grid: SheetGridSpec;
   visualTraits?: string[];
   speciesProfile?: SpeciesProfile;
+  selectedAccessory?: string;
 }): string {
   return buildAnchoredSheetPrompt(params);
 }

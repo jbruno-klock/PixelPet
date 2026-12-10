@@ -95,7 +95,27 @@ export interface CatalogItem {
   id: string;
   label: string;
   description?: string;
+  price?: number;
+  isNone?: boolean;
   enabled: boolean;
+}
+
+export interface StoreAddonConfigItem {
+  id: string;
+  name: string;
+  description: string;
+  price: number;
+  active: boolean;
+  included?: boolean;
+  isBundle?: boolean;
+}
+
+export interface StoreAccessoryConfigItem {
+  id: string;
+  name: string;
+  price: number;
+  active: boolean;
+  isNone?: boolean;
 }
 
 export interface ToyCatalogItem extends CatalogItem {
@@ -245,6 +265,10 @@ export interface Order {
   packageType: PackageType;
   pets: PetConfigInput[];
   toys: string[];
+  selectedAddons?: string[];
+  selectedAccessory?: string;
+  addonsTotal?: number;
+  accessoryPrice?: number;
   paymentMethod: OrderPaymentMethod;
   paymentStatus: PaymentStatus;
   status: OrderStatus;
@@ -356,6 +380,8 @@ export interface HiddenAdminQuickSettings {
   priceTwoPets: number;
   pixDiscountPercent?: number;
   acceptingOrders: boolean;
+  addonsConfig?: StoreAddonConfigItem[];
+  accessoriesConfig?: StoreAccessoryConfigItem[];
 }
 
 export type SupabaseCouponDiscountType = 'percent' | 'fixed';
@@ -419,6 +445,7 @@ export interface AdminUserRecord {
 export interface PriceBreakdown {
   basePrice: number;
   toysTotal: number;
+  accessoriesTotal?: number;
   subtotal: number;
   couponDiscount: number;
   pixDiscount: number;

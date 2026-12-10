@@ -4,12 +4,16 @@ import {
   Check,
   Download,
   Eye,
+  Gamepad2,
   LogOut,
+  Plus,
   RefreshCw,
   Search,
   Settings,
   ShoppingBag,
+  Sparkles,
   Tag,
+  Trash2,
   X,
 } from 'lucide-react';
 import { AdminSettingsCouponsSection } from './AdminSettingsCouponsSection';
@@ -21,6 +25,13 @@ import {
   sanitizeDownloadFilename,
 } from '../../lib/adminOrders';
 import { formatBRL, roundCurrency } from '../../lib/pricing';
+import {
+  catalogToAccessoriesConfig,
+  normalizeAccessoriesConfig,
+  normalizeAccessoryId,
+  normalizeAddonsConfig,
+  toyCatalogToAddonsConfig,
+} from '../../lib/storeCatalog';
 import {
   cancelAdminOrderViaServer,
   createSignedPetPhotoUrls,
@@ -34,8 +45,52 @@ import type {
   HiddenAdminOrder,
   HiddenAdminOrderStatus,
   HiddenAdminQuickSettings,
+  StoreAccessoryConfigItem,
+  StoreAddonConfigItem,
   StoreConfig,
 } from '../../types';
+
+interface AddonDraftRow {
+  id: string;
+  name: string;
+  description: string;
+  priceText: string;
+  active: boolean;
+  included?: boolean;
+  isBundle?: boolean;
+}
+
+interface AccessoryDraftRow {
+  clientKey: string;
+  id: string;
+  name: string;
+  priceText: string;
+  active: boolean;
+  isNone?: boolean;
+}
+
+function toAddonDraftRows(items: StoreAddonConfigItem[]): AddonDraftRow[] {
+  return normalizeAddonsConfig(items).map((item) => ({
+    id: item.id,
+    name: item.name,
+    description: item.description,
+    priceText: (item.included ? 0 : item.price).toFixed(2),
+    active: item.included ? true : item.active,
+    included: item.included,
+    isBundle: item.isBundle,
+  }));
+}
+
+function toAccessoryDraftRows(items: StoreAccessoryConfigItem[]): AccessoryDraftRow[] {
+  return normalizeAccessoriesConfig(items).map((item) => ({
+    clientKey: item.id,
+    id: item.id,
+    name: item.name,
+    priceText: (item.isNone ? 0 : item.price).toFixed(2),
+    active: item.isNone ? true : item.active,
+    isNone: item.isNone,
+  }));
+}
 
 interface HiddenAdminDashboardProps {
   session: Session;
@@ -120,6 +175,12 @@ export default function HiddenAdminDashboard({
   const [acceptingOrders, setAcceptingOrders] = useState<boolean>(
     storeConfig.acceptingOrders !== false
   );
+  const [addonRows, setAddonRows] = useState<AddonDraftRow[]>(() =>
+    toAddonDraftRows(toyCatalogToAddonsConfig(storeConfig.toys))
+  );
+  const [accessoryRows, setAccessoryRows] = useState<AccessoryDraftRow[]>(() =>
+    toAccessoryDraftRows(catalogToAccessoriesConfig(storeConfig.accessories))
+  );
   const [savingSettings, setSavingSettings] = useState(false);
   const [settingsFeedback, setSettingsFeedback] = useState<{
     type: 'ok' | 'error';
@@ -170,6 +231,12 @@ export default function HiddenAdminDashboard({
         setPriceTwoPets(String(settingsRes.data.priceTwoPets));
         setPixDiscountPercent(String(settingsRes.data.pixDiscountPercent ?? 5));
         setAcceptingOrders(settingsRes.data.acceptingOrders);
+        if (settingsRes.data.addonsConfig) {
+          setAddonRows(toAddonDraftRows(settingsRes.data.addonsConfig));
+        }
+        if (settingsRes.data.accessoriesConfig) {
+          setAccessoryRows(toAccessoryDraftRows(settingsRes.data.accessoriesConfig));
+        }
         onSyncStoreSettings(settingsRes.data);
       }
     } catch (err) {
@@ -377,6 +444,60 @@ export default function HiddenAdminDashboard({
     }
   };
 
+  const handleUpdateAddonRow = (
+    id: string,
+    patch: Partial<Pick<AddonDraftRow, 'name' | 'description' | 'priceText' | 'active'>>
+  ) => {
+    setAddonRows((prev) =>
+      prev.map((row) => {
+        if (row.id !== id) return row;
+        if (row.included || row.id === 'ball') {
+          return {
+            ...row,
+            name: patch.name !== undefined ? patch.name : row.name,
+            description: patch.description !== undefined ? patch.description : row.description,
+            priceText: '0.00',
+            active: true,
+          };
+        }
+        return { ...row, ...patch };
+      })
+    );
+  };
+
+  const handleUpdateAccessoryRow = (
+    clientKey: string,
+    patch: Partial<Pick<AccessoryDraftRow, 'name' | 'priceText' | 'active'>>
+  ) => {
+    setAccessoryRows((prev) =>
+      prev.map((row) => {
+        if (row.clientKey !== clientKey) return row;
+        if (row.isNone || row.id === 'nenhum') return row;
+        return { ...row, ...patch };
+      })
+    );
+  };
+
+  const handleAddAccessoryRow = () => {
+    const uniqueKey = `custom_${Date.now()}_${Math.floor(Math.random() * 1000)}`;
+    setAccessoryRows((prev) => [
+      ...prev,
+      {
+        clientKey: uniqueKey,
+        id: uniqueKey,
+        name: '',
+        priceText: '0.00',
+        active: true,
+      },
+    ]);
+  };
+
+  const handleRemoveAccessoryRow = (clientKey: string) => {
+    setAccessoryRows((prev) =>
+      prev.filter((row) => row.clientKey !== clientKey || row.isNone || row.id === 'nenhum')
+    );
+  };
+
   const handleSaveSettings = async (e: React.FormEvent) => {
     e.preventDefault();
     setSavingSettings(true);
@@ -392,11 +513,69 @@ export default function HiddenAdminDashboard({
       Math.min(90, Math.max(0, Number(pixDiscountPercent.replace(',', '.')) || 0))
     );
 
+    // Validate accessory names before saving
+    const emptyAccessory = accessoryRows.find(
+      (row) => !row.isNone && row.id !== 'nenhum' && row.name.trim().length === 0
+    );
+    if (emptyAccessory) {
+      setSavingSettings(false);
+      setSettingsFeedback({
+        type: 'error',
+        message: 'Preencha o nome de todos os acessórios adicionados (ou remova os campos vazios).',
+      });
+      return;
+    }
+
+    const sanitizedAddons = normalizeAddonsConfig(
+      addonRows.map((row) => ({
+        id: row.id,
+        name: row.name.trim() || row.id,
+        description: row.description.trim(),
+        price:
+          row.included || row.id === 'ball'
+            ? 0
+            : roundCurrency(Math.max(0, Number(row.priceText.replace(',', '.')) || 0)),
+        active: row.included || row.id === 'ball' ? true : row.active,
+        included: row.included,
+        isBundle: row.isBundle,
+      }))
+    );
+
+    const usedAccessoryIds = new Set<string>(['nenhum']);
+    const sanitizedAccessories = normalizeAccessoriesConfig(
+      accessoryRows.map((row) => {
+        if (row.isNone || row.id === 'nenhum') {
+          return { id: 'nenhum', name: 'Nenhum', price: 0, active: true, isNone: true };
+        }
+        const trimmedName = row.name.trim();
+        let nextId = row.id.startsWith('custom_')
+          ? normalizeAccessoryId(trimmedName)
+          : normalizeAccessoryId(row.id || trimmedName);
+        if (!nextId || nextId === 'nenhum' || usedAccessoryIds.has(nextId)) {
+          let suffix = 2;
+          const base = nextId && nextId !== 'nenhum' ? nextId : 'acessorio';
+          while (usedAccessoryIds.has(`${base}_${suffix}`)) {
+            suffix += 1;
+          }
+          nextId = `${base}_${suffix}`;
+        }
+        usedAccessoryIds.add(nextId);
+        return {
+          id: nextId,
+          name: trimmedName,
+          price: roundCurrency(Math.max(0, Number(row.priceText.replace(',', '.')) || 0)),
+          active: row.active,
+        };
+      })
+    );
+
     const payload: HiddenAdminQuickSettings = {
       priceOnePet: parsedOne,
       priceTwoPets: parsedTwo,
       pixDiscountPercent: parsedPixPct,
       acceptingOrders,
+      addonsConfig: sanitizedAddons,
+      accessoriesConfig: sanitizedAccessories,
     };
 
     try {
@@ -412,9 +591,12 @@ export default function HiddenAdminDashboard({
       setPriceOnePet(String(parsedOne));
       setPriceTwoPets(String(parsedTwo));
       setPixDiscountPercent(String(parsedPixPct));
+      setAddonRows(toAddonDraftRows(sanitizedAddons));
+      setAccessoryRows(toAccessoryDraftRows(sanitizedAccessories));
       setSettingsFeedback({
         type: 'ok',
-        message: 'Configurações salvas em store_settings (id = 1) e aplicadas na loja.',
+        message:
+          'Configurações gerais, brinquedos e acessórios salvos em store_settings (id = 1) e aplicados na loja.',
       });
     } catch (err) {
       setSettingsFeedback({
@@ -840,24 +1022,24 @@ export default function HiddenAdminDashboard({
           </section>
         )}
 
-        {/* TAB 2: CONFIGURAÇÕES (2 Seções: Loja + Cupons de Desconto) */}
+        {/* TAB 2: CONFIGURAÇÕES (Loja, Brinquedos, Acessórios + Cupons de Desconto) */}
         {activeTab === 'settings' && (
           <div className="space-y-6">
-            {/* A) Configurações Gerais da Loja (store_settings id = 1) */}
-            <section
-              aria-label="Configurações Gerais da Loja"
-              className="bg-white border border-[#E4E6EB] rounded-xl p-6"
-            >
-              <div className="mb-6">
-                <h2 className="font-display text-base font-semibold text-[#111318]">
-                  A) Configurações Gerais da Loja
-                </h2>
-                <p className="text-xs text-[#525866] mt-1">
-                  Defina os valores oficiais dos pacotes, o desconto no Pix e controle se a loja aceita novos pedidos.
-                </p>
-              </div>
+            <form onSubmit={handleSaveSettings} className="space-y-6">
+              {/* A) Configurações Gerais da Loja (store_settings id = 1) */}
+              <section
+                aria-label="Configurações Gerais da Loja"
+                className="bg-white border border-[#E4E6EB] rounded-xl p-6 space-y-5"
+              >
+                <div>
+                  <h2 className="font-display text-base font-semibold text-[#111318]">
+                    A) Configurações Gerais da Loja
+                  </h2>
+                  <p className="text-xs text-[#525866] mt-1">
+                    Defina os valores oficiais dos pacotes, o desconto no Pix e controle se a loja aceita novos pedidos.
+                  </p>
+                </div>
 
-              <form onSubmit={handleSaveSettings} className="space-y-5">
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                   <div>
                     <label
@@ -949,29 +1131,299 @@ export default function HiddenAdminDashboard({
                     />
                   </button>
                 </div>
+              </section>
 
-                {settingsFeedback && (
-                  <p
-                    className={`text-xs font-medium ${
-                      settingsFeedback.type === 'ok' ? 'text-[#16A34A]' : 'text-[#DC2626]'
-                    }`}
+              {/* Seção: Brinquedos e Extras Interativos (addons_config) */}
+              <section
+                aria-label="Brinquedos e Extras Interativos"
+                className="bg-white border border-[#E4E6EB] rounded-xl p-6 space-y-4"
+              >
+                <div className="flex items-start justify-between gap-4">
+                  <div>
+                    <h2 className="font-display text-base font-semibold text-[#111318] flex items-center gap-2">
+                      <Gamepad2 className="w-4 h-4 text-[#2563EB]" />
+                      Brinquedos e Extras Interativos
+                    </h2>
+                    <p className="text-xs text-[#525866] mt-1">
+                      Edite nome, descrição, preço (R$) e ativação de cada brinquedo exibido no checkout (etapa 04) e liberado no aplicativo Windows.
+                    </p>
+                  </div>
+                </div>
+
+                <div className="space-y-3">
+                  {addonRows.map((addon) => {
+                    const isIncluded = Boolean(addon.included || addon.id === 'ball');
+                    const isBundle = Boolean(addon.isBundle || addon.id === 'bundle');
+                    return (
+                      <div
+                        key={addon.id}
+                        className="p-4 rounded-xl border border-[#E4E6EB] bg-[#F8F9FA]/70 space-y-3"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex items-center gap-2">
+                            <span className="text-[11px] font-mono uppercase tracking-wider px-2 py-0.5 rounded bg-white border border-[#D0D5DD] text-[#525866]">
+                              {addon.id}
+                            </span>
+                            {isIncluded && (
+                              <span className="text-[11px] font-semibold px-2 py-0.5 rounded bg-[#ECFDF5] border border-[#A7F3D0] text-[#047857]">
+                                Incluso grátis
+                              </span>
+                            )}
+                            {isBundle && (
+                              <span className="text-[11px] font-semibold px-2 py-0.5 rounded bg-[#EFF6FF] border border-[#BFDBFE] text-[#1D4ED8]">
+                                Combo completo
+                              </span>
+                            )}
+                          </div>
+
+                          <div className="flex items-center gap-2.5">
+                            <span className="text-xs text-[#525866]">
+                              {addon.active ? 'Ativo' : 'Inativo'}
+                            </span>
+                            <button
+                              type="button"
+                              role="switch"
+                              aria-checked={addon.active}
+                              aria-label={`Ativar brinquedo ${addon.name}`}
+                              disabled={isIncluded}
+                              onClick={() =>
+                                handleUpdateAddonRow(addon.id, { active: !addon.active })
+                              }
+                              className={`relative inline-flex h-6 w-11 shrink-0 rounded-full border-2 border-transparent transition-colors ${
+                                addon.active ? 'bg-[#16A34A]' : 'bg-[#D0D5DD]'
+                              } ${isIncluded ? 'opacity-60 cursor-not-allowed' : 'cursor-pointer'}`}
+                            >
+                              <span
+                                className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow transition ${
+                                  addon.active ? 'translate-x-5' : 'translate-x-0'
+                                }`}
+                              />
+                            </button>
+                          </div>
+                        </div>
+
+                        <div className="grid grid-cols-1 md:grid-cols-12 gap-3">
+                          <div className="md:col-span-4">
+                            <label
+                              htmlFor={`addon-name-${addon.id}`}
+                              className="block text-[11px] font-medium text-[#525866] mb-1"
+                            >
+                              Nome
+                            </label>
+                            <input
+                              id={`addon-name-${addon.id}`}
+                              type="text"
+                              maxLength={80}
+                              required
+                              value={addon.name}
+                              onChange={(e) =>
+                                handleUpdateAddonRow(addon.id, { name: e.target.value })
+                              }
+                              className="w-full px-3 py-2 text-xs bg-white border border-[#D0D5DD] rounded-lg focus:outline-none focus:border-[#2563EB]"
+                            />
+                          </div>
+
+                          <div className="md:col-span-6">
+                            <label
+                              htmlFor={`addon-desc-${addon.id}`}
+                              className="block text-[11px] font-medium text-[#525866] mb-1"
+                            >
+                              Descrição
+                            </label>
+                            <input
+                              id={`addon-desc-${addon.id}`}
+                              type="text"
+                              maxLength={240}
+                              value={addon.description}
+                              onChange={(e) =>
+                                handleUpdateAddonRow(addon.id, { description: e.target.value })
+                              }
+                              className="w-full px-3 py-2 text-xs bg-white border border-[#D0D5DD] rounded-lg focus:outline-none focus:border-[#2563EB]"
+                            />
+                          </div>
+
+                          <div className="md:col-span-2">
+                            <label
+                              htmlFor={`addon-price-${addon.id}`}
+                              className="block text-[11px] font-medium text-[#525866] mb-1"
+                            >
+                              Preço (R$)
+                            </label>
+                            <input
+                              id={`addon-price-${addon.id}`}
+                              type="number"
+                              step="0.01"
+                              min="0"
+                              max="100000"
+                              disabled={isIncluded}
+                              value={isIncluded ? '0.00' : addon.priceText}
+                              onChange={(e) =>
+                                handleUpdateAddonRow(addon.id, { priceText: e.target.value })
+                              }
+                              className="w-full px-3 py-2 text-xs font-mono tabular-nums bg-white border border-[#D0D5DD] rounded-lg focus:outline-none focus:border-[#2563EB] disabled:bg-[#F3F4F6] disabled:text-[#667085]"
+                            />
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </section>
+
+              {/* Seção: Acessórios Opcionais (accessories_config) */}
+              <section
+                aria-label="Acessórios Opcionais"
+                className="bg-white border border-[#E4E6EB] rounded-xl p-6 space-y-4"
+              >
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div>
+                    <h2 className="font-display text-base font-semibold text-[#111318] flex items-center gap-2">
+                      <Sparkles className="w-4 h-4 text-[#2563EB]" />
+                      Acessórios Opcionais
+                    </h2>
+                    <p className="text-xs text-[#525866] mt-1">
+                      Controle os acessórios oferecidos na etapa 02. O valor padrão é R$ 0,00 (grátis), mas você pode definir um valor extra opcional por acessório.
+                    </p>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={handleAddAccessoryRow}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-[#111318] bg-[#F8F9FA] hover:bg-[#EFF6FF] hover:text-[#1D4ED8] border border-[#D0D5DD] rounded-lg transition-colors"
                   >
-                    {settingsFeedback.message}
-                  </p>
-                )}
+                    <Plus className="w-3.5 h-3.5" />
+                    Adicionar novo acessório
+                  </button>
+                </div>
 
-                <div className="pt-1">
+                <div className="space-y-2.5">
+                  {accessoryRows.map((acc) => {
+                    const isNone = Boolean(acc.isNone || acc.id === 'nenhum');
+                    return (
+                      <div
+                        key={acc.clientKey}
+                        className="p-3.5 rounded-xl border border-[#E4E6EB] bg-[#F8F9FA]/70 grid grid-cols-1 sm:grid-cols-12 gap-3 items-end"
+                      >
+                        <div className="sm:col-span-6">
+                          <label
+                            htmlFor={`acc-name-${acc.clientKey}`}
+                            className="block text-[11px] font-medium text-[#525866] mb-1"
+                          >
+                            Nome do acessório
+                          </label>
+                          <input
+                            id={`acc-name-${acc.clientKey}`}
+                            type="text"
+                            maxLength={60}
+                            required
+                            disabled={isNone}
+                            placeholder="Ex.: Gravatinha borboleta"
+                            value={acc.name}
+                            onChange={(e) =>
+                              handleUpdateAccessoryRow(acc.clientKey, { name: e.target.value })
+                            }
+                            className="w-full px-3 py-2 text-xs bg-white border border-[#D0D5DD] rounded-lg focus:outline-none focus:border-[#2563EB] disabled:bg-[#F3F4F6] disabled:text-[#667085]"
+                          />
+                        </div>
+
+                        <div className="sm:col-span-3">
+                          <label
+                            htmlFor={`acc-price-${acc.clientKey}`}
+                            className="block text-[11px] font-medium text-[#525866] mb-1"
+                          >
+                            Preço extra (R$)
+                          </label>
+                          <input
+                            id={`acc-price-${acc.clientKey}`}
+                            type="number"
+                            step="0.01"
+                            min="0"
+                            max="100000"
+                            disabled={isNone}
+                            value={isNone ? '0.00' : acc.priceText}
+                            onChange={(e) =>
+                              handleUpdateAccessoryRow(acc.clientKey, {
+                                priceText: e.target.value,
+                              })
+                            }
+                            className="w-full px-3 py-2 text-xs font-mono tabular-nums bg-white border border-[#D0D5DD] rounded-lg focus:outline-none focus:border-[#2563EB] disabled:bg-[#F3F4F6] disabled:text-[#667085]"
+                          />
+                        </div>
+
+                        <div className="sm:col-span-3 flex items-center justify-between sm:justify-end gap-3 pb-1">
+                          {isNone ? (
+                            <span className="text-[11px] font-medium px-2 py-1 rounded bg-[#ECFDF5] border border-[#A7F3D0] text-[#047857]">
+                              Padrão (sempre ativo)
+                            </span>
+                          ) : (
+                            <>
+                              <div className="flex items-center gap-2">
+                                <span className="text-xs text-[#525866]">
+                                  {acc.active ? 'Ativo' : 'Inativo'}
+                                </span>
+                                <button
+                                  type="button"
+                                  role="switch"
+                                  aria-checked={acc.active}
+                                  aria-label={`Ativar acessório ${acc.name || acc.id}`}
+                                  onClick={() =>
+                                    handleUpdateAccessoryRow(acc.clientKey, {
+                                      active: !acc.active,
+                                    })
+                                  }
+                                  className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors ${
+                                    acc.active ? 'bg-[#16A34A]' : 'bg-[#D0D5DD]'
+                                  }`}
+                                >
+                                  <span
+                                    className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow transition ${
+                                      acc.active ? 'translate-x-5' : 'translate-x-0'
+                                    }`}
+                                  />
+                                </button>
+                              </div>
+
+                              <button
+                                type="button"
+                                onClick={() => handleRemoveAccessoryRow(acc.clientKey)}
+                                aria-label={`Remover acessório ${acc.name || acc.id}`}
+                                className="p-1.5 text-[#667085] hover:text-[#DC2626] hover:bg-[#FEF2F2] rounded-lg transition-colors"
+                              >
+                                <Trash2 className="w-4 h-4" />
+                              </button>
+                            </>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                {/* Unified Save Action Bar for store_settings (id = 1) */}
+                <div className="pt-3 border-t border-[#E4E6EB] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="min-h-[20px]">
+                    {settingsFeedback && (
+                      <p
+                        className={`text-xs font-medium ${
+                          settingsFeedback.type === 'ok' ? 'text-[#16A34A]' : 'text-[#DC2626]'
+                        }`}
+                      >
+                        {settingsFeedback.message}
+                      </p>
+                    )}
+                  </div>
+
                   <button
                     type="submit"
                     disabled={savingSettings || loading}
-                    className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-semibold text-white bg-[#2563EB] hover:bg-[#1D4ED8] disabled:opacity-60 rounded-lg transition-colors"
+                    className="inline-flex items-center justify-center gap-2 px-5 py-2.5 text-sm font-semibold text-white bg-[#2563EB] hover:bg-[#1D4ED8] disabled:opacity-60 rounded-lg transition-colors shrink-0"
                   >
                     <Check className="w-4 h-4" />
                     {savingSettings ? 'Salvando...' : 'Salvar configurações'}
                   </button>
                 </div>
-              </form>
-            </section>
+              </section>
+            </form>
 
             {/* B) Gerenciador de Códigos de Desconto (discount_coupons) */}
             <AdminSettingsCouponsSection />

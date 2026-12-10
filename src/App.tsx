@@ -49,6 +49,10 @@ import {
   getSupabaseSessionAccessToken,
   uploadPetPhotosToSupabase,
 } from './lib/supabaseAdminService';
+import {
+  accessoriesConfigToCatalog,
+  addonsConfigToToyCatalog,
+} from './lib/storeCatalog';
 import type {
   AnimalTypeId,
   CustomActionDef,
@@ -86,6 +90,9 @@ interface PaymentStatusApiResponse {
     customerName?: string;
     customerEmail?: string;
     planType?: string;
+    selectedAddons?: string[];
+    selectedAccessory?: string;
+    addonsTotal?: number;
     petName?: string;
     petSpecies?: string;
     petSize?: string;
@@ -216,6 +223,14 @@ function buildOrderFromStatusResponse(
   const totalPrice = Number(data.totalPrice ?? 0);
   const paymentStatus = normalizeClientPaymentStatus(data.paymentStatus);
   const shortCode = orderId.slice(-6).toUpperCase();
+  const restoredAddons =
+    Array.isArray(summary.selectedAddons) && summary.selectedAddons.length > 0
+      ? summary.selectedAddons
+      : ['ball'];
+  const restoredAccessory =
+    typeof summary.selectedAccessory === 'string' && summary.selectedAccessory.trim()
+      ? summary.selectedAccessory.trim()
+      : 'Nenhum';
 
   return {
     id: orderId,
@@ -226,7 +241,10 @@ function buildOrderFromStatusResponse(
     customerEmail: summary.customerEmail || '',
     packageType: isDuo ? 'duo' : 'individual',
     pets: normalizedPets,
-    toys: [],
+    toys: restoredAddons,
+    selectedAddons: restoredAddons,
+    selectedAccessory: restoredAccessory,
+    addonsTotal: Number(summary.addonsTotal ?? 0),
     paymentMethod:
       data.paymentMethod === 'coupon_free'
         ? 'coupon_free'
@@ -326,6 +344,12 @@ function PixelPetApp() {
               pixDiscountPercent:
                 supaRes.data.pixDiscountPercent ?? cfg.pricing.pixDiscountPercent,
             },
+            toys: supaRes.data.addonsConfig
+              ? addonsConfigToToyCatalog(supaRes.data.addonsConfig)
+              : cfg.toys,
+            accessories: supaRes.data.accessoriesConfig
+              ? accessoriesConfigToCatalog(supaRes.data.accessoriesConfig)
+              : cfg.accessories,
           });
         } else {
           setStoreConfig(cfg);
@@ -368,6 +392,12 @@ function PixelPetApp() {
         pixDiscountPercent:
           settings.pixDiscountPercent ?? prev.pricing.pixDiscountPercent,
       },
+      ...(settings.addonsConfig
+        ? { toys: addonsConfigToToyCatalog(settings.addonsConfig) }
+        : {}),
+      ...(settings.accessoriesConfig
+        ? { accessories: accessoriesConfigToCatalog(settings.accessoriesConfig) }
+        : {}),
     }));
   }, []);
 
@@ -534,6 +564,7 @@ function PixelPetApp() {
             ...orderAuthPayload,
             sheet: params.sheet,
             pet: params.pet,
+            selectedAccessory: order.selectedAccessory || 'Nenhum',
             characterSheet: params.characterSheet,
             palette: params.palette,
             visualTraits: params.visualTraits,
@@ -922,7 +953,9 @@ function PixelPetApp() {
               ...orderAuthPayload,
               packageType: order.packageType,
               pets: resolvedPets,
-              toys: order.toys,
+              toys: order.selectedAddons || order.toys,
+              selectedAddons: order.selectedAddons || order.toys,
+              selectedAccessory: order.selectedAccessory || 'Nenhum',
               photos: effectivePhotos,
             },
             fallbackError: 'Falha na análise das fotos pela IA.',
@@ -1297,6 +1330,9 @@ function PixelPetApp() {
           customerWhatsapp: submission.customerWhatsapp,
           packageType: submission.packageType,
           pets: submission.pets,
+          toys: submission.selectedAddons,
+          selectedAddons: submission.selectedAddons,
+          selectedAccessory: submission.selectedAccessory,
           photoPaths: uploadRes.photoPaths,
           paymentMethod: submission.paymentMethod,
           ...(submission.couponCode ? { couponCode: submission.couponCode } : {}),
@@ -1306,6 +1342,11 @@ function PixelPetApp() {
       const createBody = await parseApiJsonResponse<{
         orderId?: string;
         accessToken?: string;
+        basePrice?: number;
+        addonsTotal?: number;
+        accessoryPrice?: number;
+        selectedAddons?: string[];
+        selectedAccessory?: string;
         subtotalPrice?: number;
         couponCode?: string | null;
         couponDiscount?: number;
@@ -1338,13 +1379,21 @@ function PixelPetApp() {
         createBody.totalPrice ??
           calculateOrderPricing({
             packageType: submission.packageType,
-            selectedToyIds: [],
+            selectedToyIds: submission.selectedAddons,
             paymentMethod: submission.paymentMethod,
             coupon: null,
             config: storeConfig,
-          }).basePrice
+          }).total
       );
       const authoritativeSubtotal = Number(createBody.subtotalPrice ?? authoritativeTotal);
+      const authoritativeAddons =
+        Array.isArray(createBody.selectedAddons) && createBody.selectedAddons.length > 0
+          ? createBody.selectedAddons
+          : submission.selectedAddons;
+      const authoritativeAccessory =
+        typeof createBody.selectedAccessory === 'string' && createBody.selectedAccessory.trim()
+          ? createBody.selectedAccessory.trim()
+          : submission.selectedAccessory;
       const isCloud = Boolean(user && user.emailVerified);
       const paidAtIso = isFreeApprovedOrder
         ? createBody.paidAt || new Date().toISOString()
@@ -1359,7 +1408,11 @@ function PixelPetApp() {
         customerEmail: submission.customerEmail,
         packageType: submission.packageType,
         pets: submission.pets,
-        toys: submission.toys,
+        toys: authoritativeAddons,
+        selectedAddons: authoritativeAddons,
+        selectedAccessory: authoritativeAccessory,
+        addonsTotal: Number(createBody.addonsTotal ?? 0),
+        accessoryPrice: Number(createBody.accessoryPrice ?? 0),
         paymentMethod: isFreeApprovedOrder ? 'coupon_free' : submission.paymentMethod,
         paymentStatus: isFreeApprovedOrder ? 'approved' : 'pending',
         paymentId: createBody.pix?.paymentId,

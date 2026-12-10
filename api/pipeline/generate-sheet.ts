@@ -101,6 +101,7 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
       accessToken,
       sheet,
       pet,
+      selectedAccessory,
       characterSheet,
       palette,
       speciesProfile,
@@ -116,6 +117,7 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
       accessToken?: string;
       sheet?: SpriteSheetKind;
       pet?: BackendPetInput;
+      selectedAccessory?: string;
       characterSheet?: string;
       palette?: Partial<PetPalette>;
       speciesProfile?: Partial<SpeciesProfile>;
@@ -208,6 +210,15 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
       previewAnchorBase64.length > 32 &&
       previewAnchorBase64.length < 5_000_000;
 
+    const effectiveSelectedAccessory =
+      typeof selectedAccessory === 'string' && selectedAccessory.trim()
+        ? selectedAccessory.trim()
+        : typeof pet.selectedAccessory === 'string' && pet.selectedAccessory.trim()
+          ? pet.selectedAccessory.trim()
+          : typeof auth.order?.selected_accessory === 'string' && auth.order.selected_accessory.trim()
+            ? auth.order.selected_accessory.trim()
+            : undefined;
+
     const promptText =
       sheet === 'primary'
         ? buildPrimarySheetPrompt({
@@ -217,6 +228,7 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
             visualTraits: safeVisualTraits,
             speciesProfile: safeSpeciesProfile,
             hasPreviewAnchor: hasValidPreviewAnchor,
+            selectedAccessory: effectiveSelectedAccessory,
           })
         : buildAnchoredSheetPrompt({
             pet,
@@ -225,6 +237,7 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
             grid,
             visualTraits: safeVisualTraits,
             speciesProfile: safeSpeciesProfile,
+            selectedAccessory: effectiveSelectedAccessory,
           });
 
     const parts: Array<

@@ -8,6 +8,7 @@ import {
 } from './adminOrders';
 import { extractApiErrorMessage } from './httpResponse';
 import { normalizeCouponCode, roundCurrency } from './pricing';
+import { normalizeAccessoriesConfig, normalizeAddonsConfig } from './storeCatalog';
 import type {
   HiddenAdminOrder,
   HiddenAdminOrderStatus,
@@ -109,6 +110,8 @@ export async function fetchPublicStoreSettingsFromSupabase(): Promise<
         priceTwoPets: roundCurrency(Number(row.price_two_pets) || 0),
         pixDiscountPercent,
         acceptingOrders: row.accepting_orders !== false,
+        addonsConfig: normalizeAddonsConfig(row.addons_config),
+        accessoriesConfig: normalizeAccessoriesConfig(row.accessories_config),
       },
     };
   } catch (err) {
@@ -430,6 +433,8 @@ export async function fetchAdminSettingsFromSupabase(): Promise<
       priceTwoPets: roundCurrency(Number(row.price_two_pets) || 0),
       pixDiscountPercent,
       acceptingOrders: row.accepting_orders !== false,
+      addonsConfig: normalizeAddonsConfig(row.addons_config),
+      accessoriesConfig: normalizeAccessoriesConfig(row.accessories_config),
     },
   };
 }
@@ -444,12 +449,19 @@ export async function saveAdminSettingsToSupabase(
     Math.min(90, Math.max(0, Number(settings.pixDiscountPercent ?? 5) || 0))
   );
 
-  const payload = {
+  const payload: Record<string, unknown> = {
     price_one_pet: roundCurrency(Math.max(0, Math.min(100000, Number(settings.priceOnePet) || 0))),
     price_two_pets: roundCurrency(Math.max(0, Math.min(100000, Number(settings.priceTwoPets) || 0))),
     pix_discount_percent: pixPct,
     accepting_orders: Boolean(settings.acceptingOrders),
   };
+
+  if (settings.addonsConfig) {
+    payload.addons_config = normalizeAddonsConfig(settings.addonsConfig);
+  }
+  if (settings.accessoriesConfig) {
+    payload.accessories_config = normalizeAccessoriesConfig(settings.accessoriesConfig);
+  }
 
   const { error } = await supabase
     .from('store_settings')

@@ -318,7 +318,29 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
     }
 
     const normalizedPets = resolveBackendOrderPetsForDuo(order.packageType, order.pets);
-    const normalizedOrder: BackendOrderInput = { ...order, pets: normalizedPets };
+    const authoritativeAddons =
+      !auth.isAdmin && auth.order
+        ? Array.isArray(auth.order.selected_addons) && auth.order.selected_addons.length > 0
+          ? auth.order.selected_addons
+          : ['ball']
+        : order.selected_addons ?? order.selectedAddons ?? order.toys ?? ['ball'];
+    const authoritativeAccessory =
+      !auth.isAdmin && auth.order && typeof auth.order.selected_accessory === 'string'
+        ? auth.order.selected_accessory
+        : order.selected_accessory ?? order.selectedAccessory;
+    const normalizedOrder: BackendOrderInput = {
+      ...order,
+      pets: normalizedPets,
+      toys: authoritativeAddons,
+      selectedAddons: authoritativeAddons,
+      selected_addons: authoritativeAddons,
+      ...(authoritativeAccessory
+        ? {
+            selectedAccessory: authoritativeAccessory,
+            selected_accessory: authoritativeAccessory,
+          }
+        : {}),
+    };
 
     const zipBuffer = await buildOrderZipBuffer(normalizedOrder);
     if (auth.order?.id) {
