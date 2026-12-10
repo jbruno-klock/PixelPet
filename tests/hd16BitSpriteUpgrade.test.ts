@@ -46,7 +46,11 @@ import {
   getTertiarySheetGrid,
   isWingedSpecies,
   NEUTRAL_ANCHOR_HEX,
+  QUADRUPED_ANCHOR_STYLE_ONLY_RULE,
+  QUADRUPED_ANTI_POSE_BLEED_RULE,
+  QUADRUPED_GALLOP_ANTI_SUPERMAN_RULE,
   QUADRUPED_HIND_LEG_PROHIBITION,
+  QUADRUPED_STANDING_WALK_RULE,
   STRICT_DIRECTION_LOCK_RULE,
   WINGED_SPECIES_MANDATORY_RULE,
 } from '../api/_lib/spritePrompts.js';
@@ -502,12 +506,12 @@ test('Surgical Prompt Rules 1 & 2: STRICT DIRECTION LOCK at top of Sheet 1 & 2, 
   assert.ok(lockIdx1 > 0 && lockIdx1 < 350, `STRICT_DIRECTION_LOCK_RULE must appear near top of Sheet 1 (idx=${lockIdx1})`);
   assert.ok(lockIdx2 > 0 && lockIdx2 < 450, `STRICT_DIRECTION_LOCK_RULE must appear near top of Sheet 2 (idx=${lockIdx2})`);
 
-  // Exaggerated 4-paw walk biomechanics & hind-leg prohibition in Sheet 1
-  assert.ok(catP1.includes('WIDE OPEN SCISSOR A'));
-  assert.ok(catP1.includes('CROSSED PASSING A'));
-  assert.ok(catP1.includes('WIDE OPEN SCISSOR B — mirror leg roles'));
-  assert.ok(catP1.includes('CROSSED PASSING B'));
-  assert.ok(catP1.includes('Clear empty gap visible between front and hind legs'));
+  // Exaggerated 4-paw standing horizontal walk biomechanics & hind-leg prohibition in Sheet 1
+  assert.ok(catP1.includes('FULL STANDING wide stride A'));
+  assert.ok(catP1.includes('FULL STANDING passing A'));
+  assert.ok(catP1.includes('FULL STANDING wide stride B'));
+  assert.ok(catP1.includes('FULL STANDING passing B'));
+  assert.ok(catP1.includes('Clear empty background gap (daylight) under belly'));
   assert.ok(catP1.includes(QUADRUPED_HIND_LEG_PROHIBITION));
 
   // Every walk1..4 and run1..4 pose must specify STRICT 90-DEGREE SIDE PROFILE FACING RIGHT
@@ -611,3 +615,157 @@ test('Surgical Prompt Rule 3: Multimodal analysis speciesScale covers all 4 size
   assert.equal(TARGET_FRAME_WIDTH, 268);
   assert.equal(TARGET_FRAME_HEIGHT, 198);
 });
+
+test('Surgical Quadruped Rules 1-5: anti-pose bleed, standing horizontal walk1..4, 4-silhouette gallop (zero Superman), anti-seated Sheet 2/3 anchoring, fixed sleep/crouch/action poses, and untouched flyers', () => {
+  const quadrupedCases = [
+    { name: 'Mimi', animalType: 'gato' as const, customAnimalLabel: 'Gato Siamês' },
+    { name: 'Thor', animalType: 'cachorro' as const, customAnimalLabel: 'Cachorro SRD' },
+    { name: 'Pipoca', animalType: 'coelho' as const, customAnimalLabel: 'Coelho' },
+    { name: 'Capi', animalType: 'outro' as const, customAnimalLabel: 'Capivara' },
+  ];
+
+  for (const tc of quadrupedCases) {
+    const profile = buildDefaultSpeciesProfile(tc.animalType, tc.customAnimalLabel);
+    assert.ok(
+      profile.locomotionType === 'quadruped' || profile.locomotionType === 'hopper',
+      `${tc.customAnimalLabel} should resolve to quadruped or hopper`
+    );
+
+    const pet = {
+      name: tc.name,
+      animalType: tc.animalType,
+      customAnimalLabel: tc.customAnimalLabel,
+      personality: 'brabo' as const,
+      accessories: [],
+    };
+    const palette = DEFAULT_PALETTES[tc.animalType] || DEFAULT_PALETTES.gato;
+
+    const p1 = buildPrimarySheetPrompt({ pet, characterSheet: tc.customAnimalLabel, palette, speciesProfile: profile });
+    const p2NoStand = buildAnchoredSheetPrompt({
+      pet,
+      characterSheet: tc.customAnimalLabel,
+      palette,
+      grid: getSecondarySheetGrid('brabo', profile),
+      speciesProfile: profile,
+      hasStandingAnchor: false,
+    });
+    const p2WithStand = buildAnchoredSheetPrompt({
+      pet,
+      characterSheet: tc.customAnimalLabel,
+      palette,
+      grid: getSecondarySheetGrid('brabo', profile),
+      speciesProfile: profile,
+      hasStandingAnchor: true,
+    });
+    const p3WithStand = buildAnchoredSheetPrompt({
+      pet,
+      characterSheet: tc.customAnimalLabel,
+      palette,
+      grid: getTertiarySheetGrid('brabo', [], profile),
+      speciesProfile: profile,
+      hasStandingAnchor: true,
+    });
+
+    // Rule 1: Anti-pose bleed at top of ALL 3 sheets receiving client photo
+    assert.ok(p1.includes(QUADRUPED_ANTI_POSE_BLEED_RULE), `${tc.customAnimalLabel} Sheet 1 missing QUADRUPED_ANTI_POSE_BLEED_RULE`);
+    assert.ok(p2WithStand.includes(QUADRUPED_ANTI_POSE_BLEED_RULE), `${tc.customAnimalLabel} Sheet 2 missing QUADRUPED_ANTI_POSE_BLEED_RULE`);
+    assert.ok(p3WithStand.includes(QUADRUPED_ANTI_POSE_BLEED_RULE), `${tc.customAnimalLabel} Sheet 3 missing QUADRUPED_ANTI_POSE_BLEED_RULE`);
+    assert.ok(p1.indexOf(QUADRUPED_ANTI_POSE_BLEED_RULE) < 950, `${tc.customAnimalLabel} Sheet 1 anti-pose bleed must appear near top`);
+    assert.ok(p2WithStand.indexOf(QUADRUPED_ANTI_POSE_BLEED_RULE) < 1050, `${tc.customAnimalLabel} Sheet 2 anti-pose bleed must appear near top`);
+    assert.ok(p3WithStand.indexOf(QUADRUPED_ANTI_POSE_BLEED_RULE) < 1050, `${tc.customAnimalLabel} Sheet 3 anti-pose bleed must appear near top`);
+
+    // Rule 2: Standing horizontal walk1..4 with clear daylight gap under belly
+    assert.ok(p1.includes(QUADRUPED_STANDING_WALK_RULE), `${tc.customAnimalLabel} Sheet 1 missing QUADRUPED_STANDING_WALK_RULE`);
+    const walks = getPrimarySheetGrid(profile).poses.filter((p) => p.name.startsWith('walk'));
+    assert.equal(walks.length, 4);
+    for (const w of walks) {
+      assert.ok(w.promptHint.includes('wider than tall, NEVER sitting'), `${w.name} must require standing horizontal profile`);
+      assert.ok(w.promptHint.includes('gap') && w.promptHint.includes('belly'), `${w.name} must require clear gap under belly`);
+    }
+
+    // Rule 3: 4 distinct gallop silhouettes + anti-Superman + low side-profile sprint
+    assert.ok(p2WithStand.includes(QUADRUPED_GALLOP_ANTI_SUPERMAN_RULE), `${tc.customAnimalLabel} Sheet 2 missing QUADRUPED_GALLOP_ANTI_SUPERMAN_RULE`);
+    const secPoses = getSecondarySheetGrid('brabo', profile).poses;
+    const byName = new Map(secPoses.map((p) => [p.name, p.promptHint]));
+    assert.ok(byName.get('run1')?.includes('REAR PUSH-OFF') && byName.get('run1')?.includes('Distinct silhouette #1'));
+    assert.ok(byName.get('run2')?.includes('ELEVATED STRIDE EXTENSION') && byName.get('run2')?.includes('Distinct silhouette #2'));
+    assert.ok(byName.get('run3')?.includes('FRONT LANDING / CATCH') && byName.get('run3')?.includes('Distinct silhouette #3'));
+    assert.ok(byName.get('run4')?.includes('COILED / GATHERED SPRING') && byName.get('run4')?.includes('Distinct silhouette #4'));
+    assert.ok(
+      byName.get('sprint')?.includes('NEVER standing upright on two hind legs looking up'),
+      `${tc.customAnimalLabel} sprint must forbid upright 2-legged pose`
+    );
+
+    // Rule 4: Anti-seated Sheet 1 -> Sheet 2/3 anchoring + optional standing walk1 reference
+    assert.ok(p2NoStand.includes(QUADRUPED_ANCHOR_STYLE_ONLY_RULE), `${tc.customAnimalLabel} Sheet 2 missing QUADRUPED_ANCHOR_STYLE_ONLY_RULE`);
+    assert.ok(p3WithStand.includes(QUADRUPED_ANCHOR_STYLE_ONLY_RULE), `${tc.customAnimalLabel} Sheet 3 missing QUADRUPED_ANCHOR_STYLE_ONLY_RULE`);
+    assert.ok(!p2NoStand.includes('STANDING FOUR-LEGGED REFERENCE (walk1)'), 'Should omit walk1 anchor text when hasStandingAnchor=false');
+    assert.ok(p2WithStand.includes('STANDING FOUR-LEGGED REFERENCE (walk1)'), 'Should include walk1 anchor text when hasStandingAnchor=true');
+    assert.ok(p3WithStand.includes('STANDING FOUR-LEGGED REFERENCE (walk1)'), 'Should include walk1 anchor text in Sheet 3 when hasStandingAnchor=true');
+
+    // Rule 5: Fixed swapped/cloned poses — sleep1/sleep2, crouch, and all 4 personalities' Sheet 3 poses
+    assert.ok(
+      byName.get('sleep1')?.includes('COMPLETELY LYING DOWN / CURLED UP FLAT ON THE GROUND') &&
+        byName.get('sleep1')?.includes('NEVER sitting upright awake')
+    );
+    assert.ok(
+      byName.get('sleep2')?.includes('SAME COMPLETELY LYING DOWN / CURLED UP SLEEPING POSE') &&
+        byName.get('sleep2')?.includes('NEVER sitting upright')
+    );
+    assert.ok(
+      byName.get('crouch')?.includes('EYES WIDE OPEN') &&
+        byName.get('crouch')?.includes('NEVER sleeping, NEVER eyes closed')
+    );
+
+    for (const pers of ['brabo', 'eletrico', 'dorminhoco', 'carinhoso'] as const) {
+      const tPoses = getTertiarySheetGrid(pers, [], profile).poses;
+      for (const actionName of ['hiss', 'bite', 'scratch_prep', 'scratch', 'flip', 'spin_jump']) {
+        const pose = tPoses.find((p) => p.name === actionName);
+        assert.ok(pose, `${tc.customAnimalLabel} (${pers}) missing ${actionName}`);
+        assert.ok(
+          pose.promptHint.includes('NEVER') && pose.promptHint.includes('DYNAMIC'),
+          `${tc.customAnimalLabel} (${pers}) ${actionName} must be explicitly dynamic and forbid idle1 sitting clones`
+        );
+      }
+    }
+  }
+
+  // Verify pipelineGenerateSheet.ts and App.tsx wire optional standingAnchorBase64 ONLY for quadruped/hopper Sheets 2 & 3
+  const genSheetSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'api/_lib/handlers/pipelineGenerateSheet.ts'),
+    'utf8'
+  );
+  assert.ok(genSheetSrc.includes('standingAnchorBase64'), 'pipelineGenerateSheet must accept optional standingAnchorBase64');
+  assert.ok(genSheetSrc.includes('hasStandingAnchor'), 'pipelineGenerateSheet must forward hasStandingAnchor to buildAnchoredSheetPrompt');
+
+  const appSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/App.tsx'), 'utf8');
+  assert.ok(appSrc.includes('standingAnchorBase64'), 'App.tsx orchestrator must forward cropped walk1 as standingAnchorBase64 for quadruped/hopper Sheets 2 & 3');
+
+  // Strict preservation: Flyer (Abelha, Joaninha, Borboleta, Calopsita) MUST NOT receive quadruped rules
+  for (const [animalType, customLabel] of [
+    ['outro', 'Abelha'],
+    ['outro', 'Joaninha'],
+    ['outro', 'Borboleta'],
+    ['passaro', 'Calopsita'],
+  ] as const) {
+    const flyerProfile = buildDefaultSpeciesProfile(animalType, customLabel);
+    const flyerPet = { name: customLabel, animalType, customAnimalLabel: customLabel, personality: 'eletrico' as const, accessories: [] };
+    const f1 = buildPrimarySheetPrompt({ pet: flyerPet, characterSheet: customLabel, palette: DEFAULT_PALETTES.passaro, speciesProfile: flyerProfile });
+    const f2 = buildAnchoredSheetPrompt({
+      pet: flyerPet,
+      characterSheet: customLabel,
+      palette: DEFAULT_PALETTES.passaro,
+      grid: getSecondarySheetGrid('eletrico', flyerProfile),
+      speciesProfile: flyerProfile,
+      hasStandingAnchor: true,
+    });
+    assert.ok(!f1.includes(QUADRUPED_ANTI_POSE_BLEED_RULE), `Flyer ${customLabel} Sheet 1 must NOT get quadruped anti-pose bleed rule`);
+    assert.ok(!f1.includes(QUADRUPED_STANDING_WALK_RULE), `Flyer ${customLabel} Sheet 1 must NOT get quadruped standing walk rule`);
+    assert.ok(!f2.includes(QUADRUPED_GALLOP_ANTI_SUPERMAN_RULE), `Flyer ${customLabel} Sheet 2 must NOT get quadruped gallop rule`);
+    assert.ok(!f2.includes(QUADRUPED_ANCHOR_STYLE_ONLY_RULE), `Flyer ${customLabel} Sheet 2 must NOT get quadruped anchor rule`);
+    assert.ok(!f2.includes('STANDING FOUR-LEGGED REFERENCE (walk1)'), `Flyer ${customLabel} Sheet 2 must NOT reference four-legged walk1`);
+    assert.ok(f1.includes(FLYER_DIRECTION_LOCK_RULE), `Flyer ${customLabel} Sheet 1 must preserve FLYER_DIRECTION_LOCK_RULE`);
+    assert.ok(f2.includes(FLYER_DIRECTION_LOCK_RULE), `Flyer ${customLabel} Sheet 2 must preserve FLYER_DIRECTION_LOCK_RULE`);
+  }
+});
+

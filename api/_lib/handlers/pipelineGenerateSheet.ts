@@ -109,6 +109,8 @@ export default async function pipelineGenerateSheetHandler(req: ApiRequest, res:
       photos,
       anchorSheetBase64,
       anchorSheetMimeType,
+      standingAnchorBase64,
+      standingAnchorMimeType,
       previewAnchorBase64,
       previewAnchorMimeType,
     } = parsedBody as {
@@ -125,6 +127,8 @@ export default async function pipelineGenerateSheetHandler(req: ApiRequest, res:
       photos?: Array<{ mimeType: string; base64: string }>;
       anchorSheetBase64?: string;
       anchorSheetMimeType?: string;
+      standingAnchorBase64?: string;
+      standingAnchorMimeType?: string;
       previewAnchorBase64?: string;
       previewAnchorMimeType?: string;
     };
@@ -218,6 +222,14 @@ export default async function pipelineGenerateSheetHandler(req: ApiRequest, res:
             ? auth.order.selected_accessory.trim()
             : undefined;
 
+    const hasValidStandingAnchor =
+      isAnchoredSheet &&
+      (safeSpeciesProfile.locomotionType === 'quadruped' ||
+        safeSpeciesProfile.locomotionType === 'hopper') &&
+      typeof standingAnchorBase64 === 'string' &&
+      standingAnchorBase64.length > 32 &&
+      standingAnchorBase64.length < 5_000_000;
+
     const promptText =
       sheet === 'primary'
         ? buildPrimarySheetPrompt({
@@ -237,6 +249,7 @@ export default async function pipelineGenerateSheetHandler(req: ApiRequest, res:
             visualTraits: safeVisualTraits,
             speciesProfile: safeSpeciesProfile,
             selectedAccessory: effectiveSelectedAccessory,
+            hasStandingAnchor: hasValidStandingAnchor,
           });
 
     const parts: Array<
@@ -270,6 +283,21 @@ export default async function pipelineGenerateSheetHandler(req: ApiRequest, res:
         inlineData: {
           mimeType: sanitizedAnchor.mimeType,
           data: sanitizedAnchor.base64,
+        },
+      });
+    }
+
+    // For quadrupeds/hoppers, also attach standing walk1 sprite on neutral #E6E6E6 so Sheet 2/3 see all 4 extended legs
+    if (hasValidStandingAnchor && standingAnchorBase64) {
+      const safeStandingMime =
+        typeof standingAnchorMimeType === 'string' && ALLOWED_IMAGE_MIMES.has(standingAnchorMimeType)
+          ? standingAnchorMimeType
+          : 'image/png';
+      const sanitizedStanding = ensureNeutralAnchorJpeg(standingAnchorBase64, safeStandingMime);
+      parts.push({
+        inlineData: {
+          mimeType: sanitizedStanding.mimeType,
+          data: sanitizedStanding.base64,
         },
       });
     }

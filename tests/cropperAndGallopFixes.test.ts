@@ -358,10 +358,10 @@ test('Fix 2: Quadruped Sheet 2 prompt enforces grounded low gallop (3/4 grounded
   const runPoses = grid.poses.filter((p) => p.name.startsWith('run'));
   assert.equal(runPoses.length, 4);
 
-  assert.ok(runPoses[0].promptHint.includes('run1 (push-off)') && runPoses[0].promptHint.includes('hind legs pushing hard off the ground'));
-  assert.ok(runPoses[1].promptHint.includes('run2 (low stretch)') && runPoses[1].promptHint.includes('NOT floating high up, NOT standing still'));
-  assert.ok(runPoses[2].promptHint.includes('run3 (front catch)') && runPoses[2].promptHint.includes('front paws landing/planting on the ground'));
-  assert.ok(runPoses[3].promptHint.includes('run4 (gathered)') && runPoses[3].promptHint.includes('NEVER sitting upright!'));
+  assert.ok(runPoses[0].promptHint.includes('run1 (REAR PUSH-OFF)') && runPoses[0].promptHint.includes('Back paws firmly planted on the bottom ground line'));
+  assert.ok(runPoses[1].promptHint.includes('run2 (ELEVATED STRIDE EXTENSION)') && runPoses[1].promptHint.includes('clear background gap under the belly'));
+  assert.ok(runPoses[2].promptHint.includes('run3 (FRONT LANDING / CATCH)') && runPoses[2].promptHint.includes('Front paws firmly planted on the bottom ground line'));
+  assert.ok(runPoses[3].promptHint.includes('run4 (COILED / GATHERED SPRING)') && runPoses[3].promptHint.includes('NEVER sitting upright on its butt!'));
 
   const secondaryPrompt = buildAnchoredSheetPrompt({
     pet: { name: 'Rex', animalType: 'cachorro', personality: 'eletrico', accessories: [] },
@@ -371,7 +371,7 @@ test('Fix 2: Quadruped Sheet 2 prompt enforces grounded low gallop (3/4 grounded
     speciesProfile: dogProfile,
   });
   assert.ok(secondaryPrompt.includes('STRICT GROUNDED 4-PHASE GALLOP RULE'));
-  assert.ok(secondaryPrompt.includes('NEVER sitting upright!'));
+  assert.ok(secondaryPrompt.includes('NEVER draw the pet flat on its belly like a rug or flying horizontally like Superman'));
 
   // Flyer uses explicit 4-beat wing cycle & hopper uses grounded 4-phase bounding gallop
   const flyerProfile = buildDefaultSpeciesProfile('passaro');
@@ -380,7 +380,7 @@ test('Fix 2: Quadruped Sheet 2 prompt enforces grounded low gallop (3/4 grounded
 
   const hopperProfile = buildDefaultSpeciesProfile('coelho');
   const hopperGrid = getSecondarySheetGrid('carinhoso', hopperProfile);
-  assert.ok(hopperGrid.poses[1].promptHint.includes('run2 (low stretch)'));
+  assert.ok(hopperGrid.poses[1].promptHint.includes('run2 (ELEVATED STRIDE EXTENSION)'));
 
   // Cropper grounds quadruped run1..4 on TARGET_BOTTOM_Y - 1 instead of floating mid-canvas
   const sheet = makeSolidImage(600, 240, 0, 255, 0, 255);

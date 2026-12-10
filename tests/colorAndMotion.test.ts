@@ -328,19 +328,19 @@ test('Sheet 2 & Sheet 3 prompts enforce STRICT COLOR & PALETTE LOCK and continuo
   const primaryGrid = getPrimarySheetGrid(catProfile);
   const walkPoses = primaryGrid.poses.filter((p) => p.name.startsWith('walk'));
   assert.equal(walkPoses.length, 4);
-  assert.ok(walkPoses[0].promptHint.includes('walk1 (WIDE OPEN SCISSOR A)') && walkPoses[0].promptHint.includes('HIND-RIGHT leg stepped forward'));
-  assert.ok(walkPoses[1].promptHint.includes('walk2 (CROSSED PASSING A)') && walkPoses[1].promptHint.includes('HIND-LEFT hind paw lifted'));
-  assert.ok(walkPoses[2].promptHint.includes('walk3 (WIDE OPEN SCISSOR B — mirror leg roles)') && walkPoses[2].promptHint.includes('HIND-LEFT leg stepped forward'));
-  assert.ok(walkPoses[3].promptHint.includes('walk4 (CROSSED PASSING B)') && walkPoses[3].promptHint.includes('HIND-RIGHT hind paw lifted'));
+  assert.ok(walkPoses[0].promptHint.includes('FULL STANDING wide stride A') && walkPoses[0].promptHint.includes('HIND-RIGHT leg stepping forward'));
+  assert.ok(walkPoses[1].promptHint.includes('FULL STANDING passing A') && walkPoses[1].promptHint.includes('HIND-LEFT hind paw lifted'));
+  assert.ok(walkPoses[2].promptHint.includes('FULL STANDING wide stride B') && walkPoses[2].promptHint.includes('HIND-LEFT leg stepping forward'));
+  assert.ok(walkPoses[3].promptHint.includes('FULL STANDING passing B') && walkPoses[3].promptHint.includes('HIND-RIGHT hind paw lifted'));
 
-  // Grounded 4-phase gallop run cycle forbidding floating high or sitting upright
+  // Grounded 4-phase gallop run cycle forbidding flat Superman or sitting upright
   const secondaryGrid = getSecondarySheetGrid('carinhoso', catProfile);
   const runPoses = secondaryGrid.poses.filter((p) => p.name.startsWith('run'));
   assert.equal(runPoses.length, 4);
-  assert.ok(runPoses[0].promptHint.includes('run1 (push-off)') && runPoses[0].promptHint.includes('hind legs pushing hard off the ground'));
-  assert.ok(runPoses[1].promptHint.includes('run2 (low stretch)') && runPoses[1].promptHint.includes('NOT floating high up, NOT standing still'));
-  assert.ok(runPoses[2].promptHint.includes('run3 (front catch)') && runPoses[2].promptHint.includes('front paws landing/planting on the ground'));
-  assert.ok(runPoses[3].promptHint.includes('run4 (gathered)') && runPoses[3].promptHint.includes('NEVER sitting upright!'));
+  assert.ok(runPoses[0].promptHint.includes('run1 (REAR PUSH-OFF)') && runPoses[0].promptHint.includes('Back paws firmly planted on the bottom ground line'));
+  assert.ok(runPoses[1].promptHint.includes('run2 (ELEVATED STRIDE EXTENSION)') && runPoses[1].promptHint.includes('clear background gap under the belly'));
+  assert.ok(runPoses[2].promptHint.includes('run3 (FRONT LANDING / CATCH)') && runPoses[2].promptHint.includes('Front paws firmly planted on the bottom ground line'));
+  assert.ok(runPoses[3].promptHint.includes('run4 (COILED / GATHERED SPRING)') && runPoses[3].promptHint.includes('NEVER sitting upright on its butt!'));
 });
 
 test('Windows C# 5.0 engine uses smooth Vx inertia, dynamic WalkFrames, 18px/24px stride-synced frames, and 1.5px ground stride micro-bob', () => {

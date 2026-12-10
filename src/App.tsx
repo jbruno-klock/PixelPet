@@ -558,6 +558,8 @@ function PixelPetApp() {
         speciesProfile?: SpeciesProfile;
         anchorBase64?: string;
         anchorMimeType?: string;
+        standingAnchorBase64?: string;
+        standingAnchorMimeType?: string;
         previewAnchorBase64?: string;
         previewAnchorMimeType?: string;
         sheetCache: PetPipelineSheetCache;
@@ -587,6 +589,12 @@ function PixelPetApp() {
               ? {
                   anchorSheetBase64: params.anchorBase64,
                   anchorSheetMimeType: params.anchorMimeType || 'image/jpeg',
+                }
+              : {}),
+            ...(params.standingAnchorBase64
+              ? {
+                  standingAnchorBase64: params.standingAnchorBase64,
+                  standingAnchorMimeType: params.standingAnchorMimeType || 'image/png',
                 }
               : {}),
             ...(params.sheet === 'primary' && params.previewAnchorBase64
@@ -853,8 +861,16 @@ function PixelPetApp() {
           );
         }
         const anchorRef = params.sheetCache.compressedAnchor;
+        const locoType = params.speciesProfile?.locomotionType || 'quadruped';
+        const standingWalk1Sprite =
+          locoType === 'quadruped' || locoType === 'hopper'
+            ? params.sheetCache.croppedSprites.primary?.find((s) => s.name === 'walk1')
+            : undefined;
+        const standingAnchorBase64 = standingWalk1Sprite?.dataUrl
+          ? standingWalk1Sprite.dataUrl.replace(/^data:image\/[a-zA-Z0-9.+-]+;base64,/, '')
+          : undefined;
 
-        // 3) Gerar SOMENTE a Folha 2 usando a Folha 1 limpa sobre fundo neutro #EFEFEF como âncora
+        // 3) Gerar SOMENTE a Folha 2 usando a Folha 1 limpa sobre fundo neutro #EFEFEF como âncora (+ walk1 em pé para quadrúpedes)
         patchLocal({
           status: 'cleaning',
           pipelineStep: stepForPhase('sheet2'),
@@ -875,10 +891,12 @@ function PixelPetApp() {
           speciesProfile: params.speciesProfile,
           anchorBase64: anchorRef.base64,
           anchorMimeType: anchorRef.mimeType,
+          standingAnchorBase64,
+          standingAnchorMimeType: 'image/png',
           sheetCache: params.sheetCache,
         });
 
-        // 4) Gerar SOMENTE a Folha 3 usando a Folha 1 limpa sobre fundo neutro #EFEFEF como âncora
+        // 4) Gerar SOMENTE a Folha 3 usando a Folha 1 limpa sobre fundo neutro #EFEFEF como âncora (+ walk1 em pé para quadrúpedes)
         patchLocal({
           status: 'packaging',
           pipelineStep: stepForPhase('sheet3'),
@@ -903,6 +921,8 @@ function PixelPetApp() {
           speciesProfile: params.speciesProfile,
           anchorBase64: anchorRef.base64,
           anchorMimeType: anchorRef.mimeType,
+          standingAnchorBase64,
+          standingAnchorMimeType: 'image/png',
           sheetCache: params.sheetCache,
         });
 

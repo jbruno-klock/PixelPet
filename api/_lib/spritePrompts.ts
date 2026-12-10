@@ -27,6 +27,18 @@ export const FLYER_DIRECTION_LOCK_RULE =
 export const QUADRUPED_HIND_LEG_PROHIBITION =
   'CRITICAL: Both BACK LEGS must visibly swing forward and backward just as wide as the front legs. NEVER keep the hind legs frozen in the same angle across frames. NEVER reuse a sitting pose in walk1..4.';
 
+export const QUADRUPED_ANTI_POSE_BLEED_RULE =
+  "CRITICAL IDENTITY vs POSE RULE: Extract ONLY the pet's species, breed, coat colors, spots/stripes markings, ear shape, face, eye color, and tail pattern from the user photo. COMPLETELY IGNORE the sitting, crouched, or curled body posture and camera angle of the user photo. Redraw the pet from scratch in the exact target anatomical pose required for each cell.";
+
+export const QUADRUPED_STANDING_WALK_RULE =
+  'ALL 4 WALK FRAMES (walk1, walk2, walk3, walk4) MUST BE FULL STANDING QUADRUPED SIDE PROFILES FACING RIGHT — body horizontal and elevated high off the ground on all four extended legs, hips raised, with CLEAR EMPTY BACKGROUND SPACE (daylight) visible underneath the belly between the front legs and hind legs. ABSOLUTELY NEVER sitting on its rump/haunches, NEVER crouched low, NEVER just lifting one front paw while seated!';
+
+export const QUADRUPED_GALLOP_ANTI_SUPERMAN_RULE =
+  'NEVER repeat the same pose across run1, run2, run3! NEVER draw the pet flat on its belly like a rug or flying horizontally like Superman with stiff straight legs. The torso MUST stay elevated at running height with clear leg joints bending underneath the body, and each of the 4 frames must have a noticeably different silhouette:';
+
+export const QUADRUPED_ANCHOR_STYLE_ONLY_RULE =
+  'CRITICAL ANCHOR USAGE (STYLE & COLORS ONLY — NEVER COPY SITTING POSE): Use the attached Sheet 1 visual reference strictly to preserve 16-bit HD pixel art style, coat/fur colors, markings, face, eye color, and proportions. NEVER copy the sitting pose of idle1/idle2 into run1..4, sprint, jump, crouch, stalk, sleep1..2, bite, hiss, scratch, flip, or spin_jump!';
+
 const WINGED_SPECIES_RE =
   /(abelha|\bbee\b|joaninha|ladybug|borboleta|butterfly|lib[eé]lula|dragonfly|vespa|wasp|mariposa|moth|besouro|beetle|vagalume|firefly|inseto|insect|\bave\b|p[aá]ssaro|bird|calopsita|cockatiel|coruja|owl|periquito|parakeet|papagaio|parrot|arara|macaw|can[aá]rio|canary|pombo|pigeon|morcego|\bbat\b|drag[aã]o|dragon|\bfada\b|fairy|wing|asa)/i;
 
@@ -147,19 +159,19 @@ function buildPrimaryPoses(speciesProfile?: SpeciesProfile): SheetPoseSpec[] {
     { name: 'sit_front', promptHint: 'resting/sitting calmly facing slightly toward viewer, warm adorable smile' },
     {
       name: 'walk1',
-      promptHint: `STRICT 90-DEGREE SIDE PROFILE FACING RIGHT — walk1 (WIDE OPEN SCISSOR A): front-LEFT leg stretched far forward, front-RIGHT leg angled far backward; HIND-RIGHT leg stepped forward under belly, HIND-LEFT leg stretched far backward behind the hip. Clear empty gap visible between front and hind legs; body slightly lower${walkHint}`,
+      promptHint: `STRICT 90-DEGREE SIDE PROFILE FACING RIGHT (wider than tall, NEVER sitting) — FULL STANDING wide stride A: front-left leg reaching forward, front-right leg angled back; HIND-RIGHT leg stepping forward under belly, HIND-LEFT leg stretched backward. Clear empty background gap (daylight) under belly${walkHint}`,
     },
     {
       name: 'walk2',
-      promptHint: `STRICT 90-DEGREE SIDE PROFILE FACING RIGHT — walk2 (CROSSED PASSING A): front-LEFT leg straight vertical under chest, front-RIGHT paw lifted high bent forward; HIND-RIGHT leg straight vertical under hip, HIND-LEFT hind paw lifted forward crossing behind it; body 3px higher, tail slightly up${walkHint}`,
+      promptHint: `STRICT 90-DEGREE SIDE PROFILE FACING RIGHT (wider than tall, NEVER sitting) — FULL STANDING passing A: front-left leg vertical supporting weight, front-right paw lifted bent forward; HIND-RIGHT leg vertical under hip, HIND-LEFT hind paw lifted mid-stride. Body elevated with clear gap under belly${walkHint}`,
     },
     {
       name: 'walk3',
-      promptHint: `STRICT 90-DEGREE SIDE PROFILE FACING RIGHT — walk3 (WIDE OPEN SCISSOR B — mirror leg roles): front-RIGHT leg stretched far forward, front-LEFT leg angled far backward; HIND-LEFT leg stepped forward under belly, HIND-RIGHT leg stretched far backward behind the hip; body slightly lower${walkHint}`,
+      promptHint: `STRICT 90-DEGREE SIDE PROFILE FACING RIGHT (wider than tall, NEVER sitting) — FULL STANDING wide stride B: front-right leg reaching forward, front-left leg angled back; HIND-LEFT leg stepping forward under belly, HIND-RIGHT leg stretched backward. Clear empty background gap (daylight) under belly${walkHint}`,
     },
     {
       name: 'walk4',
-      promptHint: `STRICT 90-DEGREE SIDE PROFILE FACING RIGHT — walk4 (CROSSED PASSING B): front-RIGHT leg straight vertical under chest, front-LEFT paw lifted high bent forward; HIND-LEFT leg straight vertical under hip, HIND-RIGHT hind paw lifted forward; body 3px higher, tail gently swaying${walkHint}`,
+      promptHint: `STRICT 90-DEGREE SIDE PROFILE FACING RIGHT (wider than tall, NEVER sitting) — FULL STANDING passing B: front-right leg vertical supporting weight, front-left paw lifted bent forward; HIND-LEFT leg vertical under hip, HIND-RIGHT hind paw lifted mid-stride. Body elevated with clear gap under belly${walkHint}`,
     },
     { name: 'happy1', promptHint: `happy joyful pose facing right, cheerful squinted smiling eyes${happyHint}` },
     { name: 'happy2', promptHint: `excited happy bounce pose, beaming expression${happyHint}` },
@@ -252,62 +264,52 @@ function buildSecondaryPoses(speciesProfile?: SpeciesProfile): SheetPoseSpec[] {
   const jumpHint = ov.jump ? ` (${ov.jump})` : '';
   const stretchHint = ov.stretch ? ` (${ov.stretch})` : '';
 
-  if (loco === 'hopper') {
-    return [
-      {
-        name: 'run1',
-        promptHint: `STRICT 90-DEGREE SIDE PROFILE FACING RIGHT — dynamic gallop/bounding cycle — run1 (push-off): hind legs pushing hard off the ground, front paws lifted stretching forward, body leaning forward${runHint}`,
-      },
-      {
-        name: 'run2',
-        promptHint: `STRICT 90-DEGREE SIDE PROFILE FACING RIGHT — dynamic gallop/bounding cycle — run2 (low stretch): body stretched horizontally LOW near the ground, front paws reaching forward, hind legs trailing back (NOT floating high up, NOT standing still)${runHint}`,
-      },
-      {
-        name: 'run3',
-        promptHint: `STRICT 90-DEGREE SIDE PROFILE FACING RIGHT — dynamic gallop/bounding cycle — run3 (front catch): front paws landing/planting on the ground, hind legs curling forward underneath the belly${runHint}`,
-      },
-      {
-        name: 'run4',
-        promptHint: `STRICT 90-DEGREE SIDE PROFILE FACING RIGHT — dynamic gallop/bounding cycle — run4 (gathered): spine arched/bunched tightly, front and hind paws tucked/crossing under the belly ready to spring (NEVER sitting upright!)${runHint}`,
-      },
-      { name: 'crouch', promptHint: 'low crouched ready stance facing right, focused cute eyes' },
-      { name: 'stalk', promptHint: 'stealthy low sneaking stride facing right, intense curious eyes' },
-      { name: 'jump', promptHint: `energetic upward jump facing right${jumpHint}` },
-      { name: 'sprint', promptHint: `maximum-speed dash facing right, dynamic lean${runHint}` },
-      { name: 'sleep1', promptHint: `curled up peacefully asleep on ground, eyes gently closed${sleepHint}` },
-      { name: 'sleep2', promptHint: `curled up peacefully asleep on ground, gentle breathing rise${sleepHint}` },
-      { name: 'stretch2', promptHint: `proud full body stretch facing right${stretchHint}` },
-      { name: 'grab', promptHint: 'gently lifted mid-air by the torso, limbs dangling softly, surprised cute face' },
-    ];
-  }
-
-  // Quadruped grounded low gallop: 4 clear phases (push-off, low stretch, front catch, gathered)
-  return [
+  const quadrupedGallopPoses: SheetPoseSpec[] = [
     {
       name: 'run1',
-      promptHint: `STRICT 90-DEGREE SIDE PROFILE FACING RIGHT — grounded 4-phase gallop running cycle — run1 (push-off): hind legs pushing hard off the ground, front paws lifted stretching forward, body leaning forward${runHint}`,
+      promptHint: `STRICT 90-DEGREE SIDE PROFILE FACING RIGHT — 4-phase gallop — run1 (REAR PUSH-OFF): Back paws firmly planted on the bottom ground line pushing forward, hind legs driving diagonally back, chest lifted slightly, front paws lifted and reaching forward. Distinct silhouette #1 (NEVER flat Superman)${runHint}`,
     },
     {
       name: 'run2',
-      promptHint: `STRICT 90-DEGREE SIDE PROFILE FACING RIGHT — grounded 4-phase gallop running cycle — run2 (low stretch): body stretched horizontally LOW near the ground, front paws reaching forward, hind legs trailing back (NOT floating high up, NOT standing still)${runHint}`,
+      promptHint: `STRICT 90-DEGREE SIDE PROFILE FACING RIGHT — 4-phase gallop — run2 (ELEVATED STRIDE EXTENSION): Elevated horizontal running torso (clear background gap under the belly), front legs reaching forward-and-down toward the ground, hind legs trailing back off the ground, tail streaming behind. Distinct silhouette #2 (NEVER flat on belly like a rug or stiff Superman)${runHint}`,
     },
     {
       name: 'run3',
-      promptHint: `STRICT 90-DEGREE SIDE PROFILE FACING RIGHT — grounded 4-phase gallop running cycle — run3 (front catch): front paws landing/planting on the ground, hind legs curling forward underneath the belly${runHint}`,
+      promptHint: `STRICT 90-DEGREE SIDE PROFILE FACING RIGHT — 4-phase gallop — run3 (FRONT LANDING / CATCH): Front paws firmly planted on the bottom ground line absorbing impact, front legs angled under chest, hind legs swinging forward underneath the belly to land. Distinct silhouette #3 (NEVER repeat run1/run2)${runHint}`,
     },
     {
       name: 'run4',
-      promptHint: `STRICT 90-DEGREE SIDE PROFILE FACING RIGHT — grounded 4-phase gallop running cycle — run4 (gathered): spine arched/bunched tightly, front and hind paws tucked/crossing under the belly ready to spring (NEVER sitting upright!)${runHint}`,
+      promptHint: `STRICT 90-DEGREE SIDE PROFILE FACING RIGHT — 4-phase gallop — run4 (COILED / GATHERED SPRING): Spine visibly arched upward like a coiled spring, front and hind legs pulled inward and crossing tightly underneath the belly near the ground ready to launch again (NEVER sitting upright on its butt!). Distinct silhouette #4${runHint}`,
     },
-    { name: 'crouch', promptHint: 'low crouched ready stance facing right, focused cute eyes' },
-    { name: 'stalk', promptHint: 'stealthy low sneaking stride facing right, intense curious eyes' },
-    { name: 'jump', promptHint: `energetic upward jump facing right${jumpHint}` },
-    { name: 'sprint', promptHint: `maximum-speed dash facing right, dynamic lean${runHint}` },
-    { name: 'sleep1', promptHint: `curled up peacefully asleep on ground, eyes gently closed${sleepHint}` },
-    { name: 'sleep2', promptHint: `curled up peacefully asleep on ground, gentle breathing rise${sleepHint}` },
-    { name: 'stretch2', promptHint: `proud full body stretch facing right${stretchHint}` },
+    {
+      name: 'crouch',
+      promptHint:
+        'STRICT 90-DEGREE SIDE PROFILE FACING RIGHT — low hunting pounce crouch ready to strike: chest and belly pressed low near ground, rear haunches raised slightly wiggling, EYES WIDE OPEN and intensely focused to the RIGHT (NEVER sleeping, NEVER eyes closed, NEVER sitting upright!)',
+    },
+    {
+      name: 'stalk',
+      promptHint:
+        'STRICT 90-DEGREE SIDE PROFILE FACING RIGHT — stealthy low sneaking stride on all four bent legs, belly close to ground, intense wide-open curious eyes focused right (NEVER sitting upright)',
+    },
+    { name: 'jump', promptHint: `energetic upward mid-air leap facing right with all four paws off the ground${jumpHint}` },
+    {
+      name: 'sprint',
+      promptHint: `STRICT 90-DEGREE SIDE PROFILE FACING RIGHT — low crouched side-profile full-speed gallop sprint with bent legs actively driving underneath the elevated torso and ears swept back (NEVER standing upright on two hind legs looking up, NEVER sitting)${runHint}`,
+    },
+    {
+      name: 'sleep1',
+      promptHint: `COMPLETELY LYING DOWN / CURLED UP FLAT ON THE GROUND fast asleep with eyes tightly closed, head resting down on paws/floor, tail wrapped cozily around body (NEVER sitting upright awake, NEVER sitting upright with eyes closed!)${sleepHint}`,
+    },
+    {
+      name: 'sleep2',
+      promptHint: `SAME COMPLETELY LYING DOWN / CURLED UP SLEEPING POSE ON THE GROUND as sleep1 with eyes tightly closed — ONLY a subtle gentle breathing rise of the back/ribcage (NEVER sitting upright, NEVER awake!)${sleepHint}`,
+    },
+    { name: 'stretch2', promptHint: `standing proud full body stretch on all four extended legs facing right${stretchHint}` },
     { name: 'grab', promptHint: 'gently lifted mid-air by the torso, limbs dangling softly, surprised cute face' },
   ];
+
+  // Both quadruped and hopper (rabbits, cats, dogs, capybaras) share the strict 4-silhouette gallop & non-seated action poses
+  return quadrupedGallopPoses;
 }
 
 /**
@@ -373,6 +375,120 @@ function buildPersonalityPoses(
         : loco === 'crawler'
           ? 'nudging head/front limb forward'
           : 'raising/extending one front limb forward';
+
+  const isQuadrupedOrHopper = loco === 'quadruped' || loco === 'hopper';
+  if (isQuadrupedOrHopper) {
+    switch (personality) {
+      case 'brabo':
+        return [
+          {
+            name: 'hiss',
+            promptHint: `DYNAMIC STANDING DEFENSIVE POSE on all four legs with high arched bristled back, puffed tail, fierce scowl and open mouth hissing (NEVER a calm sitting idle1 clone!)${hissOv}, body isolated on solid ${CHROMA_BG_HEX}`,
+          },
+          {
+            name: 'bite',
+            promptHint: `DYNAMIC FORWARD LUNGE on moving legs with mouth wide open snapping/biting forward, ears pinned, intense eyes (NEVER a static sitting idle1 clone!), body isolated on solid ${CHROMA_BG_HEX}`,
+          },
+          {
+            name: 'scratch_prep',
+            promptHint: `DYNAMIC STANDING WIND-UP shifted back on hind legs with one front paw cocked high ready to swipe, grumpy focused eyebrows (NEVER sitting calmly like idle1!), body ONLY with zero props or lines`,
+          },
+          {
+            name: 'scratch',
+            promptHint: `DYNAMIC STANDING SWIPE LUNGE with front paw stretched far forward batting/swiping energetically (NEVER a static sitting idle1 clone!), body ONLY isolated on solid ${CHROMA_BG_HEX} with NO slash lines, NO glass, NO frame`,
+          },
+          {
+            name: 'flip',
+            promptHint: 'DYNAMIC MID-AIR SIDEWAYS ACROBATIC ROLL/FLIP with all four paws tucked off the ground (NEVER sitting upright!)',
+          },
+          {
+            name: 'spin_jump',
+            promptHint: 'DYNAMIC MID-AIR SPINNING LEAP with body twisting/turning in the air and paws outstretched (NEVER a static sitting idle1 clone!)',
+          },
+        ];
+      case 'eletrico':
+        return [
+          {
+            name: 'hiss',
+            promptHint: `DYNAMIC STANDING STARTLED POSE on all four legs with arched back, puffed tail, and wide sparkling eyes (NEVER a calm sitting idle1 clone!)${hissOv}, body isolated on solid ${CHROMA_BG_HEX}`,
+          },
+          {
+            name: 'bite',
+            promptHint: `DYNAMIC PLAYFUL FORWARD LUNGE with mouth wide open chomping forward energetically (NEVER a static sitting idle1 clone!), body isolated on solid ${CHROMA_BG_HEX}`,
+          },
+          {
+            name: 'scratch_prep',
+            promptHint: `DYNAMIC STANDING EAGER WIND-UP with one front paw raised high ready to swipe playfully (NEVER sitting calmly like idle1!), body ONLY with zero props or lines`,
+          },
+          {
+            name: 'scratch',
+            promptHint: `DYNAMIC STANDING FAST SWIPE with front paw stretched far forward batting playfully (NEVER a static sitting idle1 clone!), body ONLY isolated on solid ${CHROMA_BG_HEX} with NO slash lines, NO glass, NO frame`,
+          },
+          {
+            name: 'flip',
+            promptHint: 'DYNAMIC MID-AIR ACROBATIC SOMERSAULT/TWIRL with body inverted in mid-air (NEVER sitting upright!)',
+          },
+          {
+            name: 'spin_jump',
+            promptHint: 'DYNAMIC MID-AIR SPINNING STAR-BURST LEAP with body rotating in the air and all four paws off the ground (NEVER a static sitting idle1 clone!)',
+          },
+        ];
+      case 'dorminhoco':
+        return [
+          {
+            name: 'hiss',
+            promptHint: `DYNAMIC STANDING ARCHED-BACK GRUMBLE POSE with bristled fur and sleepy annoyed squint (NEVER a calm sitting idle1 clone!)${hissOv}, body isolated on solid ${CHROMA_BG_HEX}`,
+          },
+          {
+            name: 'bite',
+            promptHint: `DYNAMIC FORWARD LEANING BIG WIDE-MOUTH YAWN/NIBBLE stretching head forward (NEVER a static sitting idle1 clone!), body isolated on solid ${CHROMA_BG_HEX}`,
+          },
+          {
+            name: 'scratch_prep',
+            promptHint: `DYNAMIC STANDING WIND-UP lifting one front paw ready to bat gently (NEVER sitting calmly like idle1!), body ONLY with zero props or lines`,
+          },
+          {
+            name: 'scratch',
+            promptHint: `DYNAMIC STANDING PAW SWIPE stretching one front paw far forward in a playful pat (NEVER a static sitting idle1 clone!), body ONLY isolated on solid ${CHROMA_BG_HEX} with NO slash lines, NO glass, NO frame`,
+          },
+          {
+            name: 'flip',
+            promptHint: 'DYNAMIC PLAYFUL ROLL ON ITS BACK showing cozy belly and paws in the air (NEVER sitting upright!)',
+          },
+          {
+            name: 'spin_jump',
+            promptHint: 'DYNAMIC MID-AIR TWIRLING BOUNCE LEAP with all four paws off the ground (NEVER a static sitting idle1 clone!)',
+          },
+        ];
+      default:
+        return [
+          {
+            name: 'hiss',
+            promptHint: `DYNAMIC STANDING STARTLED SPOOK POSE on all four legs with high arched back and puffed fur (NEVER a calm sitting idle1 clone!)${hissOv}, body isolated on solid ${CHROMA_BG_HEX}`,
+          },
+          {
+            name: 'bite',
+            promptHint: `DYNAMIC FORWARD LUNGE with mouth open in a playful forward nibble/snap (NEVER a static sitting idle1 clone!), body isolated on solid ${CHROMA_BG_HEX}`,
+          },
+          {
+            name: 'scratch_prep',
+            promptHint: `DYNAMIC STANDING WIND-UP lifting one front paw high ready to bat forward (NEVER sitting calmly like idle1!), body ONLY with zero props or lines`,
+          },
+          {
+            name: 'scratch',
+            promptHint: `DYNAMIC STANDING FORWARD PAW SWIPE with one front paw stretched far forward batting playfully (NEVER a static sitting idle1 clone!), body ONLY isolated on solid ${CHROMA_BG_HEX} with NO slash lines, NO glass, NO frame`,
+          },
+          {
+            name: 'flip',
+            promptHint: 'DYNAMIC MID-AIR JOYFUL TWIRL/FLIP with all four paws off the ground (NEVER sitting upright!)',
+          },
+          {
+            name: 'spin_jump',
+            promptHint: 'DYNAMIC MID-AIR SPINNING CELEBRATORY LEAP with body turning in the air and paws outstretched (NEVER a static sitting idle1 clone!)',
+          },
+        ];
+    }
+  }
 
   switch (personality) {
     case 'brabo':
@@ -655,10 +771,12 @@ APPROVED PIXEL ART PREVIEW ANCHOR (CRITICAL — 100% VISUAL CONSISTENCY):
 `
     : '';
 
-  const walkCycleRule =
-    profile.locomotionType === 'quadruped' || profile.locomotionType === 'hopper'
-      ? `\n- STRICT 4-PAW SIDE-PROFILE WALK CYCLE RULE: ALL four walk poses (walk1, walk2, walk3, walk4) MUST be drawn in STRICT 90-DEGREE SIDE PROFILE FACING RIGHT with exaggerated, unmistakable alternating articulation of BOTH front paws AND BOTH hind legs (wide open scissor A -> crossed passing A -> wide open scissor B -> crossed passing B) plus subtle hip/tail motion. NEVER freeze the back legs, NEVER draw a sitting or standing-still pose in walk1..walk4, all 4 legs must visibly alternate positions across the 4 frames. ${QUADRUPED_HIND_LEG_PROHIBITION}`
-      : '';
+  const isQuadrupedOrHopper =
+    profile.locomotionType === 'quadruped' || profile.locomotionType === 'hopper';
+
+  const walkCycleRule = isQuadrupedOrHopper
+    ? `\n- STRICT 4-PAW STANDING SIDE-PROFILE WALK CYCLE RULE: ${QUADRUPED_STANDING_WALK_RULE} NEVER freeze the back legs, NEVER draw a sitting or standing-still pose in walk1..walk4, all 4 legs must visibly alternate positions across the 4 frames. ${QUADRUPED_HIND_LEG_PROHIBITION}`
+    : '';
 
   const wingedRule = winged
     ? `\n- WINGED SPECIES RULE (MANDATORY IN EVERY POSE): ${WINGED_SPECIES_MANDATORY_RULE}`
@@ -666,7 +784,9 @@ APPROVED PIXEL ART PREVIEW ANCHOR (CRITICAL — 100% VISUAL CONSISTENCY):
 
   const directionLockTopBlock = winged || profile.locomotionType === 'flyer'
     ? `\n${STRICT_DIRECTION_LOCK_RULE}\n${FLYER_DIRECTION_LOCK_RULE}`
-    : `\n${STRICT_DIRECTION_LOCK_RULE}`;
+    : isQuadrupedOrHopper
+      ? `\n${STRICT_DIRECTION_LOCK_RULE}\n${QUADRUPED_ANTI_POSE_BLEED_RULE}`
+      : `\n${STRICT_DIRECTION_LOCK_RULE}`;
 
   return `Create the ${grid.title} (exact ${grid.cols} columns x ${grid.rows} rows = ${grid.poses.length} widely separated 16-bit HD sprites) for a custom Windows Desktop Pet based faithfully on the attached reference image(s).
 ${directionLockTopBlock}
@@ -701,8 +821,17 @@ export function buildAnchoredSheetPrompt(params: {
   visualTraits?: string[];
   speciesProfile?: SpeciesProfile;
   selectedAccessory?: string;
+  hasStandingAnchor?: boolean;
 }): string {
-  const { pet, characterSheet, palette, grid, visualTraits, selectedAccessory } = params;
+  const {
+    pet,
+    characterSheet,
+    palette,
+    grid,
+    visualTraits,
+    selectedAccessory,
+    hasStandingAnchor,
+  } = params;
   const profile =
     params.speciesProfile ||
     pet.speciesProfile ||
@@ -725,11 +854,12 @@ export function buildAnchoredSheetPrompt(params: {
     description: pet.customDescription,
     characterSheet,
   });
+  const isQuadrupedOrHopper =
+    profile.locomotionType === 'quadruped' || profile.locomotionType === 'hopper';
 
   const runCycleRule =
-    grid.sheet === 'secondary' &&
-    (profile.locomotionType === 'quadruped' || profile.locomotionType === 'hopper')
-      ? '\n- STRICT GROUNDED 4-PHASE GALLOP RULE: ALL four run poses (run1, run2, run3, run4) MUST depict a real grounded gallop in STRICT 90-DEGREE SIDE PROFILE FACING RIGHT: run1 (push-off) with hind legs pushing hard off ground & front paws stretched forward, run2 (low stretch) stretched horizontally LOW near ground (NOT floating high up, NOT standing still), run3 (front catch) with front paws landing on ground & hind legs curling forward, run4 (gathered) with spine arched and paws tucked/crossing under belly ready to spring (NEVER sitting upright!).'
+    grid.sheet === 'secondary' && isQuadrupedOrHopper
+      ? `\n- STRICT GROUNDED 4-PHASE GALLOP RULE: ${QUADRUPED_GALLOP_ANTI_SUPERMAN_RULE} run1 (REAR PUSH-OFF: back paws planted pushing forward, chest slightly lifted, front paws reaching forward), run2 (ELEVATED STRIDE EXTENSION: elevated horizontal torso with clear belly gap, front legs reaching forward-and-down, hind legs trailing back, tail streaming), run3 (FRONT LANDING / CATCH: front paws firmly planted absorbing impact, hind legs swinging forward under belly), run4 (COILED / GATHERED SPRING: spine arched upward like a spring, front and hind legs pulled tightly underneath belly ready to launch — NEVER sitting upright!).`
       : grid.sheet === 'secondary' && profile.locomotionType === 'flyer'
         ? `\n- STRICT 4-BEAT FLIGHT CYCLE RULE: ALL four run poses (run1, run2, run3, run4) MUST clearly alternate wing angles (upstroke, mid-downstroke, downstroke, mid-upstroke) with the body centered inside each cell and wide clear empty margin around the wings. ${FLYER_DIRECTION_LOCK_RULE}`
         : '';
@@ -742,15 +872,28 @@ export function buildAnchoredSheetPrompt(params: {
     grid.sheet === 'secondary'
       ? winged || profile.locomotionType === 'flyer'
         ? `\n${STRICT_DIRECTION_LOCK_RULE}\n${FLYER_DIRECTION_LOCK_RULE}\n`
-        : `\n${STRICT_DIRECTION_LOCK_RULE}\n`
+        : isQuadrupedOrHopper
+          ? `\n${STRICT_DIRECTION_LOCK_RULE}\n${QUADRUPED_ANTI_POSE_BLEED_RULE}\n`
+          : `\n${STRICT_DIRECTION_LOCK_RULE}\n`
+      : isQuadrupedOrHopper
+        ? `\n${QUADRUPED_ANTI_POSE_BLEED_RULE}\n`
+        : '';
+
+  const standingAnchorLine =
+    isQuadrupedOrHopper && hasStandingAnchor
+      ? `\n- STANDING FOUR-LEGGED REFERENCE (walk1): An isolated standing side-profile sprite ("walk1") on neutral ${NEUTRAL_ANCHOR_HEX} is ALSO attached so you clearly see all four extended legs, full torso length, and belly clearance — use it as your anatomical proportion guide for running, crouching, stalking, and standing action poses.`
       : '';
+
+  const quadrupedAnchorGuardLine = isQuadrupedOrHopper
+    ? `\n- ${QUADRUPED_ANCHOR_STYLE_ONLY_RULE}${standingAnchorLine}`
+    : '';
 
   return `Create the ${grid.title} (exact ${grid.cols} columns x ${grid.rows} rows = ${grid.poses.length} widely separated 16-bit HD sprites) for the EXACT SAME pixel art character shown in the attached PRIMARY MASTER SPRITE SHEET reference image (presented on a neutral light-gray ${NEUTRAL_ANCHOR_HEX} background strictly for clean, uncontaminated color reference; draw THIS NEW sheet on 100% pure flat solid magenta ${CHROMA_BG_HEX}).
 ${directionLockTopBlock}
 VISUAL ANCHOR CONSISTENCY (CRITICAL):
 - Match the attached primary sprite sheet's exact art style, 16-bit HD pixel density, 1px dark closed outline weight, head-to-body ratio, real species anatomy, appendages, eyes, facial expression style, colors, markings, and accessories 100% identically.
 - STRICT COLOR & PALETTE LOCK: Match the EXACT fur/coat/feather RGB colors, warmth, and 3-to-4 tone shading of the reference sprites on ${NEUTRAL_ANCHOR_HEX}. NEVER let the ${CHROMA_BG_HEX} background tint or shift gray, white, yellow, brown, or green colors.
-- Do NOT redesign the character, do NOT change colors or proportions, and keep the exact same character scale across every pose.
+- Do NOT redesign the character, do NOT change colors or proportions, and keep the exact same character scale across every pose.${quadrupedAnchorGuardLine}
 
 ACCESSORY LOCK RULE (MANDATORY IN ALL ${grid.poses.length} POSES):
 - ${accessoryDirective}
@@ -781,6 +924,7 @@ export function buildSecondarySheetPrompt(params: {
   visualTraits?: string[];
   speciesProfile?: SpeciesProfile;
   selectedAccessory?: string;
+  hasStandingAnchor?: boolean;
 }): string {
   return buildAnchoredSheetPrompt(params);
 }
@@ -793,6 +937,7 @@ export function buildTertiarySheetPrompt(params: {
   visualTraits?: string[];
   speciesProfile?: SpeciesProfile;
   selectedAccessory?: string;
+  hasStandingAnchor?: boolean;
 }): string {
   return buildAnchoredSheetPrompt(params);
 }
