@@ -6,6 +6,7 @@ import {
   getMercadoPagoTokenOrThrow,
 } from '../_lib/mercadoPago.js';
 import { timingSafeTokenEqual, verifyAdmin } from '../_lib/orderGuard.js';
+import { ensureOrderPwaToken, isValidPwaToken } from '../_lib/pwaData.js';
 import { getSupabaseAdmin } from '../_lib/supabaseAdmin.js';
 import type { ApiRequest, ApiResponse } from '../_lib/types.js';
 
@@ -307,6 +308,17 @@ export async function processPaymentStatus(
     }
   }
 
+  let resolvedPwaToken: string | null = null;
+  const rawOrderPwaToken = (order as { pwa_token?: unknown }).pwa_token;
+  if (isValidPwaToken(rawOrderPwaToken)) {
+    resolvedPwaToken = rawOrderPwaToken.trim();
+  } else if (
+    !deps.supabaseClient &&
+    (currentPaymentStatus === 'approved' || APPROVED_ORDER_STATUSES.has(currentStatus))
+  ) {
+    resolvedPwaToken = await ensureOrderPwaToken(String(order.id), supabaseAdmin);
+  }
+
   return {
     statusCode: 200,
     body: {
@@ -316,6 +328,7 @@ export async function processPaymentStatus(
       paymentMethod: String(order.payment_method || 'pix'),
       totalPrice,
       paidAt: currentPaidAt,
+      pwaToken: resolvedPwaToken,
       generationAttempts: Math.max(0, Number(order.generation_attempts ?? 0)),
       maxGenerationAttempts: Math.max(1, Number(order.max_generation_attempts ?? 3)),
       orderSummary: {

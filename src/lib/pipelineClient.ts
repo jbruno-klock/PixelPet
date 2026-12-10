@@ -46,6 +46,7 @@ export interface CroppedSheetApiResponse {
   neutralAnchorMimeType?: string;
   neutralAnchorWidth?: number;
   neutralAnchorHeight?: number;
+  pwaToken?: string | null;
   error?: string;
 }
 

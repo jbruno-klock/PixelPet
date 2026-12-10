@@ -313,6 +313,7 @@ export interface Order {
   generationAttempts?: number;
   maxGenerationAttempts?: number;
   paymentReturnState?: 'success' | 'pending' | 'failure' | null;
+  pwaToken?: string | null;
 }
 
 export type HiddenAdminOrderStatus =
@@ -354,6 +355,7 @@ export interface HiddenAdminOrder {
   paidAt?: string | null;
   generationAttempts?: number;
   maxGenerationAttempts?: number;
+  pwaToken?: string | null;
 }
 
 export interface SupabaseOrderInsertPayload {

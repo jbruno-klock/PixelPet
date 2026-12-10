@@ -2,7 +2,9 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import type { Session } from '@supabase/supabase-js';
 import {
   Check,
+  Copy,
   Download,
+  ExternalLink,
   Eye,
   Gamepad2,
   LogOut,
@@ -11,6 +13,7 @@ import {
   Search,
   Settings,
   ShoppingBag,
+  Smartphone,
   Sparkles,
   Tag,
   Trash2,
@@ -159,6 +162,7 @@ export default function HiddenAdminDashboard({
   const [draftStatuses, setDraftStatuses] = useState<Record<string, HiddenAdminOrderStatus>>({});
   const [draftNotes, setDraftNotes] = useState<Record<string, string>>({});
   const [savingOrderId, setSavingOrderId] = useState<string | null>(null);
+  const [copiedPwaOrderId, setCopiedPwaOrderId] = useState<string | null>(null);
   const [orderFeedback, setOrderFeedback] = useState<{
     type: 'ok' | 'error';
     message: string;
@@ -442,6 +446,31 @@ export default function HiddenAdminDashboard({
     } finally {
       setSavingOrderId(null);
     }
+  };
+
+  const handleCopyAdminPwaLink = async (order: HiddenAdminOrder) => {
+    if (!order.pwaToken) return;
+    const url = `${window.location.origin}/pwa/${order.pwaToken}`;
+    try {
+      await navigator.clipboard.writeText(url);
+    } catch {
+      const textarea = document.createElement('textarea');
+      textarea.value = url;
+      textarea.style.position = 'fixed';
+      textarea.style.opacity = '0';
+      document.body.appendChild(textarea);
+      textarea.select();
+      document.execCommand('copy');
+      textarea.remove();
+    }
+    setCopiedPwaOrderId(order.id);
+    setOrderFeedback({
+      type: 'ok',
+      message: `Link Celular/PWA de ${order.petName} copiado para enviar no WhatsApp!`,
+    });
+    window.setTimeout(() => {
+      setCopiedPwaOrderId((prev) => (prev === order.id ? null : prev));
+    }, 3000);
   };
 
   const handleUpdateAddonRow = (
@@ -997,6 +1026,43 @@ export default function HiddenAdminDashboard({
                                   >
                                     Aprovar pagamento manualmente
                                   </button>
+                                )}
+
+                                {order.pwaToken && order.status !== 'cancelado' && (
+                                  <div className="flex items-center gap-1">
+                                    <button
+                                      type="button"
+                                      onClick={() => void handleCopyAdminPwaLink(order)}
+                                      className={`inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium rounded-md border transition-colors cursor-pointer ${
+                                        copiedPwaOrderId === order.id
+                                          ? 'text-white bg-[#16A34A] border-[#16A34A]'
+                                          : 'text-[#9A3412] bg-[#FFF7ED] hover:bg-[#FFEDD5] border-[#FDBA74]'
+                                      }`}
+                                    >
+                                      {copiedPwaOrderId === order.id ? (
+                                        <>
+                                          <Check className="w-3 h-3" />
+                                          Link PWA copiado!
+                                        </>
+                                      ) : (
+                                        <>
+                                          <Smartphone className="w-3 h-3" />
+                                          <Copy className="w-3 h-3" />
+                                          Copiar link Celular/PWA
+                                        </>
+                                      )}
+                                    </button>
+                                    <a
+                                      href={`/pwa/${order.pwaToken}`}
+                                      target="_blank"
+                                      rel="noopener noreferrer"
+                                      title="Abrir app PWA do cliente"
+                                      aria-label={`Abrir app PWA de ${order.petName}`}
+                                      className="inline-flex items-center justify-center w-6 h-6 text-[#9A3412] bg-[#FFF7ED] hover:bg-[#FFEDD5] border border-[#FDBA74] rounded-md transition-colors"
+                                    >
+                                      <ExternalLink className="w-3 h-3" />
+                                    </a>
+                                  </div>
                                 )}
 
                                 {order.status !== 'cancelado' && (

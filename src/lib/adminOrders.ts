@@ -279,6 +279,10 @@ export function normalizeSupabaseOrderRow(row: Record<string, unknown>): HiddenA
       row.max_generation_attempts !== undefined && row.max_generation_attempts !== null
         ? Number(row.max_generation_attempts)
         : undefined,
+    pwaToken:
+      typeof row.pwa_token === 'string' && row.pwa_token.trim().length > 0
+        ? row.pwa_token.trim()
+        : null,
   };
 }
 

@@ -191,7 +191,9 @@ export function StorefrontHero({
 
             {/* Subtitle */}
             <p className="text-sm sm:text-[15px] text-[#63564D] leading-relaxed max-w-xl">
-              Seu pet andando, brincando, espreguiçando e dormindo na sua tela. 100% fiel às fotos dele, leve e sem travar o computador!
+              Seu pet andando, brincando, espreguiçando e dormindo na sua tela. 100% fiel às fotos dele — inclui{' '}
+              <strong className="font-semibold text-[#2A211C]">Desktop Pet para Windows</strong> e{' '}
+              <strong className="font-semibold text-[#2A211C]">versão interativa para Celular e Tablet (Android e iOS)</strong>!
             </p>
 
             {/* Dynamic Pricing + Pix Badges */}
@@ -650,10 +652,10 @@ export function StorefrontHero({
                   </span>
                   <div>
                     <h3 className="text-sm font-bold text-[#2A211C]">
-                      Baixe o ZIP e abra com 2 cliques no Windows
+                      Baixe no Windows e abra no Celular ou Tablet
                     </h3>
                     <p className="text-sm text-[#63564D] mt-1 leading-relaxed">
-                      Seu pet aparece direto sobre a barra de tarefas sem instalar programas pesados, sem travar o computador e funcionando 100% offline.
+                      No Windows, basta 2 cliques no pacote ZIP para o pet viver sobre a barra de tarefas 100% offline. No celular ou tablet (Android e iOS), escaneie o QR Code exclusivo do pedido e adicione à Tela de Início!
                     </p>
                   </div>
                 </li>
@@ -667,10 +669,10 @@ export function StorefrontHero({
                 </h3>
                 <ul className="space-y-3 text-sm text-[#63564D]">
                   {[
+                    'Desktop Pet para Windows + Versão Interativa para Celular e Tablet (Android e iOS)',
                     'Transparência real por pixel — cliques passam direto fora do pet',
                     'Motor nativo 60 FPS leve com física por espécie (voo, pulo, caminhada e soneca)',
-                    'Ícone personalizado na bandeja do Windows com menu de ações e truques',
-                    'Lançador silencioso de 2 cliques — funciona offline no Windows 10 e 11',
+                    'Link exclusivo + QR Code instalável na Tela de Início (funciona até offline)',
                     'Download vitalício do pacote ZIP com todos os sprites PNG inclusos',
                   ].map((item) => (
                     <li key={item} className="flex items-start gap-2.5">

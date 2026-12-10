@@ -7,6 +7,7 @@ import {
   assertOrderAuthorizedForPipeline,
   markOrderStatusReady,
 } from '../_lib/orderGuard.js';
+import { persistOrderSpritesForPwa } from '../_lib/pwaData.js';
 import {
   TARGET_BOTTOM_Y,
   TARGET_FRAME_HEIGHT,
@@ -60,6 +61,8 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
       orderId,
       accessToken,
       isFinalSheet,
+      planType,
+      petIndex,
       sheet,
       pet,
       palette,
@@ -71,6 +74,8 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
       orderId?: string;
       accessToken?: string;
       isFinalSheet?: boolean;
+      planType?: '1_pet' | '2_pets';
+      petIndex?: 1 | 2;
       sheet?: SpriteSheetKind;
       pet?: BackendPetInput;
       palette?: Partial<PetPalette>;
@@ -168,6 +173,20 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
     const compactPreview = createCompactAnchorJpeg(rawSheetBuffer, 1024);
     const rawSheetDataUrl = `data:${compactPreview.mimeType};base64,${compactPreview.base64}`;
 
+    // Best-effort sprite persistence in Supabase Storage so /pwa/:token works across phones & tablets
+    let pwaToken: string | null = null;
+    if (auth.order?.id && processed.sprites.length > 0) {
+      const persisted = await persistOrderSpritesForPwa({
+        orderId: auth.order.id,
+        planType: planType === '2_pets' || petIndex === 2 ? '2_pets' : '1_pet',
+        petIndex: petIndex === 2 ? 2 : 1,
+        sprites: processed.sprites,
+        speciesProfile: safeSpeciesProfile,
+        customActions: sheet === 'tertiary' ? safeCustomActions : undefined,
+      });
+      pwaToken = persisted.pwaToken;
+    }
+
     // Mark order status as "pronto" in Supabase once the final sheet crop completes
     if (isFinalSheet === true && auth.order?.id) {
       await markOrderStatusReady(auth.order.id);
@@ -184,6 +203,7 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
       neutralAnchorMimeType: processed.neutralAnchor?.mimeType,
       neutralAnchorWidth: processed.neutralAnchor?.width,
       neutralAnchorHeight: processed.neutralAnchor?.height,
+      ...(pwaToken ? { pwaToken } : {}),
     });
   } catch (error) {
     console.error('Sprite sheet crop error:', error);

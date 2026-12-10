@@ -18,9 +18,12 @@ import {
   QrCode,
   RefreshCw,
   ShieldCheck,
+  Smartphone,
 } from 'lucide-react';
 import { OrderSpriteSimulator } from './OrderSpriteSimulator';
 import { PixelSpriteCanvas } from './PixelSpriteCanvas';
+import { QrCodeImage } from './QrCodeImage';
+import { PwaInstallGuideModal } from '../pwa/PwaInstallGuideModal';
 import { DEFAULT_PALETTES, SECONDARY_DUO_PALETTE } from '../lib/defaults';
 import { extractApiErrorMessage } from '../lib/httpResponse';
 import { formatBRL } from '../lib/pricing';
@@ -134,6 +137,8 @@ export function OrdersTracker({
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
   const [downloadError, setDownloadError] = useState<string | null>(null);
   const [copiedPixOrderId, setCopiedPixOrderId] = useState<string | null>(null);
+  const [copiedPwaOrderId, setCopiedPwaOrderId] = useState<string | null>(null);
+  const [pwaGuideOpen, setPwaGuideOpen] = useState<boolean>(false);
   const [previewBgMode, setPreviewBgMode] = useState<PreviewBgMode>('split');
   const [sheetFilter, setSheetFilter] = useState<SheetFilterMode>('all');
   const [activePetTab, setActivePetTab] = useState<'pet1' | 'pet2'>('pet1');
@@ -196,6 +201,26 @@ export function OrdersTracker({
         setCopiedPixOrderId((prev) => (prev === orderId ? null : prev));
       }, 3000);
     }
+  };
+
+  const handleCopyPwaLink = async (orderId: string, pwaUrl: string) => {
+    if (!pwaUrl) return;
+    try {
+      await navigator.clipboard.writeText(pwaUrl);
+    } catch {
+      const textarea = document.createElement('textarea');
+      textarea.value = pwaUrl;
+      textarea.style.position = 'fixed';
+      textarea.style.opacity = '0';
+      document.body.appendChild(textarea);
+      textarea.select();
+      document.execCommand('copy');
+      textarea.remove();
+    }
+    setCopiedPwaOrderId(orderId);
+    window.setTimeout(() => {
+      setCopiedPwaOrderId((prev) => (prev === orderId ? null : prev));
+    }, 3000);
   };
 
   const activeHdSprites: GeneratedSpriteAsset[] = useMemo(() => {
@@ -502,6 +527,121 @@ export function OrdersTracker({
                 {downloadError}
               </div>
             )}
+
+            {/* Mobile & Tablet Interactive PWA Delivery Card */}
+            {isOrderPaymentApproved(activeOrder) && activeOrder.status === 'ready' && (
+              <div
+                data-testid="order-pwa-delivery-card"
+                className="p-5 sm:p-6 rounded-2xl bg-[#FAF5EB] border border-[#E6D6BE] flex flex-col md:flex-row items-center gap-5"
+              >
+                {activeOrder.pwaToken ? (
+                  <>
+                    <div className="flex flex-col items-center shrink-0">
+                      <QrCodeImage
+                        value={`${typeof window !== 'undefined' ? window.location.origin : ''}/pwa/${activeOrder.pwaToken}`}
+                        size={140}
+                        alt={`QR Code para abrir ${activeOrder.pets.map((p) => p.name).join(' & ')} no celular`}
+                      />
+                      <p className="text-[11px] text-[#63564D] mt-2 text-center max-w-[160px] leading-snug">
+                        Aponte a câmera do seu celular para abrir na hora
+                      </p>
+                    </div>
+
+                    <div className="flex-1 space-y-3 text-center md:text-left">
+                      <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#FBEAE3] text-[#CC5B3C] text-[11px] font-bold">
+                        <Smartphone className="w-3.5 h-3.5" />
+                        Incluso no seu pedido (Android, iPhone e iPad)
+                      </div>
+                      <h3 className="font-display text-lg font-bold text-[#2A211C] leading-snug">
+                        Tenha seu Pet no Celular e Tablet
+                      </h3>
+                      <p className="text-xs text-[#63564D] leading-relaxed">
+                        Abra a versão interativa com os sprites HD do seu pedido em tela cheia, adicione como ícone na Tela de Início e brinque até offline.
+                      </p>
+
+                      <div className="flex flex-wrap items-center justify-center md:justify-start gap-2.5 pt-1">
+                        <a
+                          href={`/pwa/${activeOrder.pwaToken}`}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1.5 px-4 py-2.5 text-xs font-bold text-white bg-[#E06D4D] hover:bg-[#CC5B3C] rounded-xl transition-colors shadow-xs"
+                        >
+                          <Smartphone className="w-3.5 h-3.5" />
+                          Abrir no Celular / Tablet
+                          <ExternalLink className="w-3.5 h-3.5" />
+                        </a>
+
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void handleCopyPwaLink(
+                              activeOrder.id,
+                              `${window.location.origin}/pwa/${activeOrder.pwaToken}`
+                            )
+                          }
+                          className={`inline-flex items-center gap-1.5 px-4 py-2.5 text-xs font-bold rounded-xl border transition-colors cursor-pointer ${
+                            copiedPwaOrderId === activeOrder.id
+                              ? 'bg-[#16A34A] border-[#16A34A] text-white'
+                              : 'bg-[#FFFDF9] hover:bg-[#F4EAD8] border-[#DFCEB2] text-[#2A211C]'
+                          }`}
+                        >
+                          {copiedPwaOrderId === activeOrder.id ? (
+                            <>
+                              <Check className="w-3.5 h-3.5" />
+                              Link copiado!
+                            </>
+                          ) : (
+                            <>
+                              <Copy className="w-3.5 h-3.5" />
+                              Copiar link do meu pet
+                            </>
+                          )}
+                        </button>
+                      </div>
+
+                      <div className="pt-0.5">
+                        <button
+                          type="button"
+                          onClick={() => setPwaGuideOpen(true)}
+                          className="text-xs font-semibold text-[#5A4636] hover:text-[#E06D4D] underline underline-offset-2 cursor-pointer"
+                        >
+                          Como adicionar à Tela de Início (Android e iPhone)
+                        </button>
+                      </div>
+                    </div>
+                  </>
+                ) : (
+                  <div className="flex-1 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div className="space-y-1">
+                      <p className="font-display text-sm font-bold text-[#2A211C] flex items-center gap-2">
+                        <Smartphone className="w-4 h-4 text-[#E06D4D]" />
+                        Tenha seu Pet no Celular e Tablet
+                      </p>
+                      <p className="text-xs text-[#63564D]">
+                        Clique em atualizar para sincronizar o link exclusivo e o QR Code do seu PixelPet no celular.
+                      </p>
+                    </div>
+                    {onCheckPaymentStatus && (
+                      <button
+                        type="button"
+                        disabled={checkingPaymentOrderId === activeOrder.id}
+                        onClick={() => void onCheckPaymentStatus(activeOrder)}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold text-[#E06D4D] bg-[#FFFDF9] hover:bg-[#F4EAD8] border border-[#DFCEB2] rounded-xl whitespace-nowrap cursor-pointer"
+                      >
+                        <RefreshCw className="w-3.5 h-3.5" />
+                        Sincronizar link mobile
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
+
+            <PwaInstallGuideModal
+              open={pwaGuideOpen}
+              onClose={() => setPwaGuideOpen(false)}
+              petName={activeOrder.pets.map((p) => p.name).join(' & ')}
+            />
 
             {/* HARD PAYMENT GATE: While paymentStatus !== 'approved', lock Sprite Factory & show Pix / Card Mercado Pago flow */}
             {!isOrderPaymentApproved(activeOrder) && (

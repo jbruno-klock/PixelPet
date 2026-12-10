@@ -14,6 +14,8 @@ import paymentStatusHandler from './api/payments/status.js';
 import cancelPaymentHandler from './api/payments/cancel.js';
 import validateCouponHandler from './api/coupons/validate.js';
 import previewPetHandler from './api/preview-pet.js';
+import pwaPetHandler from './api/pwa/pet.js';
+import pwaManifestHandler from './api/pwa/manifest.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -65,6 +67,14 @@ async function createApp() {
 
   app.all('/api/pipeline/package', (req, res) => {
     void packageHandler(req, res);
+  });
+
+  app.all('/api/pwa/pet', (req, res) => {
+    void pwaPetHandler(req, res);
+  });
+
+  app.all('/api/pwa/manifest', (req, res) => {
+    void pwaManifestHandler(req, res);
   });
 
   // Never let unknown /api/* routes fall through to SPA index.html

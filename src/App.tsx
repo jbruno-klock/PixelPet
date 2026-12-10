@@ -8,6 +8,8 @@ import { PetConfigurator, type CheckoutSubmission } from './components/PetConfig
 import { OrdersTracker } from './components/OrdersTracker';
 import { LiveDesktopPet } from './components/LiveDesktopPet';
 import { HiddenAdminGate } from './components/admin/HiddenAdminGate';
+import { PetPwaPage } from './pwa/PetPwaPage';
+import { extractPwaTokenFromLocation } from './pwa/usePwaInstall';
 import type { DemoPetId, QuickStartDraft } from './data/demoPets';
 import {
   SECRET_ADMIN_PATH,
@@ -84,6 +86,7 @@ interface PaymentStatusApiResponse {
   paymentMethod?: string;
   totalPrice?: number;
   paidAt?: string | null;
+  pwaToken?: string | null;
   generationAttempts?: number;
   maxGenerationAttempts?: number;
   orderSummary?: {
@@ -253,6 +256,7 @@ function buildOrderFromStatusResponse(
           : 'pix',
     paymentStatus,
     paidAt: data.paidAt || null,
+    pwaToken: data.pwaToken || null,
     generationAttempts: data.generationAttempts ?? 0,
     maxGenerationAttempts: data.maxGenerationAttempts ?? 3,
     paymentReturnState: paymentReturnState ?? undefined,
@@ -272,6 +276,9 @@ function buildOrderFromStatusResponse(
 function PixelPetApp() {
   const [isSecretRoute, setIsSecretRoute] = useState<boolean>(() =>
     isSecretAdminRoute(window.location.pathname, window.location.hash)
+  );
+  const [pwaRouteToken, setPwaRouteToken] = useState<string | null>(() =>
+    extractPwaTokenFromLocation(window.location.pathname, window.location.hash)
   );
   const [view, setView] = useState<PublicView>('home');
   const [bannerDismissed, setBannerDismissed] = useState(false);
@@ -305,10 +312,11 @@ function PixelPetApp() {
     saveTrackedOrdersToStorage(userOrders);
   }, [userOrders]);
 
-  // Sync hidden route with browser pathname / hash navigation
+  // Sync hidden admin & dedicated /pwa/:token routes with browser navigation
   useEffect(() => {
     const syncRoute = () => {
       setIsSecretRoute(isSecretAdminRoute(window.location.pathname, window.location.hash));
+      setPwaRouteToken(extractPwaTokenFromLocation(window.location.pathname, window.location.hash));
     };
     window.addEventListener('popstate', syncRoute);
     window.addEventListener('hashchange', syncRoute);
@@ -320,15 +328,16 @@ function PixelPetApp() {
 
   // Support ?autostart=1 to jump directly to configurator on public store
   useEffect(() => {
-    if (isSecretRoute) return;
+    if (isSecretRoute || pwaRouteToken) return;
     const params = new URLSearchParams(window.location.search);
     if (params.get('autostart') === '1') {
       setView('configurator');
     }
-  }, [isSecretRoute]);
+  }, [isSecretRoute, pwaRouteToken]);
 
   // Load store config + public row id = 1 from Supabase "store_settings"
   useEffect(() => {
+    if (pwaRouteToken) return;
     let active = true;
     void Promise.all([fetchStoreConfig(), fetchPublicStoreSettingsFromSupabase()]).then(
       ([cfg, supaRes]) => {
@@ -359,10 +368,11 @@ function PixelPetApp() {
     return () => {
       active = false;
     };
-  }, []);
+  }, [pwaRouteToken]);
 
   // Public customer auth listener (optional customer order history)
   useEffect(() => {
+    if (pwaRouteToken) return;
     const unsub = onAuthStateChanged(auth, async (nextUser) => {
       setUser(nextUser);
       if (nextUser) {
@@ -379,7 +389,7 @@ function PixelPetApp() {
       }
     });
     return unsub;
-  }, []);
+  }, [pwaRouteToken]);
 
   const handleSyncQuickSettings = useCallback((settings: HiddenAdminQuickSettings) => {
     setStoreConfig((prev) => ({
@@ -616,6 +626,7 @@ function PixelPetApp() {
 
       const cropSingleSheet = async (params: {
         sheet: SpriteSheetKind;
+        petIndex: 1 | 2;
         pet: PetConfigInput;
         petLabel: string;
         palette?: PetPalette;
@@ -637,6 +648,8 @@ function PixelPetApp() {
           body: {
             ...orderAuthPayload,
             sheet: params.sheet,
+            planType: isDuoOrder ? '2_pets' : '1_pet',
+            petIndex: params.petIndex,
             isFinalSheet: Boolean(params.isFinalSheet),
             pet: params.pet,
             palette: params.palette,
@@ -661,6 +674,10 @@ function PixelPetApp() {
             cropRes.error ||
               `O recorte por detecção de ilhas de ${sheetNumberLabel(params.sheet)} não retornou quadros válidos.`
           );
+        }
+
+        if (cropRes.pwaToken) {
+          patchLocal({ pwaToken: cropRes.pwaToken });
         }
 
         params.sheetCache.croppedSprites[params.sheet] = cropRes.sprites;
@@ -814,6 +831,7 @@ function PixelPetApp() {
         });
         await cropSingleSheet({
           sheet: 'primary',
+          petIndex: params.petIndex,
           pet: params.pet,
           petLabel,
           palette: params.palette,
@@ -905,6 +923,7 @@ function PixelPetApp() {
 
           await cropSingleSheet({
             sheet: item.sheet,
+            petIndex: params.petIndex,
             pet: params.pet,
             petLabel,
             palette: params.palette,
@@ -1143,6 +1162,7 @@ function PixelPetApp() {
                 ? data.totalPrice
                 : existing.totalAmount,
             paidAt: data.paidAt ?? existing.paidAt,
+            pwaToken: data.pwaToken ?? existing.pwaToken,
             generationAttempts:
               typeof data.generationAttempts === 'number'
                 ? data.generationAttempts
@@ -1269,7 +1289,7 @@ function PixelPetApp() {
 
   // Restore ?orderId=...&token=...&payment_return=... when returning from Mercado Pago Checkout Pro
   useEffect(() => {
-    if (isSecretRoute) return;
+    if (isSecretRoute || pwaRouteToken) return;
     const params = new URLSearchParams(window.location.search);
     const returnedOrderId = (params.get('orderId') || '').trim();
     const returnedToken = (params.get('token') || '').trim();
@@ -1296,7 +1316,7 @@ function PixelPetApp() {
     // Clean sensitive token from browser address bar after restoring
     window.history.replaceState({}, '', window.location.pathname || '/');
     void verifyOrderPaymentStatus(returnedOrderId, returnedToken, paymentReturnState);
-  }, [isSecretRoute, verifyOrderPaymentStatus]);
+  }, [isSecretRoute, pwaRouteToken, verifyOrderPaymentStatus]);
 
   const handleSubmitOrder = async (submission: CheckoutSubmission) => {
     setCheckoutError(null);
@@ -1512,6 +1532,11 @@ function PixelPetApp() {
       document.getElementById(sectionId)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
     }
   };
+
+  // Dedicated full-screen Web App / PWA route (/pwa/:token) — hides all store chrome & demo pet
+  if (pwaRouteToken) {
+    return <PetPwaPage token={pwaRouteToken} />;
+  }
 
   // Exclusive hidden admin route (/mostardafofinho or #/mostardafofinho)
   if (isSecretRoute) {
