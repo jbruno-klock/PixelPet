@@ -343,17 +343,18 @@ test('Sheet 2 & Sheet 3 prompts enforce STRICT COLOR & PALETTE LOCK and continuo
   assert.ok(runPoses[3].promptHint.includes('run4 (gathered)') && runPoses[3].promptHint.includes('NEVER sitting upright!'));
 });
 
-test('Windows C# 5.0 engine uses smooth Vx inertia, dynamic WalkFrames, 18px/26px stride-synced frames, and 1.5px ground stride micro-bob', () => {
+test('Windows C# 5.0 engine uses smooth Vx inertia, dynamic WalkFrames, 18px/24px stride-synced frames, and 1.5px ground stride micro-bob', () => {
   const script = buildWindowsEnginePs1();
 
   assert.ok(
-    script.includes('Vx += (targetVx - Vx) * Math.Min(1.0f, dt * 9.0f);'),
+    script.includes('Vx += (targetVx - Vx) * Math.Min(1.0f, dt * 8.5f);'),
     'Must smoothly interpolate horizontal velocity Vx toward targetVx'
   );
   assert.ok(
     script.includes('strideAccum += absMove;') &&
-      script.includes('float threshold = (isRunning ? 26.0f : 18.0f) * scaleFactor;'),
-    'Must synchronize walk/run cycle with real float distance (~18px walk / ~26px run)'
+      script.includes('float effectiveStepScale = scaleFactor * GetEffectiveSpeciesScale();') &&
+      script.includes('float threshold = (isRunning ? 24.0f : 18.0f) * effectiveStepScale;'),
+    'Must synchronize walk/run cycle with real float distance (~18px walk / ~24px run scaled by speciesScale)'
   );
   assert.ok(
     script.includes('strideBobOffsetY = (float)Math.Sin(stridePhase) * 1.5f;'),
@@ -368,7 +369,7 @@ test('Windows C# 5.0 engine uses smooth Vx inertia, dynamic WalkFrames, 18px/26p
       script.includes('if (rawSprites.ContainsKey(walkCandidates[wi]))') &&
       script.includes('WalkFrames = loadedWalkFrames.ToArray();') &&
       script.includes('return WalkFrames[walkCycleIdx % WalkFrames.Length];'),
-    'WalkFrames must be built dynamically from loaded walk1..walk4 sprites without padding missing slots with idle1'
+    'WalkFrames must be built dynamically from loaded walk1..walk8 sprites without padding missing slots with idle1'
   );
   assert.ok(
     !script.includes('stepDistAccum'),
@@ -376,7 +377,7 @@ test('Windows C# 5.0 engine uses smooth Vx inertia, dynamic WalkFrames, 18px/26p
   );
 });
 
-test('Windows C# 5.0 butterfly chase has reachable periodic swoops, flip deadzone hysteresis, jump cooldown, and mid-air OnSwatted hit', () => {
+test('Windows C# 5.0 butterfly chase has reachable periodic swoops, 32px flip deadzone hysteresis, jump cooldown, and mid-air OnSwatted hit', () => {
   const script = buildWindowsEnginePs1();
 
   // PreyForm periodic reachable swoops (85-160px high, ~3.5s cycle -> ~1.4s swoop to 30-55px) + OnSwatted
@@ -387,11 +388,11 @@ test('Windows C# 5.0 butterfly chase has reachable periodic swoops, flip deadzon
   assert.ok(script.includes('highBaseHeight = 85.0f + (float)(rng.NextDouble() * 75.0f);'));
   assert.ok(script.includes('float minX = wa.Left + 80.0f;') && script.includes('float maxX = wa.Right - preyW - 80.0f;'));
 
-  // PetForm anti-freeze cooldowns, 28px deadzone + 0.28s flip hysteresis, 65px crouch (0.22s) -> -430f jump + 1.65s cooldown, mid-air swat
+  // PetForm anti-freeze cooldowns, 32px deadzone + 0.32s flip hysteresis via SetFacingSmooth, 65px crouch (0.22s) -> -430f jump + 1.65s cooldown, mid-air swat
   assert.ok(script.includes('private float butterflyJumpCooldown = 0f;'));
   assert.ok(script.includes('private float preyFlipCooldown = 0f;'));
-  assert.ok(script.includes('if (absDx > 28.0f && preyFlipCooldown <= 0f)'));
-  assert.ok(script.includes('preyFlipCooldown = 0.28f;'));
+  assert.ok(script.includes('if (absDx > 32.0f && preyFlipCooldown <= 0f)'));
+  assert.ok(script.includes('preyFlipCooldown = 0.32f;'));
   assert.ok(script.includes('if (absDx < 65.0f && butterflyJumpCooldown <= 0f && Y >= GroundY - 2.0f)'));
   assert.ok(script.includes('StateTimer = 0.22f;'));
   assert.ok(script.includes('Vy = -430.0f;'));

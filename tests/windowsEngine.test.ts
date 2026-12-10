@@ -11,6 +11,7 @@ import {
 } from '../api/_lib/windowsEngine.js';
 import { sanitizeSpeciesProfile } from '../api/_lib/defaults.js';
 import { buildOrderZipBuffer } from '../api/_lib/handlers/pipelinePackage.js';
+import type { BackendOrderInput } from '../api/_lib/types.js';
 
 function extractEmbeddedCSharp(ps1: string): string {
   const startMarker = "$csharpCode = @'";
@@ -838,15 +839,16 @@ test('v9.4 engine includes ShowWithoutActivation on all 3 forms, tray 63-char li
     'private void StepDuoMeetNap(',
     'private void StepDuoNapTogether(',
     'internal void BeginDuoNapTogether()',
-    'float napSec = 14.0f + (float)(rng.NextDouble() * 6.0);',
+    'float napSec = 10.0f + (float)(rng.NextDouble() * 4.0);',
     'pets[i].TriggerStretch(true);',
     'internal class PixelBichoController : ApplicationContext',
     'internal void CancelDuoActivity(PetForm draggedPet)',
     'controller.CancelDuoActivity(this);',
     'private int duoTagSwapsLeft = 0;',
-    'duoTagSwapsLeft = 2 + rng.Next(2);',
+    'duoTagSwapsLeft = 3 + rng.Next(3);',
     'internal void OnDuoTumbleComplete(PetForm a, PetForm b)',
-    'a.FacingLeft = (a.CenterX < b.CenterX);',
+    'int sepDirA = (a.CenterX <= b.CenterX) ? -1 : 1;',
+    'int sepDirB = -sepDirA;',
     'internal void FinishDuoTag()',
     'if (rng.Next(100) < 45)',
     'Y < GroundY - 8.0f',
@@ -1020,16 +1022,15 @@ test('Fluidity v9.4 upgrade: 60 FPS pre-scaled 1:1 blit, HideToy() anti-CS0108, 
   assert.ok(cs.includes('preyForm.HideToy();'));
   assert.equal(/\bvoid\s+Deactivate\s*\(/.test(codeNoComments), false, 'Must never declare Deactivate() (CS0108)');
 
-  // 3. Dynamic RunFrames + distance-synced walk/run + CrouchCooldown + >=24px horizontal deadzone anti-jitter
+  // 3. Dynamic RunFrames + distance-synced walk/run + CrouchCooldown + >=32px horizontal deadzone anti-jitter
   for (const snippet of [
     'private string[] RunFrames;',
     'private string GetCurrentRunFrameKey()',
     'private float CrouchCooldown = 0f;',
     'private float targetFlipCooldown = 0f;',
     'private void UpdateFacingWithDeadzone(float dx, float deadzonePx, float cooldownSec)',
-    'UpdateFacingWithDeadzone(dx, 28.0f, 0.22f);',
-    'UpdateFacingWithDeadzone(dx, 24.0f, 0.20f);',
-    'UpdateFacingWithDeadzone(Vx, 28.0f, 0.24f);',
+    'UpdateFacingWithDeadzone(dx, 32.0f, 0.32f);',
+    'if (Math.Abs(targetCenterX - CenterX) >= 42.0f && Math.Abs(Vx) >= 28.0f)',
     'CrouchCooldown = 1.65f;',
     'CrouchCooldown = 1.35f;',
     'State = "curious";',
@@ -1055,6 +1056,116 @@ test('Fluidity v9.4 upgrade: 60 FPS pre-scaled 1:1 blit, HideToy() anti-CS0108, 
   assert.ok(cs.includes('map["sleep2"] = new string[] { "sleep1" };'));
   assert.ok(cs.includes('if (sleepBreathTimer >= 0.85f)'));
 });
+
+test('Surgical Windows C# 5.0 fixes: facingLockTimer anti-flip-flop, proportional speciesScale (single & Duo), walk1..8 distance stride, and fluid Duo tag/nap_together', () => {
+  const catAndBeeDuo: BackendOrderInput = {
+    orderNumber: 'PP-2026-BEE-CAT',
+    packageType: 'duo',
+    pets: [
+      {
+        name: 'Mimi',
+        animalType: 'gato',
+        personality: 'carinhoso',
+        accessories: [],
+        customDescription: 'Gatinha malhada',
+      },
+      {
+        name: 'Zuzu',
+        animalType: 'outro',
+        customAnimalLabel: 'Abelha',
+        personality: 'eletrico',
+        accessories: [],
+        customDescription: 'Abelha fofinha com asas brilhantes',
+      },
+    ],
+    toys: ['ball', 'mouse', 'butterfly'],
+  };
+
+  const config = buildPetRuntimeConfig(catAndBeeDuo);
+  assert.equal(config.pets.length, 2);
+  assert.equal(config.pets[0].speciesScale, 0.95);
+  assert.equal(config.pets[1].speciesScale, 0.45);
+  assert.equal(config.pets[0].speciesProfile.speciesScale, 0.95);
+  assert.equal(config.pets[1].speciesProfile.speciesScale, 0.45);
+
+  const ps1 = buildWindowsEnginePs1(catAndBeeDuo);
+  const cs = extractEmbeddedCSharp(ps1);
+
+  // Fix 1: facingLockTimer + SetFacingSmooth + flight long-stretch target + 42px/28px/36px flight rules + 32px quadruped deadzone
+  for (const snippet of [
+    'private float facingLockTimer = 0f;',
+    'internal int Facing {',
+    'internal void SetFacingSmooth(int desiredFacing, bool forceImmediate)',
+    'facingLockTimer = airborneFlyer ? 0.45f : 0.32f;',
+    'float minHorizTravel = Math.Min(usableW * 0.75f, Math.Max(180.0f, wa.Width * 0.18f));',
+    'if (rawDist < 36.0f)',
+    'if (Math.Abs(targetCenterX - CenterX) >= 42.0f && Math.Abs(Vx) >= 28.0f)',
+    'if (Math.Abs(cp.X - CenterX) >= 42.0f && Math.Abs(Vx) >= 28.0f)',
+    'UpdateFacingWithDeadzone(dx, 32.0f, 0.32f);',
+    'if (absDx > 32.0f && preyFlipCooldown <= 0f)',
+  ]) {
+    assert.ok(cs.includes(snippet), `Missing Fix 1 anti-flip-flop snippet: ${snippet}`);
+  }
+
+  // Fix 2: Proportional speciesScale in SpeciesProfileDef + fallback tiers + independent Duo scaling + clickable mins
+  assert.ok(cs.includes('0.95f)'), 'Cat pet1 should emit 0.95f speciesScale');
+  assert.ok(cs.includes('0.45f)'), 'Bee pet2 should emit 0.45f speciesScale');
+  for (const snippet of [
+    'internal float SpeciesScale;',
+    'internal static float ResolveFallbackSpeciesScale(string speciesLabel, string speciesKey)',
+    'return 0.45f;',
+    'return 0.68f;',
+    'return 0.95f;',
+    'return 1.10f;',
+    'internal float GetEffectiveSpeciesScale()',
+    'int minClickableW = (scaleFactor <= 0.80f) ? 64 : ((scaleFactor <= 1.05f) ? 82 : 96);',
+    'petDrawW = Math.Max(minClickableW, (int)Math.Round(baseCanvasW * scaleFactor * spScale));',
+    'petDrawH = Math.Max(48, (int)Math.Round(petDrawW * aspect));',
+  ]) {
+    assert.ok(cs.includes(snippet), `Missing Fix 2 speciesScale snippet: ${snippet}`);
+  }
+
+  // Fix 3: walk1..walk8 & run1..run8 dynamic loading + distance-synced 18/24px threshold (min 10f) + smooth 8.5f Vx
+  for (const snippet of [
+    'string[] walkCandidates = new string[] { "walk1", "walk2", "walk3", "walk4", "walk5", "walk6", "walk7", "walk8" };',
+    'string[] runCandidates = new string[] { "run1", "run2", "run3", "run4", "run5", "run6", "run7", "run8" };',
+    'float effectiveStepScale = scaleFactor * GetEffectiveSpeciesScale();',
+    'float threshold = (isRunning ? 24.0f : 18.0f) * effectiveStepScale;',
+    'if (threshold < 10.0f) threshold = 10.0f;',
+    'Vx += (targetVx - Vx) * Math.Min(1.0f, dt * 8.5f);',
+  ]) {
+    assert.ok(cs.includes(snippet), `Missing Fix 3 distance-stride/Vx snippet: ${snippet}`);
+  }
+
+  // Fix 4: Fluid Duo tag (3-5 swaps, 1.18x chaser, <110px corner dribble, 0.35f catch, POW!, strict opposite sepDirA/-sepDirA),
+  // 2-phase nap_together (>14f walk, 0.90s sleep breath, 10-14s wake via stretch, click/drag cancel on nap_together/tag)
+  for (const snippet of [
+    'duoTagSwapsLeft = 3 + rng.Next(3);',
+    'float chaseSpeed = EffectiveRunSpeed * 1.18f;',
+    'float catchDist = Math.Max(44.0f, (petDrawW + partner.PetW) * 0.35f);',
+    'bool nearLeftEdge = (X < wa.Left + 110.0f);',
+    'bool nearRightEdge = (X > wa.Right - petDrawW - 110.0f);',
+    'SpawnFloatingParticle(rng.Next(2) == 0 ? "POW!" : "\u26A1"',
+    'int sepDirA = (a.CenterX <= b.CenterX) ? -1 : 1;',
+    'int sepDirB = -sepDirA;',
+    'if (Math.Abs(dx) > 14.0f)',
+    'if (sleepBreathTimer >= 0.90f)',
+    'float napSec = 10.0f + (float)(rng.NextDouble() * 4.0);',
+    'if (State == "meet_nap" || State == "nap_together" || State == "tag" || State == "tumble")',
+    'internal void ResetFromDuo(bool resetToIdle)',
+  ]) {
+    assert.ok(cs.includes(snippet), `Missing Fix 4 Duo play snippet: ${snippet}`);
+  }
+
+  // Verify zero C# 6+ forbidden syntax even with the new code
+  const codeOnly = cs.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\r\n]*/g, '').replace(/"(?:\\.|[^"\\])*"/g, '""');
+  assert.equal(/\?\./.test(codeOnly), false, 'Forbidden C# 6 ?. operator detected');
+  assert.equal(/\$"/.test(cs), false, 'Forbidden C# 6 interpolated string detected');
+  assert.equal(/\bout\s+var\b/.test(codeOnly), false, 'Forbidden C# 7 out var detected');
+  assert.equal(/\bnameof\s*\(/.test(codeOnly), false, 'Forbidden C# 6 nameof detected');
+  assert.equal(/=>/.test(codeOnly), false, 'Forbidden => expression body / lambda detected');
+});
+
 
 
 
