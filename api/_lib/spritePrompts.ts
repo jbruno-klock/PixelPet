@@ -18,6 +18,15 @@ export const NEUTRAL_ANCHOR_HEX = '#E6E6E6';
 export const WINGED_SPECIES_MANDATORY_RULE =
   'Wings MUST be drawn as solid opaque pixel art (crisp white and pale sky-blue shading) fully enclosed by a solid 1px dark outline, clearly attached to the back. NO translucent/alpha-blended wings, NO blurry wing motion streaks, NO thin disconnected 1px floating lines.';
 
+export const STRICT_DIRECTION_LOCK_RULE =
+  'STRICT DIRECTION LOCK: EVERY SINGLE FRAME of walk1..4 and run1..4 MUST be in STRICT 90-DEGREE SIDE PROFILE FACING RIGHT (head, snout, eyes, body, and flight direction pointing strictly to the RIGHT edge of each cell). NEVER face left, NEVER look toward the camera/viewer, NEVER turn the head back, NEVER alternate left/right between frames.';
+
+export const FLYER_DIRECTION_LOCK_RULE =
+  'The insect/bird body MUST remain strictly facing RIGHT in all 4 flight frames (head on the right, stinger/tail on the left). ONLY the wings cycle up -> mid-down -> down -> mid-up, with a subtle 2px body bob. NEVER flip the bee horizontally or show front/back views in run1..4.';
+
+export const QUADRUPED_HIND_LEG_PROHIBITION =
+  'CRITICAL: Both BACK LEGS must visibly swing forward and backward just as wide as the front legs. NEVER keep the hind legs frozen in the same angle across frames. NEVER reuse a sitting pose in walk1..4.';
+
 const WINGED_SPECIES_RE =
   /(abelha|\bbee\b|joaninha|ladybug|borboleta|butterfly|lib[eé]lula|dragonfly|vespa|wasp|mariposa|moth|besouro|beetle|vagalume|firefly|inseto|insect|\bave\b|p[aá]ssaro|bird|calopsita|cockatiel|coruja|owl|periquito|parakeet|papagaio|parrot|arara|macaw|can[aá]rio|canary|pombo|pigeon|morcego|\bbat\b|drag[aã]o|dragon|\bfada\b|fairy|wing|asa)/i;
 
@@ -73,10 +82,10 @@ function buildPrimaryPoses(speciesProfile?: SpeciesProfile): SheetPoseSpec[] {
       { name: 'idle2', promptHint: `${idleBase}, gentle blinking eyes closed` },
       { name: 'idle3', promptHint: `${idleBase}, cute curious head tilt` },
       { name: 'sit_front', promptHint: 'resting calmly facing slightly toward viewer, warm adorable expression' },
-      { name: 'walk1', promptHint: `${walkBase}, frame 1 step forward` },
-      { name: 'walk2', promptHint: `${walkBase}, frame 2 tiny mid-hop lift` },
-      { name: 'walk3', promptHint: `${walkBase}, frame 3 alternate step/bob` },
-      { name: 'walk4', promptHint: `${walkBase}, frame 4 landing neatly balanced` },
+      { name: 'walk1', promptHint: `STRICT 90-DEGREE SIDE PROFILE FACING RIGHT (head on right, tail/stinger on left) — ${walkBase}, frame 1 step forward, NEVER look at camera or flip left` },
+      { name: 'walk2', promptHint: `STRICT 90-DEGREE SIDE PROFILE FACING RIGHT (head on right, tail/stinger on left) — ${walkBase}, frame 2 tiny mid-hop lift, NEVER look at camera or flip left` },
+      { name: 'walk3', promptHint: `STRICT 90-DEGREE SIDE PROFILE FACING RIGHT (head on right, tail/stinger on left) — ${walkBase}, frame 3 alternate step/bob, NEVER look at camera or flip left` },
+      { name: 'walk4', promptHint: `STRICT 90-DEGREE SIDE PROFILE FACING RIGHT (head on right, tail/stinger on left) — ${walkBase}, frame 4 landing neatly balanced, NEVER look at camera or flip left` },
       { name: 'happy1', promptHint: `${happyBase}, pose 1` },
       { name: 'happy2', promptHint: `${happyBase}, pose 2 excited bounce celebrating` },
       { name: 'happy3', promptHint: `${happyBase}, pose 3 affectionate cozy happy pose` },
@@ -94,10 +103,10 @@ function buildPrimaryPoses(speciesProfile?: SpeciesProfile): SheetPoseSpec[] {
       { name: 'idle2', promptHint: `${idleBase}, gentle blink and soft fin drift` },
       { name: 'idle3', promptHint: `${idleBase}, curious slight upward tilt` },
       { name: 'sit_front', promptHint: 'floating calmly facing slightly toward viewer, cute expressive eyes' },
-      { name: 'walk1', promptHint: `${walkBase}, frame 1 tail fin sweeping left` },
-      { name: 'walk2', promptHint: `${walkBase}, frame 2 body smoothly gliding straight` },
-      { name: 'walk3', promptHint: `${walkBase}, frame 3 tail fin sweeping right` },
-      { name: 'walk4', promptHint: `${walkBase}, frame 4 pectoral fins stroking smoothly` },
+      { name: 'walk1', promptHint: `STRICT 90-DEGREE SIDE PROFILE FACING RIGHT — ${walkBase}, frame 1 tail fin sweeping left, NEVER face left or camera` },
+      { name: 'walk2', promptHint: `STRICT 90-DEGREE SIDE PROFILE FACING RIGHT — ${walkBase}, frame 2 body smoothly gliding straight, NEVER face left or camera` },
+      { name: 'walk3', promptHint: `STRICT 90-DEGREE SIDE PROFILE FACING RIGHT — ${walkBase}, frame 3 tail fin sweeping right, NEVER face left or camera` },
+      { name: 'walk4', promptHint: `STRICT 90-DEGREE SIDE PROFILE FACING RIGHT — ${walkBase}, frame 4 pectoral fins stroking smoothly, NEVER face left or camera` },
       { name: 'happy1', promptHint: `${happyBase}, frame 1 cheerful upward curve` },
       { name: 'happy2', promptHint: `${happyBase}, frame 2 excited fin flare` },
       { name: 'happy3', promptHint: `${happyBase}, frame 3 affectionate happy float` },
@@ -115,10 +124,10 @@ function buildPrimaryPoses(speciesProfile?: SpeciesProfile): SheetPoseSpec[] {
       { name: 'idle2', promptHint: `${idleBase}, gentle blinking eyes closed` },
       { name: 'idle3', promptHint: `${idleBase}, curious slight head tilt` },
       { name: 'sit_front', promptHint: 'resting low facing slightly toward viewer with adorable friendly expression' },
-      { name: 'walk1', promptHint: `${walkBase}, frame 1 forward extension` },
-      { name: 'walk2', promptHint: `${walkBase}, frame 2 mid-glide shift` },
-      { name: 'walk3', promptHint: `${walkBase}, frame 3 alternate stride/coil` },
-      { name: 'walk4', promptHint: `${walkBase}, frame 4 recovery step/coil` },
+      { name: 'walk1', promptHint: `STRICT 90-DEGREE SIDE PROFILE FACING RIGHT — ${walkBase}, frame 1 forward extension, NEVER face left or camera` },
+      { name: 'walk2', promptHint: `STRICT 90-DEGREE SIDE PROFILE FACING RIGHT — ${walkBase}, frame 2 mid-glide shift, NEVER face left or camera` },
+      { name: 'walk3', promptHint: `STRICT 90-DEGREE SIDE PROFILE FACING RIGHT — ${walkBase}, frame 3 alternate stride/coil, NEVER face left or camera` },
+      { name: 'walk4', promptHint: `STRICT 90-DEGREE SIDE PROFILE FACING RIGHT — ${walkBase}, frame 4 recovery step/coil, NEVER face left or camera` },
       { name: 'happy1', promptHint: `${happyBase}, pose 1` },
       { name: 'happy2', promptHint: `${happyBase}, pose 2 excited lifted head` },
       { name: 'happy3', promptHint: `${happyBase}, pose 3 affectionate cozy smile` },
@@ -138,19 +147,19 @@ function buildPrimaryPoses(speciesProfile?: SpeciesProfile): SheetPoseSpec[] {
     { name: 'sit_front', promptHint: 'resting/sitting calmly facing slightly toward viewer, warm adorable smile' },
     {
       name: 'walk1',
-      promptHint: `full side-profile walking cycle facing right — walk1 (contact): front-left paw reaching forward touching ground, front-right paw pushing back, HIND-RIGHT leg stepping forward under belly, HIND-LEFT leg fully extended backward pushing off ground, subtle hip and tail motion${walkHint}`,
+      promptHint: `STRICT 90-DEGREE SIDE PROFILE FACING RIGHT — walk1 (WIDE OPEN SCISSOR A): front-LEFT leg stretched far forward, front-RIGHT leg angled far backward; HIND-RIGHT leg stepped forward under belly, HIND-LEFT leg stretched far backward behind the hip. Clear empty gap visible between front and hind legs; body slightly lower${walkHint}`,
     },
     {
       name: 'walk2',
-      promptHint: `full side-profile walking cycle facing right — walk2 (passing): front-left leg vertical supporting weight, front-right paw lifted bent forward, HIND-RIGHT leg vertical under hip, HIND-LEFT hind paw lifted mid-stride, natural hip bob and tail sway${walkHint}`,
+      promptHint: `STRICT 90-DEGREE SIDE PROFILE FACING RIGHT — walk2 (CROSSED PASSING A): front-LEFT leg straight vertical under chest, front-RIGHT paw lifted high bent forward; HIND-RIGHT leg straight vertical under hip, HIND-LEFT hind paw lifted forward crossing behind it; body 3px higher, tail slightly up${walkHint}`,
     },
     {
       name: 'walk3',
-      promptHint: `full side-profile walking cycle facing right — walk3 (opposite contact): front-right paw reaching forward touching ground, front-left paw pushing back, HIND-LEFT leg stepping forward under belly, HIND-RIGHT leg fully extended backward pushing off ground, subtle hip and tail motion${walkHint}`,
+      promptHint: `STRICT 90-DEGREE SIDE PROFILE FACING RIGHT — walk3 (WIDE OPEN SCISSOR B — mirror leg roles): front-RIGHT leg stretched far forward, front-LEFT leg angled far backward; HIND-LEFT leg stepped forward under belly, HIND-RIGHT leg stretched far backward behind the hip; body slightly lower${walkHint}`,
     },
     {
       name: 'walk4',
-      promptHint: `full side-profile walking cycle facing right — walk4 (opposite passing): front-right leg vertical supporting weight, front-left paw lifted bent forward, HIND-LEFT leg vertical under hip, HIND-RIGHT hind paw lifted mid-stride, natural hip bob and tail sway${walkHint}`,
+      promptHint: `STRICT 90-DEGREE SIDE PROFILE FACING RIGHT — walk4 (CROSSED PASSING B): front-RIGHT leg straight vertical under chest, front-LEFT paw lifted high bent forward; HIND-LEFT leg straight vertical under hip, HIND-RIGHT hind paw lifted forward; body 3px higher, tail gently swaying${walkHint}`,
     },
     { name: 'happy1', promptHint: `happy joyful pose facing right, cheerful squinted smiling eyes${happyHint}` },
     { name: 'happy2', promptHint: `excited happy bounce pose, beaming expression${happyHint}` },
@@ -170,22 +179,22 @@ function buildSecondaryPoses(speciesProfile?: SpeciesProfile): SheetPoseSpec[] {
       {
         name: 'run1',
         promptHint:
-          '4-beat flight cycle facing right, body centered in cell with wide clear #FF00FF margin around wings — upstroke: solid opaque outlined wings spread wide upward above the back',
+          'STRICT 90-DEGREE SIDE PROFILE FACING RIGHT (head on the right, stinger/tail on the left, subtle 2px body bob, NEVER flip horizontally or show front/back views), 4-beat flight cycle, body centered in cell with wide clear #FF00FF margin around wings — upstroke: solid opaque outlined wings spread wide upward above the back',
       },
       {
         name: 'run2',
         promptHint:
-          '4-beat flight cycle facing right, body centered in cell with wide clear #FF00FF margin around wings — mid-downstroke: solid opaque outlined wings sweeping halfway down',
+          'STRICT 90-DEGREE SIDE PROFILE FACING RIGHT (head on the right, stinger/tail on the left, subtle 2px body bob, NEVER flip horizontally or show front/back views), 4-beat flight cycle, body centered in cell with wide clear #FF00FF margin around wings — mid-downstroke: solid opaque outlined wings sweeping halfway down',
       },
       {
         name: 'run3',
         promptHint:
-          '4-beat flight cycle facing right, body centered in cell with wide clear #FF00FF margin around wings — downstroke: solid opaque outlined wings spread wide downward below body level',
+          'STRICT 90-DEGREE SIDE PROFILE FACING RIGHT (head on the right, stinger/tail on the left, subtle 2px body bob, NEVER flip horizontally or show front/back views), 4-beat flight cycle, body centered in cell with wide clear #FF00FF margin around wings — downstroke: solid opaque outlined wings spread wide downward below body level',
       },
       {
         name: 'run4',
         promptHint:
-          '4-beat flight cycle facing right, body centered in cell with wide clear #FF00FF margin around wings — mid-upstroke: solid opaque outlined wings lifting halfway back up',
+          'STRICT 90-DEGREE SIDE PROFILE FACING RIGHT (head on the right, stinger/tail on the left, subtle 2px body bob, NEVER flip horizontally or show front/back views), 4-beat flight cycle, body centered in cell with wide clear #FF00FF margin around wings — mid-upstroke: solid opaque outlined wings lifting halfway back up',
       },
       { name: 'crouch', promptHint: 'crouched low ready to take off facing right, intense curious eyes' },
       { name: 'stalk', promptHint: 'leaning forward curiously facing right peering closely' },
@@ -203,10 +212,10 @@ function buildSecondaryPoses(speciesProfile?: SpeciesProfile): SheetPoseSpec[] {
     const sleepBase = ov.sleep || 'calmly floating horizontally asleep with eyes gently closed and relaxed fins';
     const jumpBase = ov.jump || 'playful curved upward dart through water facing right';
     return [
-      { name: 'run1', promptHint: `${runBase}, frame 1 sleek forward thrust` },
-      { name: 'run2', promptHint: `${runBase}, frame 2 tail fin snapped powerfully left` },
-      { name: 'run3', promptHint: `${runBase}, frame 3 streamlined glide burst` },
-      { name: 'run4', promptHint: `${runBase}, frame 4 tail fin snapped powerfully right` },
+      { name: 'run1', promptHint: `STRICT 90-DEGREE SIDE PROFILE FACING RIGHT — ${runBase}, frame 1 sleek forward thrust` },
+      { name: 'run2', promptHint: `STRICT 90-DEGREE SIDE PROFILE FACING RIGHT — ${runBase}, frame 2 tail fin snapped powerfully left` },
+      { name: 'run3', promptHint: `STRICT 90-DEGREE SIDE PROFILE FACING RIGHT — ${runBase}, frame 3 streamlined glide burst` },
+      { name: 'run4', promptHint: `STRICT 90-DEGREE SIDE PROFILE FACING RIGHT — ${runBase}, frame 4 tail fin snapped powerfully right` },
       { name: 'crouch', promptHint: 'poised still hovering intently facing right ready to dart' },
       { name: 'stalk', promptHint: 'slow stealthy horizontal underwater glide facing right with curious eyes' },
       { name: 'jump', promptHint: `${jumpBase}` },
@@ -223,10 +232,10 @@ function buildSecondaryPoses(speciesProfile?: SpeciesProfile): SheetPoseSpec[] {
     const sleepBase = ov.sleep || 'peacefully coiled up or tucked cozy asleep on the ground with eyes closed';
     const jumpBase = ov.jump || 'quick animated forward lunge/peek low to the ground facing right';
     return [
-      { name: 'run1', promptHint: `${runBase}, frame 1` },
-      { name: 'run2', promptHint: `${runBase}, frame 2` },
-      { name: 'run3', promptHint: `${runBase}, frame 3` },
-      { name: 'run4', promptHint: `${runBase}, frame 4` },
+      { name: 'run1', promptHint: `STRICT 90-DEGREE SIDE PROFILE FACING RIGHT — ${runBase}, frame 1` },
+      { name: 'run2', promptHint: `STRICT 90-DEGREE SIDE PROFILE FACING RIGHT — ${runBase}, frame 2` },
+      { name: 'run3', promptHint: `STRICT 90-DEGREE SIDE PROFILE FACING RIGHT — ${runBase}, frame 3` },
+      { name: 'run4', promptHint: `STRICT 90-DEGREE SIDE PROFILE FACING RIGHT — ${runBase}, frame 4` },
       { name: 'crouch', promptHint: 'hunkered down low and alert facing right' },
       { name: 'stalk', promptHint: 'slow stealthy creeping glide close to the ground facing right' },
       { name: 'jump', promptHint: `${jumpBase}` },
@@ -247,19 +256,19 @@ function buildSecondaryPoses(speciesProfile?: SpeciesProfile): SheetPoseSpec[] {
     return [
       {
         name: 'run1',
-        promptHint: `dynamic gallop/bounding cycle facing right — run1 (push-off): hind legs pushing hard off the ground, front paws lifted stretching forward, body leaning forward${runHint}`,
+        promptHint: `STRICT 90-DEGREE SIDE PROFILE FACING RIGHT — dynamic gallop/bounding cycle — run1 (push-off): hind legs pushing hard off the ground, front paws lifted stretching forward, body leaning forward${runHint}`,
       },
       {
         name: 'run2',
-        promptHint: `dynamic gallop/bounding cycle facing right — run2 (low stretch): body stretched horizontally LOW near the ground, front paws reaching forward, hind legs trailing back (NOT floating high up, NOT standing still)${runHint}`,
+        promptHint: `STRICT 90-DEGREE SIDE PROFILE FACING RIGHT — dynamic gallop/bounding cycle — run2 (low stretch): body stretched horizontally LOW near the ground, front paws reaching forward, hind legs trailing back (NOT floating high up, NOT standing still)${runHint}`,
       },
       {
         name: 'run3',
-        promptHint: `dynamic gallop/bounding cycle facing right — run3 (front catch): front paws landing/planting on the ground, hind legs curling forward underneath the belly${runHint}`,
+        promptHint: `STRICT 90-DEGREE SIDE PROFILE FACING RIGHT — dynamic gallop/bounding cycle — run3 (front catch): front paws landing/planting on the ground, hind legs curling forward underneath the belly${runHint}`,
       },
       {
         name: 'run4',
-        promptHint: `dynamic gallop/bounding cycle facing right — run4 (gathered): spine arched/bunched tightly, front and hind paws tucked/crossing under the belly ready to spring (NEVER sitting upright!)${runHint}`,
+        promptHint: `STRICT 90-DEGREE SIDE PROFILE FACING RIGHT — dynamic gallop/bounding cycle — run4 (gathered): spine arched/bunched tightly, front and hind paws tucked/crossing under the belly ready to spring (NEVER sitting upright!)${runHint}`,
       },
       { name: 'crouch', promptHint: 'low crouched ready stance facing right, focused cute eyes' },
       { name: 'stalk', promptHint: 'stealthy low sneaking stride facing right, intense curious eyes' },
@@ -276,19 +285,19 @@ function buildSecondaryPoses(speciesProfile?: SpeciesProfile): SheetPoseSpec[] {
   return [
     {
       name: 'run1',
-      promptHint: `grounded 4-phase gallop running cycle facing right — run1 (push-off): hind legs pushing hard off the ground, front paws lifted stretching forward, body leaning forward${runHint}`,
+      promptHint: `STRICT 90-DEGREE SIDE PROFILE FACING RIGHT — grounded 4-phase gallop running cycle — run1 (push-off): hind legs pushing hard off the ground, front paws lifted stretching forward, body leaning forward${runHint}`,
     },
     {
       name: 'run2',
-      promptHint: `grounded 4-phase gallop running cycle facing right — run2 (low stretch): body stretched horizontally LOW near the ground, front paws reaching forward, hind legs trailing back (NOT floating high up, NOT standing still)${runHint}`,
+      promptHint: `STRICT 90-DEGREE SIDE PROFILE FACING RIGHT — grounded 4-phase gallop running cycle — run2 (low stretch): body stretched horizontally LOW near the ground, front paws reaching forward, hind legs trailing back (NOT floating high up, NOT standing still)${runHint}`,
     },
     {
       name: 'run3',
-      promptHint: `grounded 4-phase gallop running cycle facing right — run3 (front catch): front paws landing/planting on the ground, hind legs curling forward underneath the belly${runHint}`,
+      promptHint: `STRICT 90-DEGREE SIDE PROFILE FACING RIGHT — grounded 4-phase gallop running cycle — run3 (front catch): front paws landing/planting on the ground, hind legs curling forward underneath the belly${runHint}`,
     },
     {
       name: 'run4',
-      promptHint: `grounded 4-phase gallop running cycle facing right — run4 (gathered): spine arched/bunched tightly, front and hind paws tucked/crossing under the belly ready to spring (NEVER sitting upright!)${runHint}`,
+      promptHint: `STRICT 90-DEGREE SIDE PROFILE FACING RIGHT — grounded 4-phase gallop running cycle — run4 (gathered): spine arched/bunched tightly, front and hind paws tucked/crossing under the belly ready to spring (NEVER sitting upright!)${runHint}`,
     },
     { name: 'crouch', promptHint: 'low crouched ready stance facing right, focused cute eyes' },
     { name: 'stalk', promptHint: 'stealthy low sneaking stride facing right, intense curious eyes' },
@@ -648,14 +657,19 @@ APPROVED PIXEL ART PREVIEW ANCHOR (CRITICAL — 100% VISUAL CONSISTENCY):
 
   const walkCycleRule =
     profile.locomotionType === 'quadruped' || profile.locomotionType === 'hopper'
-      ? '\n- STRICT 4-PAW SIDE-PROFILE WALK CYCLE RULE: ALL four walk poses (walk1, walk2, walk3, walk4) MUST be drawn in full side-profile (facing right) with distinct contact/passing articulation of BOTH front paws AND BOTH hind legs plus subtle hip/tail motion. NEVER freeze the back legs, NEVER draw a sitting or standing-still pose in walk1..walk4, all 4 legs must visibly alternate positions across the 4 frames.'
+      ? `\n- STRICT 4-PAW SIDE-PROFILE WALK CYCLE RULE: ALL four walk poses (walk1, walk2, walk3, walk4) MUST be drawn in STRICT 90-DEGREE SIDE PROFILE FACING RIGHT with exaggerated, unmistakable alternating articulation of BOTH front paws AND BOTH hind legs (wide open scissor A -> crossed passing A -> wide open scissor B -> crossed passing B) plus subtle hip/tail motion. NEVER freeze the back legs, NEVER draw a sitting or standing-still pose in walk1..walk4, all 4 legs must visibly alternate positions across the 4 frames. ${QUADRUPED_HIND_LEG_PROHIBITION}`
       : '';
 
   const wingedRule = winged
     ? `\n- WINGED SPECIES RULE (MANDATORY IN EVERY POSE): ${WINGED_SPECIES_MANDATORY_RULE}`
     : '';
 
+  const directionLockTopBlock = winged || profile.locomotionType === 'flyer'
+    ? `\n${STRICT_DIRECTION_LOCK_RULE}\n${FLYER_DIRECTION_LOCK_RULE}`
+    : `\n${STRICT_DIRECTION_LOCK_RULE}`;
+
   return `Create the ${grid.title} (exact ${grid.cols} columns x ${grid.rows} rows = ${grid.poses.length} widely separated 16-bit HD sprites) for a custom Windows Desktop Pet based faithfully on the attached reference image(s).
+${directionLockTopBlock}
 ${previewAnchorBlock}
 ${CORE_STYLE_REQUIREMENTS}${walkCycleRule}${wingedRule}
 
@@ -715,17 +729,24 @@ export function buildAnchoredSheetPrompt(params: {
   const runCycleRule =
     grid.sheet === 'secondary' &&
     (profile.locomotionType === 'quadruped' || profile.locomotionType === 'hopper')
-      ? '\n- STRICT GROUNDED 4-PHASE GALLOP RULE: ALL four run poses (run1, run2, run3, run4) MUST depict a real grounded gallop in side-profile facing right: run1 (push-off) with hind legs pushing hard off ground & front paws stretched forward, run2 (low stretch) stretched horizontally LOW near ground (NOT floating high up, NOT standing still), run3 (front catch) with front paws landing on ground & hind legs curling forward, run4 (gathered) with spine arched and paws tucked/crossing under belly ready to spring (NEVER sitting upright!).'
+      ? '\n- STRICT GROUNDED 4-PHASE GALLOP RULE: ALL four run poses (run1, run2, run3, run4) MUST depict a real grounded gallop in STRICT 90-DEGREE SIDE PROFILE FACING RIGHT: run1 (push-off) with hind legs pushing hard off ground & front paws stretched forward, run2 (low stretch) stretched horizontally LOW near ground (NOT floating high up, NOT standing still), run3 (front catch) with front paws landing on ground & hind legs curling forward, run4 (gathered) with spine arched and paws tucked/crossing under belly ready to spring (NEVER sitting upright!).'
       : grid.sheet === 'secondary' && profile.locomotionType === 'flyer'
-        ? '\n- STRICT 4-BEAT FLIGHT CYCLE RULE: ALL four run poses (run1, run2, run3, run4) MUST clearly alternate wing angles (upstroke, mid-downstroke, downstroke, mid-upstroke) with the body centered inside each cell and wide clear empty margin around the wings.'
+        ? `\n- STRICT 4-BEAT FLIGHT CYCLE RULE: ALL four run poses (run1, run2, run3, run4) MUST clearly alternate wing angles (upstroke, mid-downstroke, downstroke, mid-upstroke) with the body centered inside each cell and wide clear empty margin around the wings. ${FLYER_DIRECTION_LOCK_RULE}`
         : '';
 
   const wingedRule = winged
     ? `\n- WINGED SPECIES RULE (MANDATORY IN EVERY POSE): ${WINGED_SPECIES_MANDATORY_RULE}`
     : '';
 
-  return `Create the ${grid.title} (exact ${grid.cols} columns x ${grid.rows} rows = ${grid.poses.length} widely separated 16-bit HD sprites) for the EXACT SAME pixel art character shown in the attached PRIMARY MASTER SPRITE SHEET reference image (presented on a neutral light-gray ${NEUTRAL_ANCHOR_HEX} background strictly for clean, uncontaminated color reference; draw THIS NEW sheet on 100% pure flat solid magenta ${CHROMA_BG_HEX}).
+  const directionLockTopBlock =
+    grid.sheet === 'secondary'
+      ? winged || profile.locomotionType === 'flyer'
+        ? `\n${STRICT_DIRECTION_LOCK_RULE}\n${FLYER_DIRECTION_LOCK_RULE}\n`
+        : `\n${STRICT_DIRECTION_LOCK_RULE}\n`
+      : '';
 
+  return `Create the ${grid.title} (exact ${grid.cols} columns x ${grid.rows} rows = ${grid.poses.length} widely separated 16-bit HD sprites) for the EXACT SAME pixel art character shown in the attached PRIMARY MASTER SPRITE SHEET reference image (presented on a neutral light-gray ${NEUTRAL_ANCHOR_HEX} background strictly for clean, uncontaminated color reference; draw THIS NEW sheet on 100% pure flat solid magenta ${CHROMA_BG_HEX}).
+${directionLockTopBlock}
 VISUAL ANCHOR CONSISTENCY (CRITICAL):
 - Match the attached primary sprite sheet's exact art style, 16-bit HD pixel density, 1px dark closed outline weight, head-to-body ratio, real species anatomy, appendages, eyes, facial expression style, colors, markings, and accessories 100% identically.
 - STRICT COLOR & PALETTE LOCK: Match the EXACT fur/coat/feather RGB colors, warmth, and 3-to-4 tone shading of the reference sprites on ${NEUTRAL_ANCHOR_HEX}. NEVER let the ${CHROMA_BG_HEX} background tint or shift gray, white, yellow, brown, or green colors.

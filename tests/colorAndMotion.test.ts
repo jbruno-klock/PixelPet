@@ -328,10 +328,10 @@ test('Sheet 2 & Sheet 3 prompts enforce STRICT COLOR & PALETTE LOCK and continuo
   const primaryGrid = getPrimarySheetGrid(catProfile);
   const walkPoses = primaryGrid.poses.filter((p) => p.name.startsWith('walk'));
   assert.equal(walkPoses.length, 4);
-  assert.ok(walkPoses[0].promptHint.includes('walk1 (contact)') && walkPoses[0].promptHint.includes('HIND-RIGHT leg stepping forward'));
-  assert.ok(walkPoses[1].promptHint.includes('walk2 (passing)') && walkPoses[1].promptHint.includes('HIND-LEFT hind paw lifted'));
-  assert.ok(walkPoses[2].promptHint.includes('walk3 (opposite contact)') && walkPoses[2].promptHint.includes('HIND-LEFT leg stepping forward'));
-  assert.ok(walkPoses[3].promptHint.includes('walk4 (opposite passing)') && walkPoses[3].promptHint.includes('HIND-RIGHT hind paw lifted'));
+  assert.ok(walkPoses[0].promptHint.includes('walk1 (WIDE OPEN SCISSOR A)') && walkPoses[0].promptHint.includes('HIND-RIGHT leg stepped forward'));
+  assert.ok(walkPoses[1].promptHint.includes('walk2 (CROSSED PASSING A)') && walkPoses[1].promptHint.includes('HIND-LEFT hind paw lifted'));
+  assert.ok(walkPoses[2].promptHint.includes('walk3 (WIDE OPEN SCISSOR B — mirror leg roles)') && walkPoses[2].promptHint.includes('HIND-LEFT leg stepped forward'));
+  assert.ok(walkPoses[3].promptHint.includes('walk4 (CROSSED PASSING B)') && walkPoses[3].promptHint.includes('HIND-RIGHT hind paw lifted'));
 
   // Grounded 4-phase gallop run cycle forbidding floating high or sitting upright
   const secondaryGrid = getSecondarySheetGrid('carinhoso', catProfile);

@@ -284,6 +284,11 @@ INSTRUÇÕES OBRIGATÓRIAS:
    - "locomotionType": um entre "quadruped" | "hopper" | "flyer" | "crawler" | "aquatic".
    - "anatomySummary": descrição fiel em INGLÊS da anatomia real do animal na foto (ex.: feathers, yellow crest, curved beak, 2 small bird feet, folded/spread wings for a cockatiel; iridescent scales and long flowing dorsal/tail fins, NO legs/fur for a betta fish; hard domed shell and short sturdy feet for a turtle; long limbless scaled body for a snake). SEMPRE deixe claro o que o animal TEM e o que NÃO TEM se não for mamífero quadrúpede.
    - "speedMultiplier": número entre 0.35 (tartaruga/caracol) e 1.35 (ave/esquilo).
+   - "speciesScale": número decimal (float entre 0.42 e 1.15) proporcional ao porte real da espécie (usado APENAS nos metadados de escala na tela — NUNCA reduz a resolução dos PNGs 16-bit HD):
+     * Insetos pequenos (abelha, joaninha, borboleta, besouro, libélula, formiga): 0.45
+     * Animais bem pequenos (hamster, ratinho, periquito, calopsita pequena, peixe betta, sapinho, tartaruguinha): 0.68
+     * Animais médios (gato, coelho, cão pequeno/médio, furão, porquinho-da-índia, coruja, papagaio): 0.95 a 1.00
+     * Animais grandes (cão grande, lobo, capivara, cavalo, dragão): 1.10
    - "canJumpHigh": false para tartaruga, caracol, cobra, peixe/aquático; true para os demais.
    - "toyStyle": um entre "ball_yarn" | "ball_tennis" | "seed_treat" | "bubble_orb" | "insect_toy".
    - "toyLabelPt": rótulo curto em português para o brinquedo no menu (ex.: "Jogar semente / petisco", "Soltar bolhas de ar", "Soltar inseto", "Jogar bolinha").
@@ -359,6 +364,11 @@ Retorne estritamente JSON no schema especificado.`,
           type: Type.NUMBER,
           description: 'Multiplicador de velocidade entre 0.35 (tartaruga/caracol) e 1.35 (ave/esquilo)',
         },
+        speciesScale: {
+          type: Type.NUMBER,
+          description:
+            'Proporção de tamanho na tela entre 0.42 e 1.15 (insetos pequenos: 0.45; animais bem pequenos: 0.68; médios: 0.95 a 1.00; grandes: 1.10). Apenas metadado, não reduz resolução dos PNGs.',
+        },
         canJumpHigh: {
           type: Type.BOOLEAN,
           description: 'false para tartaruga, caracol, cobra, peixe; true para os demais',
@@ -406,6 +416,7 @@ Retorne estritamente JSON no schema especificado.`,
         'locomotionType',
         'anatomySummary',
         'speedMultiplier',
+        'speciesScale',
         'canJumpHigh',
         'toyStyle',
         'toyLabelPt',
@@ -475,6 +486,16 @@ Retorne estritamente JSON no schema especificado.`,
         secondaryPalette: paletteSchema,
         speciesProfile: speciesProfileSchema,
         secondarySpeciesProfile: speciesProfileSchema,
+        speciesScale: {
+          type: Type.NUMBER,
+          description:
+            'Proporção de tamanho sugerida do Pet 1 entre 0.42 e 1.15 (insetos pequenos: 0.45; bem pequenos: 0.68; médios: 0.95..1.00; grandes: 1.10).',
+        },
+        secondarySpeciesScale: {
+          type: Type.NUMBER,
+          description:
+            'Proporção de tamanho sugerida do Pet 2 entre 0.42 e 1.15 (somente em pacote Dupla).',
+        },
         visualTraits: {
           type: Type.ARRAY,
           items: { type: Type.STRING },
@@ -500,7 +521,7 @@ Retorne estritamente JSON no schema especificado.`,
             'Até 3 truques/comportamentos exclusivos do Pet 2 (somente em pacote Dupla).',
         },
       },
-      required: ['characterSheet', 'palette', 'speciesProfile', 'visualTraits', 'customActions'],
+      required: ['characterSheet', 'palette', 'speciesProfile', 'speciesScale', 'visualTraits', 'customActions'],
     };
 
     const candidates = modelChain.map((modelName) => ({
@@ -538,6 +559,8 @@ Retorne estritamente JSON no schema especificado.`,
       secondaryPalette?: Partial<PetPalette>;
       speciesProfile?: Partial<SpeciesProfile>;
       secondarySpeciesProfile?: Partial<SpeciesProfile>;
+      speciesScale?: number;
+      secondarySpeciesScale?: number;
       visualTraits?: string[];
       customActions?: CustomActionDef[];
       secondaryVisualTraits?: string[];
@@ -556,14 +579,18 @@ Retorne estritamente JSON no schema especificado.`,
     const speciesProfile = sanitizeSpeciesProfile(
       parsed.speciesProfile,
       normalizedPets[0].animalType,
-      normalizedPets[0].customAnimalLabel
+      normalizedPets[0].customAnimalLabel,
+      normalizedPets[0].size,
+      parsed.speciesScale
     );
     const secondarySpeciesProfile =
       effectiveIsDuo && normalizedPets[1]
         ? sanitizeSpeciesProfile(
             parsed.secondarySpeciesProfile,
             normalizedPets[1].animalType,
-            normalizedPets[1].customAnimalLabel
+            normalizedPets[1].customAnimalLabel,
+            normalizedPets[1].size,
+            parsed.secondarySpeciesScale
           )
         : undefined;
 
@@ -622,6 +649,8 @@ Retorne estritamente JSON no schema especificado.`,
         : undefined,
       speciesProfile,
       secondarySpeciesProfile,
+      speciesScale: speciesProfile.speciesScale,
+      secondarySpeciesScale: secondarySpeciesProfile?.speciesScale,
       visualTraits,
       customActions,
       secondaryVisualTraits,

@@ -306,13 +306,80 @@ export function isCatSpeciesHint(
   return CAT_SPECIES_HINT_RE.test(combined);
 }
 
+export const MIN_SPECIES_SCALE = 0.42;
+export const MAX_SPECIES_SCALE = 1.15;
+
+const SMALL_INSECT_SCALE_RE =
+  /(abelha|\bbee\b|joaninha|ladybug|borboleta|butterfly|besouro|beetle|lib[eé]lula|dragonfly|formiga|\bant\b|vespa|wasp|mariposa|moth|vagalume|firefly|grilo|cricket|inseto|insect)/i;
+const TINY_ANIMAL_SCALE_RE =
+  /(hamster|ratinho|camundongo|\brato\b|mouse|gerbil|periquito|parakeet|budgie|calopsita|cockatiel|can[aá]rio|canary|beija[- ]flor|passarinho|peixe|betta|\bfish\b|axolote|sapinho|\bsapo\b|\br[aã]\b|perereca|frog|tartaruguinha|caracol|lesma|gecko)/i;
+const LARGE_ANIMAL_SCALE_RE =
+  /(c[aã]o\s+grande|cachorro\s+grande|lobo|wolf|capivara|capybara|cavalo|horse|drag[aã]o|dragon|urso|bear|le[aã]o|lion|tigre|tiger|golden|labrador|husky|pastor|rottweiler|s[aã]o\s+bernardo|dogue|doberman|border\s*collie|alpaca|lhama)/i;
+const MEDIUM_SMALL_SCALE_RE =
+  /(gato|gata|gatinh[oa]|\bcat\b|coelho|rabbit|fur[aã]o|ferret|porquinho[- ]da[- ][ií]ndia|guinea\s*pig|coruja|owl|papagaio|parrot|arara|macaw|chinchila|ouri[cç]o|hedgehog)/i;
+
+/**
+ * Infers proportional screen scale (0.42..1.15) from real-world species size.
+ * Metadata-only: NEVER downscales cropped 16-bit HD sprite PNGs.
+ */
+export function inferDefaultSpeciesScale(
+  animalType: AnimalTypeId,
+  customLabel?: string,
+  size?: string,
+  speciesLabel?: string
+): number {
+  const combined = `${animalType || ''} ${customLabel || ''} ${speciesLabel || ''}`.toLowerCase();
+  const normSize = String(size || '').trim().toLowerCase();
+
+  if (SMALL_INSECT_SCALE_RE.test(combined)) {
+    return 0.45;
+  }
+  if (
+    animalType === 'hamster' ||
+    animalType === 'peixe' ||
+    (animalType === 'passaro' && !/(coruja|owl|papagaio|parrot|arara|macaw|aguia|[aá]guia|falc[aã]o|tucano)/i.test(combined)) ||
+    TINY_ANIMAL_SCALE_RE.test(combined)
+  ) {
+    return 0.68;
+  }
+  if (
+    LARGE_ANIMAL_SCALE_RE.test(combined) ||
+    (normSize === 'grande' && (animalType === 'cachorro' || animalType === 'outro'))
+  ) {
+    return 1.1;
+  }
+  if (
+    animalType === 'gato' ||
+    animalType === 'coelho' ||
+    MEDIUM_SMALL_SCALE_RE.test(combined) ||
+    normSize === 'pequeno'
+  ) {
+    return 0.95;
+  }
+  return 1.0;
+}
+
+export function clampSpeciesScale(rawValue: unknown, fallback: number): number {
+  const num = Number(rawValue);
+  const safeFallback = Math.max(
+    MIN_SPECIES_SCALE,
+    Math.min(MAX_SPECIES_SCALE, Number.isFinite(fallback) ? Number(fallback.toFixed(2)) : 1.0)
+  );
+  if (!Number.isFinite(num) || num <= 0) {
+    return safeFallback;
+  }
+  return Math.max(MIN_SPECIES_SCALE, Math.min(MAX_SPECIES_SCALE, Number(num.toFixed(2))));
+}
+
 export function buildDefaultSpeciesProfile(
   animalType: AnimalTypeId,
-  customLabel?: string
+  customLabel?: string,
+  size?: string
 ): SpeciesProfile {
   const locomotion = inferLocomotionFromHint(animalType, customLabel);
   const labelClean = (customLabel || '').trim().slice(0, 48);
   const hint = `${animalType || ''} ${labelClean}`.toLowerCase();
+  const defaultScale = inferDefaultSpeciesScale(animalType, labelClean, size);
 
   if (locomotion === 'flyer') {
     const isWingedInsect =
@@ -327,6 +394,7 @@ export function buildDefaultSpeciesProfile(
         anatomySummary:
           'adorable winged insect body faithful to the reference photo (e.g., fuzzy striped thorax/abdomen or glossy spotted carapace, cute curved antennae, expressive glossy eyes, tiny insect feet, and solid opaque crisp white and pale sky-blue wings fully enclosed by a solid 1px dark outline — NO bird beak, NO bird feathers, NO mammal fur, NO four dog/cat paws)',
         speedMultiplier: 1.2,
+        speciesScale: defaultScale,
         canJumpHigh: true,
         toyStyle: 'seed_treat',
         toyLabelPt: 'Jogar néctar / florzinha',
@@ -353,6 +421,7 @@ export function buildDefaultSpeciesProfile(
       anatomySummary:
         'feathered bird body, expressive beak, two small perched bird feet, solid opaque folded or spread wings with crisp 1px dark outline, expressive eyes and tail feathers matching the reference photo (NO mammal fur, NO four paws, NO cat/dog ears)',
       speedMultiplier: 1.2,
+      speciesScale: defaultScale,
       canJumpHigh: true,
       toyStyle: 'seed_treat',
       toyLabelPt: 'Jogar semente / petisco',
@@ -380,6 +449,7 @@ export function buildDefaultSpeciesProfile(
       anatomySummary:
         'aquatic creature with smooth scales/skin, flowing dorsal, pectoral and tail fins (or gills/fins from the reference photo), bright expressive eyes (NO legs, NO paws, NO mammal fur, NO ears)',
       speedMultiplier: 0.9,
+      speciesScale: defaultScale,
       canJumpHigh: false,
       toyStyle: 'bubble_orb',
       toyLabelPt: 'Soltar bolhas de ar',
@@ -410,6 +480,7 @@ export function buildDefaultSpeciesProfile(
         ? 'limbless scaled snake body with elongated flexible coils, smooth patterned scales, expressive eyes and forked tongue (NO legs, NO paws, NO fur, NO ears)'
         : 'reptile/crawler anatomy faithful to reference photo (shell or textured scales, low sturdy body, short clawed feet or foot, expressive eyes, NO mammal fur or cat ears)',
       speedMultiplier: isSlow ? 0.45 : 0.72,
+      speciesScale: defaultScale,
       canJumpHigh: false,
       toyStyle: 'insect_toy',
       toyLabelPt: 'Soltar inseto / petisco',
@@ -450,6 +521,7 @@ export function buildDefaultSpeciesProfile(
       anatomySummary:
         'faithful anatomy from the reference photo with strong hind legs built for hopping, expressive face, ears/skin/fur matching the photo accurately',
       speedMultiplier: 1.05,
+      speciesScale: defaultScale,
       canJumpHigh: true,
       toyStyle: 'seed_treat',
       toyLabelPt: 'Jogar petisco / bolinha',
@@ -472,6 +544,7 @@ export function buildDefaultSpeciesProfile(
     anatomySummary:
       'faithful quadruped/companion anatomy matching the reference photo (exact body shape, coat/skin texture, limbs, ears/head features, and tail from the photo)',
     speedMultiplier: 1.0,
+    speciesScale: defaultScale,
     canJumpHigh: true,
     toyStyle: isDog ? 'ball_tennis' : 'ball_yarn',
     toyLabelPt: isDog
@@ -493,11 +566,19 @@ export function buildDefaultSpeciesProfile(
 export function sanitizeSpeciesProfile(
   rawProfile: unknown,
   animalType: AnimalTypeId,
-  customLabel?: string
+  customLabel?: string,
+  size?: string,
+  topLevelScale?: unknown
 ): SpeciesProfile {
-  const fallback = buildDefaultSpeciesProfile(animalType, customLabel);
+  const fallback = buildDefaultSpeciesProfile(animalType, customLabel, size);
   if (!rawProfile || typeof rawProfile !== 'object') {
-    return fallback;
+    return {
+      ...fallback,
+      speciesScale: clampSpeciesScale(
+        topLevelScale,
+        fallback.speciesScale ?? inferDefaultSpeciesScale(animalType, customLabel, size)
+      ),
+    };
   }
 
   const raw = rawProfile as Record<string, unknown>;
@@ -534,6 +615,17 @@ export function sanitizeSpeciesProfile(
   const speedMultiplier = Number.isFinite(rawSpeed)
     ? Math.max(0.35, Math.min(1.35, Number(rawSpeed.toFixed(2))))
     : locoFallback.speedMultiplier;
+
+  const inferredScale = inferDefaultSpeciesScale(
+    animalType,
+    customLabel,
+    size,
+    resolvedSpeciesLabel
+  );
+  const speciesScale = clampSpeciesScale(
+    raw.speciesScale !== undefined ? raw.speciesScale : topLevelScale,
+    inferredScale
+  );
 
   const isCat = isCatSpeciesHint(animalType, customLabel, resolvedSpeciesLabel);
   const rawToyStyle = typeof raw.toyStyle === 'string' ? raw.toyStyle.trim().toLowerCase() : '';
@@ -590,6 +682,7 @@ export function sanitizeSpeciesProfile(
     locomotionType,
     anatomySummary: cleanStr(raw.anatomySummary, 340, locoFallback.anatomySummary),
     speedMultiplier,
+    speciesScale,
     canJumpHigh:
       typeof raw.canJumpHigh === 'boolean' ? raw.canJumpHigh : locoFallback.canJumpHigh,
     toyStyle,

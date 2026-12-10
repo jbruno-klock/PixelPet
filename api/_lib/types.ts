@@ -39,6 +39,8 @@ export interface SpeciesProfile {
   locomotionType: LocomotionType;
   anatomySummary: string;
   speedMultiplier: number;
+  /** Metadata-only proportional display scale (0.42..1.15). Never reduces cropped PNG resolution. */
+  speciesScale?: number;
   canJumpHigh: boolean;
   toyStyle: ToyStyle;
   toyLabelPt: string;

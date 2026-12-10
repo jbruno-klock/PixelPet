@@ -1,7 +1,17 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import test from 'node:test';
 import { PNG } from 'pngjs';
-import { buildDefaultSpeciesProfile, DEFAULT_PALETTES } from '../api/_lib/defaults.js';
+import {
+  buildDefaultSpeciesProfile,
+  clampSpeciesScale,
+  DEFAULT_PALETTES,
+  inferDefaultSpeciesScale,
+  MAX_SPECIES_SCALE,
+  MIN_SPECIES_SCALE,
+  sanitizeSpeciesProfile,
+} from '../api/_lib/defaults.js';
 import { buildSinglePetPreviewPrompt, validateAndNormalizePreviewPayload } from '../api/_lib/previewPet.js';
 import {
   MAX_ISLAND_CELL_MULTIPLIER,
@@ -30,11 +40,14 @@ import {
   buildAnchoredSheetPrompt,
   buildPrimarySheetPrompt,
   CHROMA_BG_HEX,
+  FLYER_DIRECTION_LOCK_RULE,
   getPrimarySheetGrid,
   getSecondarySheetGrid,
   getTertiarySheetGrid,
   isWingedSpecies,
   NEUTRAL_ANCHOR_HEX,
+  QUADRUPED_HIND_LEG_PROHIBITION,
+  STRICT_DIRECTION_LOCK_RULE,
   WINGED_SPECIES_MANDATORY_RULE,
 } from '../api/_lib/spritePrompts.js';
 
@@ -463,4 +476,138 @@ test('Rule 6: Anti-corruption fallback maps missing walk/run/sleep2 ONLY within 
     );
     assert.ok(box.minY >= 4, `Flyer ${sp.name} top wings must never clip (minY=${box.minY})`);
   }
+});
+
+test('Surgical Prompt Rules 1 & 2: STRICT DIRECTION LOCK at top of Sheet 1 & 2, flyer right-facing flight lock, and exaggerated 4-paw quadruped walk biomechanics', () => {
+  // 1. Quadruped (cat & dog) Sheet 1 & Sheet 2
+  const catProfile = buildDefaultSpeciesProfile('gato', 'Gato Laranja');
+  const catPet = { name: 'Mostarda', animalType: 'gato' as const, personality: 'eletrico' as const, accessories: [] };
+  const catP1 = buildPrimarySheetPrompt({
+    pet: catPet,
+    characterSheet: 'Gato tigrado laranja e branco.',
+    palette: DEFAULT_PALETTES.gato,
+    speciesProfile: catProfile,
+  });
+  const catP2 = buildAnchoredSheetPrompt({
+    pet: catPet,
+    characterSheet: 'Gato tigrado laranja e branco.',
+    palette: DEFAULT_PALETTES.gato,
+    grid: getSecondarySheetGrid('eletrico', catProfile),
+    speciesProfile: catProfile,
+  });
+
+  // STRICT DIRECTION LOCK must appear right near the top of Sheet 1 & Sheet 2
+  const lockIdx1 = catP1.indexOf(STRICT_DIRECTION_LOCK_RULE);
+  const lockIdx2 = catP2.indexOf(STRICT_DIRECTION_LOCK_RULE);
+  assert.ok(lockIdx1 > 0 && lockIdx1 < 350, `STRICT_DIRECTION_LOCK_RULE must appear near top of Sheet 1 (idx=${lockIdx1})`);
+  assert.ok(lockIdx2 > 0 && lockIdx2 < 450, `STRICT_DIRECTION_LOCK_RULE must appear near top of Sheet 2 (idx=${lockIdx2})`);
+
+  // Exaggerated 4-paw walk biomechanics & hind-leg prohibition in Sheet 1
+  assert.ok(catP1.includes('WIDE OPEN SCISSOR A'));
+  assert.ok(catP1.includes('CROSSED PASSING A'));
+  assert.ok(catP1.includes('WIDE OPEN SCISSOR B — mirror leg roles'));
+  assert.ok(catP1.includes('CROSSED PASSING B'));
+  assert.ok(catP1.includes('Clear empty gap visible between front and hind legs'));
+  assert.ok(catP1.includes(QUADRUPED_HIND_LEG_PROHIBITION));
+
+  // Every walk1..4 and run1..4 pose must specify STRICT 90-DEGREE SIDE PROFILE FACING RIGHT
+  const catWalkPoses = getPrimarySheetGrid(catProfile).poses.filter((p) => p.name.startsWith('walk'));
+  const catRunPoses = getSecondarySheetGrid('eletrico', catProfile).poses.filter((p) => p.name.startsWith('run'));
+  assert.equal(catWalkPoses.length, 4);
+  assert.equal(catRunPoses.length, 4);
+  for (const p of [...catWalkPoses, ...catRunPoses]) {
+    assert.ok(p.promptHint.includes('STRICT 90-DEGREE SIDE PROFILE FACING RIGHT'), `${p.name} missing strict right-facing lock`);
+  }
+
+  // 2. Winged insect (Abelha) & Bird (Calopsita) Sheet 1 & Sheet 2
+  for (const [animalType, customLabel] of [
+    ['outro', 'Abelha'],
+    ['outro', 'Joaninha'],
+    ['outro', 'Borboleta'],
+    ['passaro', 'Calopsita'],
+  ] as const) {
+    const profile = buildDefaultSpeciesProfile(animalType, customLabel);
+    const pet = { name: customLabel, animalType, customAnimalLabel: customLabel, personality: 'eletrico' as const, accessories: [] };
+    const p1 = buildPrimarySheetPrompt({ pet, characterSheet: customLabel, palette: DEFAULT_PALETTES.passaro, speciesProfile: profile });
+    const p2 = buildAnchoredSheetPrompt({
+      pet,
+      characterSheet: customLabel,
+      palette: DEFAULT_PALETTES.passaro,
+      grid: getSecondarySheetGrid('eletrico', profile),
+      speciesProfile: profile,
+    });
+    assert.ok(p1.includes(STRICT_DIRECTION_LOCK_RULE), `${customLabel} Sheet 1 missing STRICT_DIRECTION_LOCK_RULE`);
+    assert.ok(p1.includes(FLYER_DIRECTION_LOCK_RULE), `${customLabel} Sheet 1 missing FLYER_DIRECTION_LOCK_RULE`);
+    assert.ok(p2.includes(STRICT_DIRECTION_LOCK_RULE), `${customLabel} Sheet 2 missing STRICT_DIRECTION_LOCK_RULE`);
+    assert.ok(p2.includes(FLYER_DIRECTION_LOCK_RULE), `${customLabel} Sheet 2 missing FLYER_DIRECTION_LOCK_RULE`);
+
+    const flyerRuns = getSecondarySheetGrid('eletrico', profile).poses.filter((p) => p.name.startsWith('run'));
+    for (const r of flyerRuns) {
+      assert.ok(r.promptHint.includes('head on the right, stinger/tail on the left'), `${customLabel} ${r.name} missing head/tail orientation lock`);
+      assert.ok(r.promptHint.includes('subtle 2px body bob'), `${customLabel} ${r.name} missing 2px body bob`);
+    }
+  }
+});
+
+test('Surgical Prompt Rule 3: Multimodal analysis speciesScale covers all 4 size tiers, clamps strictly to [0.42, 1.15], and leaves PNG HD resolution untouched', () => {
+  assert.equal(MIN_SPECIES_SCALE, 0.42);
+  assert.equal(MAX_SPECIES_SCALE, 1.15);
+
+  // Small insects -> 0.45
+  for (const label of ['Abelha', 'Joaninha', 'Borboleta', 'Besouro', 'Libélula', 'Formiga']) {
+    assert.equal(inferDefaultSpeciesScale('outro', label), 0.45, `${label} should infer 0.45`);
+    assert.equal(buildDefaultSpeciesProfile('outro', label).speciesScale, 0.45);
+  }
+
+  // Very small animals -> 0.68
+  assert.equal(inferDefaultSpeciesScale('hamster'), 0.68);
+  assert.equal(inferDefaultSpeciesScale('peixe', 'Peixe Betta'), 0.68);
+  assert.equal(inferDefaultSpeciesScale('passaro', 'Calopsita pequena'), 0.68);
+  assert.equal(inferDefaultSpeciesScale('passaro', 'Periquito'), 0.68);
+  assert.equal(inferDefaultSpeciesScale('outro', 'Sapinho'), 0.68);
+  assert.equal(inferDefaultSpeciesScale('reptil', 'Tartaruguinha'), 0.68);
+
+  // Medium animals -> 0.95..1.00
+  const catScale = inferDefaultSpeciesScale('gato');
+  const rabbitScale = inferDefaultSpeciesScale('coelho');
+  const medDogScale = inferDefaultSpeciesScale('cachorro', 'Vira-lata', 'medio');
+  const owlScale = inferDefaultSpeciesScale('passaro', 'Coruja');
+  const parrotScale = inferDefaultSpeciesScale('passaro', 'Papagaio');
+  for (const [name, s] of [
+    ['gato', catScale],
+    ['coelho', rabbitScale],
+    ['cão médio', medDogScale],
+    ['coruja', owlScale],
+    ['papagaio', parrotScale],
+  ] as const) {
+    assert.ok(s >= 0.95 && s <= 1.0, `${name} scale should be 0.95..1.00, got ${s}`);
+  }
+
+  // Large animals -> 1.10
+  assert.equal(inferDefaultSpeciesScale('cachorro', 'Cão grande', 'grande'), 1.1);
+  assert.equal(inferDefaultSpeciesScale('outro', 'Lobo'), 1.1);
+  assert.equal(inferDefaultSpeciesScale('outro', 'Capivara'), 1.1);
+  assert.equal(inferDefaultSpeciesScale('outro', 'Cavalo'), 1.1);
+  assert.equal(inferDefaultSpeciesScale('outro', 'Dragão'), 1.1);
+
+  // Strict clamping [0.42, 1.15] in clampSpeciesScale & sanitizeSpeciesProfile
+  assert.equal(clampSpeciesScale(0.1, 1.0), 0.42);
+  assert.equal(clampSpeciesScale(2.5, 1.0), 1.15);
+  assert.equal(clampSpeciesScale('bad', 0.45), 0.45);
+  assert.equal(sanitizeSpeciesProfile({ speciesScale: 0.2 }, 'outro', 'Abelha').speciesScale, 0.42);
+  assert.equal(sanitizeSpeciesProfile({ speciesScale: 1.9 }, 'cachorro', 'Golden').speciesScale, 1.15);
+  assert.equal(sanitizeSpeciesProfile(undefined, 'outro', 'Abelha', undefined, 0.48).speciesScale, 0.48);
+
+  // Verify pipelineAnalyze.ts prompt, schema & response JSON include speciesScale
+  const analyzeSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'api/_lib/handlers/pipelineAnalyze.ts'),
+    'utf8'
+  );
+  assert.ok(analyzeSrc.includes('"speciesScale"'), 'pipelineAnalyze prompt must instruct speciesScale');
+  assert.ok(analyzeSrc.includes('0.45') && analyzeSrc.includes('0.68') && analyzeSrc.includes('1.10'));
+  assert.ok(analyzeSrc.includes('speciesScale: speciesProfile.speciesScale'), 'pipelineAnalyze JSON output must expose speciesScale');
+
+  // PNG HD target dimensions remain untouched (never reduced by speciesScale)
+  assert.equal(TARGET_FRAME_WIDTH, 268);
+  assert.equal(TARGET_FRAME_HEIGHT, 198);
 });
