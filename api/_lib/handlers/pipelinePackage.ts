@@ -223,6 +223,15 @@ export async function buildOrderZipBuffer(rawOrder: BackendOrderInput): Promise<
         pet2Folder?.file(`${cid}_2.png`, renderFrameToPngBuffer(f2, 4));
       }
     }
+
+    // Exclusive Duo extras (e.g. sprites/extras/tumble1.png..tumble4.png) — NEVER packaged for single-pet orders
+    const hdExtraSprites = Array.isArray(order.generatedSprites?.extras)
+      ? order.generatedSprites.extras
+      : [];
+    if (hdExtraSprites.length > 0) {
+      const extrasFolder = zip.folder('sprites/extras');
+      writeHdSpritesToFolder(extrasFolder, hdExtraSprites);
+    }
   }
 
   // Toys sprites

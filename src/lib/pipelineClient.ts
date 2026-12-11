@@ -91,12 +91,14 @@ export interface PipelineOrderCheckpoint {
   analysis?: AnalyzePipelineCache;
   pet1: PetPipelineSheetCache;
   pet2: PetPipelineSheetCache;
+  extras?: GeneratedSpriteAsset[];
 }
 
 export function createEmptyOrderCheckpoint(): PipelineOrderCheckpoint {
   return {
     pet1: { rawSheets: {}, croppedSprites: {}, rawPreviews: {} },
     pet2: { rawSheets: {}, croppedSprites: {}, rawPreviews: {} },
+    extras: [],
   };
 }
 

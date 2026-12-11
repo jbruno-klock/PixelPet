@@ -17,9 +17,17 @@ import {
 } from '../orderGuard.js';
 import { ensureNeutralAnchorJpeg } from '../spriteProcessor.js';
 import {
+  isTemplateSheetKind,
+  resolveTemplateArchetype,
+  type DuoPairKey,
+  type TemplateArchetypeId,
+} from '../poseTemplates.js';
+import {
   buildAnchoredSheetPrompt,
+  buildDuoTumbleReskinPrompt,
   buildGallopSheetPrompt,
   buildPrimarySheetPrompt,
+  buildTemplateReskinPrompt,
   getSheetGridSpec,
 } from '../spritePrompts.js';
 import type {
@@ -33,7 +41,20 @@ import type {
 } from '../types.js';
 
 const ALLOWED_IMAGE_MIMES = new Set(['image/jpeg', 'image/png', 'image/webp']);
-const VALID_SHEETS = new Set<SpriteSheetKind>(['primary', 'gallop', 'secondary', 'tertiary']);
+const VALID_SHEETS = new Set<SpriteSheetKind>([
+  'primary',
+  'walk',
+  'gallop',
+  'secondary',
+  'tertiary',
+  'base_core_a',
+  'base_core_b',
+  'base_tap',
+  'base_walk',
+  'base_run',
+  'personality',
+  'tumble',
+]);
 const DEFAULT_IMAGE_MODEL_CHAIN = ['gemini-2.5-flash-image'] as const;
 
 export const IMAGE_SHEET_TOTAL_BUDGET_MS = 45_000;
@@ -70,11 +91,35 @@ function getStageLabel(sheet: SpriteSheetKind): string {
   if (sheet === 'primary') {
     return 'Fábrica de Sprites — Folha 1 (âncora visual · 12 poses base)';
   }
+  if (sheet === 'walk') {
+    return 'Fábrica de Sprites — Folha Caminhada 2x2 (walk1..walk4)';
+  }
   if (sheet === 'gallop') {
     return 'Fábrica de Sprites — Folha Galope 2x2 (run1..run4)';
   }
   if (sheet === 'secondary') {
     return 'Fábrica de Sprites — Folha 2 (física, sono e queda)';
+  }
+  if (sheet === 'base_core_a') {
+    return 'Fábrica de Sprites — Molde Base A (3x3)';
+  }
+  if (sheet === 'base_core_b') {
+    return 'Fábrica de Sprites — Molde Base B (3x2)';
+  }
+  if (sheet === 'base_tap') {
+    return 'Fábrica de Sprites — Molde Interação Tela (2x2)';
+  }
+  if (sheet === 'base_walk') {
+    return 'Fábrica de Sprites — Molde Caminhada (reskin fiel)';
+  }
+  if (sheet === 'base_run') {
+    return 'Fábrica de Sprites — Molde Corrida (reskin fiel)';
+  }
+  if (sheet === 'personality') {
+    return 'Fábrica de Sprites — Molde Personalidade (2x2)';
+  }
+  if (sheet === 'tumble') {
+    return 'Fábrica de Sprites — Molde Dupla Tumble (2x2)';
   }
   return 'Fábrica de Sprites — Folha 3 (ações e personalidade)';
 }
@@ -117,6 +162,19 @@ export default async function pipelineGenerateSheetHandler(req: ApiRequest, res:
       standingAnchorMimeType,
       previewAnchorBase64,
       previewAnchorMimeType,
+      templateBase64,
+      templateMimeType,
+      templateArchetype,
+      duoPairKey,
+      templateCols,
+      templateRows,
+      templatePoses,
+      secondaryPet,
+      secondaryPalette,
+      secondaryCharacterSheet,
+      secondaryAnchorBase64,
+      secondaryAnchorMimeType,
+      secondaryPhotos,
     } = parsedBody as {
       orderId?: string;
       accessToken?: string;
@@ -135,11 +193,25 @@ export default async function pipelineGenerateSheetHandler(req: ApiRequest, res:
       standingAnchorMimeType?: string;
       previewAnchorBase64?: string;
       previewAnchorMimeType?: string;
+      templateBase64?: string;
+      templateMimeType?: string;
+      templateArchetype?: TemplateArchetypeId;
+      duoPairKey?: DuoPairKey;
+      templateCols?: number;
+      templateRows?: number;
+      templatePoses?: string[];
+      secondaryPet?: BackendPetInput;
+      secondaryPalette?: Partial<PetPalette>;
+      secondaryCharacterSheet?: string;
+      secondaryAnchorBase64?: string;
+      secondaryAnchorMimeType?: string;
+      secondaryPhotos?: Array<{ mimeType: string; base64: string }>;
     };
 
     if (!sheet || !VALID_SHEETS.has(sheet)) {
       res.status(400).json({
-        error: 'Informe sheet="primary", sheet="gallop", sheet="secondary" ou sheet="tertiary".',
+        error:
+          'Informe um valor válido para sheet ("primary", "gallop", "secondary", "tertiary" ou uma folha-molde).',
       });
       return;
     }
@@ -148,6 +220,36 @@ export default async function pipelineGenerateSheetHandler(req: ApiRequest, res:
 
     if (!pet || typeof pet.name !== 'string' || !pet.animalType) {
       res.status(400).json({ error: 'Dados do pet inválidos para geração da folha de sprites.' });
+      return;
+    }
+
+    const isTumbleSheet = sheet === 'tumble';
+    const isTemplateReskinSheet = isTemplateSheetKind(sheet) && !isTumbleSheet;
+    const hasValidTemplate =
+      typeof templateBase64 === 'string' &&
+      templateBase64.length > 32 &&
+      templateBase64.length < 8_000_000;
+
+    if (isTumbleSheet) {
+      if (!secondaryPet || typeof secondaryPet.name !== 'string' || !secondaryPet.animalType) {
+        res.status(400).json({
+          error:
+            'A folha "tumble" é exclusiva de pedidos Pacote Dupla (2 pets) e requer secondaryPet.',
+        });
+        return;
+      }
+      if (!hasValidTemplate) {
+        res.status(400).json({
+          error: 'O molde templateBase64 (PNG ou JPEG) é obrigatório para gerar a folha tumble.',
+        });
+        return;
+      }
+    }
+
+    if (isTemplateReskinSheet && !hasValidTemplate) {
+      res.status(400).json({
+        error: 'O molde templateBase64 (PNG ou JPEG) é obrigatório para gerar folhas-base mestras.',
+      });
       return;
     }
 
@@ -214,11 +316,30 @@ export default async function pipelineGenerateSheetHandler(req: ApiRequest, res:
         ? characterSheet.trim().slice(0, 3500)
         : `Pet ${pet.name} (${safeSpeciesProfile.speciesLabel}) com aparência fiel às fotos enviadas e personalidade ${pet.personality}.`;
 
+    const resolvedArchetype =
+      templateArchetype ||
+      resolveTemplateArchetype({
+        animalType: pet.animalType,
+        customAnimalLabel: pet.customAnimalLabel,
+        speciesProfile: safeSpeciesProfile,
+        description: pet.customDescription,
+        characterSheet: safeCharacterSheet,
+      });
+
     const grid = getSheetGridSpec(
       sheet,
       pet.personality || 'carinhoso',
       safeCustomActions,
-      safeSpeciesProfile
+      safeSpeciesProfile,
+      isTemplateSheetKind(sheet)
+        ? {
+            archetype: resolvedArchetype,
+            duoPairKey,
+            cols: templateCols,
+            rows: templateRows,
+            poses: templatePoses,
+          }
+        : undefined
     );
 
     const hasValidPreviewAnchor =
@@ -244,152 +365,313 @@ export default async function pipelineGenerateSheetHandler(req: ApiRequest, res:
       standingAnchorBase64.length > 32 &&
       standingAnchorBase64.length < 5_000_000;
 
-    const promptText =
-      sheet === 'primary'
-        ? buildPrimarySheetPrompt({
-            pet,
-            characterSheet: safeCharacterSheet,
-            palette: safePalette,
-            visualTraits: safeVisualTraits,
-            speciesProfile: safeSpeciesProfile,
-            hasPreviewAnchor: hasValidPreviewAnchor,
-            selectedAccessory: effectiveSelectedAccessory,
-          })
-        : isGallopSheet
-          ? buildGallopSheetPrompt({
-              pet,
-              characterSheet: safeCharacterSheet,
-              palette: safePalette,
-              grid,
-              visualTraits: safeVisualTraits,
-              speciesProfile: safeSpeciesProfile,
-              selectedAccessory: effectiveSelectedAccessory,
-              hasStandingAnchor: hasValidStandingAnchor,
-            })
-          : buildAnchoredSheetPrompt({
-              pet,
-              characterSheet: safeCharacterSheet,
-              palette: safePalette,
-              grid,
-              visualTraits: safeVisualTraits,
-              speciesProfile: safeSpeciesProfile,
-              selectedAccessory: effectiveSelectedAccessory,
-              hasStandingAnchor: hasValidStandingAnchor,
-            });
+    const safeTemplateMime =
+      typeof templateMimeType === 'string' && ALLOWED_IMAGE_MIMES.has(templateMimeType)
+        ? templateMimeType
+        : 'image/png';
 
     const parts: Array<
       { inlineData: { mimeType: string; data: string } } | { text: string }
     > = [];
 
-    // Sheet 1 uses customer-approved live preview as visual anchor when available
-    // Always pass through server-side neutral anchor guard so any raw #00FF00/#FF00FF bg is replaced by #E6E6E6
-    if (hasValidPreviewAnchor && previewAnchorBase64) {
-      const safePreviewMime =
-        typeof previewAnchorMimeType === 'string' && ALLOWED_IMAGE_MIMES.has(previewAnchorMimeType)
-          ? previewAnchorMimeType
-          : 'image/png';
-      const sanitizedPreview = ensureNeutralAnchorJpeg(previewAnchorBase64, safePreviewMime);
+    let promptText: string;
+
+    if (isTumbleSheet && secondaryPet && templateBase64) {
+      // Block 4 — Exclusive Duo Tumble:
+      // IMAGE 1 = 2x2 tumble template (exact PNG or JPEG)
+      // IMAGE 2 = PET 1 clean neutral anchor sprite (or photo fallback)
+      // IMAGE 3 = PET 2 clean neutral anchor sprite (or photo fallback)
       parts.push({
         inlineData: {
-          mimeType: sanitizedPreview.mimeType,
-          data: sanitizedPreview.base64,
+          mimeType: safeTemplateMime,
+          data: templateBase64.replace(/^data:image\/[a-zA-Z0-9.+-]+;base64,/, '').trim(),
         },
       });
-    }
 
-    // Dedicated 2x2 gallop sheet prioritizes clean standing walk1 sprite ONLY (zero sitting Sheet 1 poses!),
-    // falling back to anchorSheetBase64 only if standing walk1 wasn't supplied.
-    if (isGallopSheet) {
-      if (hasValidStandingAnchor && standingAnchorBase64) {
-        const safeStandingMime =
-          typeof standingAnchorMimeType === 'string' && ALLOWED_IMAGE_MIMES.has(standingAnchorMimeType)
-            ? standingAnchorMimeType
-            : 'image/png';
-        const sanitizedStanding = ensureNeutralAnchorJpeg(standingAnchorBase64, safeStandingMime);
-        parts.push({
-          inlineData: {
-            mimeType: sanitizedStanding.mimeType,
-            data: sanitizedStanding.base64,
-          },
-        });
-      } else if (anchorSheetBase64) {
-        const safeAnchorMime =
+      if (hasRawAnchor && anchorSheetBase64) {
+        const safeMime1 =
           typeof anchorSheetMimeType === 'string' && ALLOWED_IMAGE_MIMES.has(anchorSheetMimeType)
             ? anchorSheetMimeType
-            : 'image/jpeg';
-        const sanitizedAnchor = ensureNeutralAnchorJpeg(anchorSheetBase64, safeAnchorMime);
-        parts.push({
-          inlineData: {
-            mimeType: sanitizedAnchor.mimeType,
-            data: sanitizedAnchor.base64,
-          },
-        });
-      }
-    } else {
-      // Sheet 2 and Sheet 3 always use Sheet 1 as visual anchor reference image (composited on neutral #E6E6E6)
-      if (isAnchoredSheet && anchorSheetBase64) {
-        const safeAnchorMime =
-          typeof anchorSheetMimeType === 'string' && ALLOWED_IMAGE_MIMES.has(anchorSheetMimeType)
-            ? anchorSheetMimeType
-            : 'image/jpeg';
-        const sanitizedAnchor = ensureNeutralAnchorJpeg(anchorSheetBase64, safeAnchorMime);
-        parts.push({
-          inlineData: {
-            mimeType: sanitizedAnchor.mimeType,
-            data: sanitizedAnchor.base64,
-          },
-        });
-      }
-
-      // For quadrupeds/hoppers, also attach standing walk1 sprite on neutral #E6E6E6 so Sheet 2/3 see all 4 extended legs
-      if (hasValidStandingAnchor && standingAnchorBase64) {
-        const safeStandingMime =
-          typeof standingAnchorMimeType === 'string' && ALLOWED_IMAGE_MIMES.has(standingAnchorMimeType)
-            ? standingAnchorMimeType
             : 'image/png';
-        const sanitizedStanding = ensureNeutralAnchorJpeg(standingAnchorBase64, safeStandingMime);
+        const sanitized1 = ensureNeutralAnchorJpeg(anchorSheetBase64, safeMime1);
+        parts.push({
+          inlineData: { mimeType: sanitized1.mimeType, data: sanitized1.base64 },
+        });
+      } else if (Array.isArray(photos) && photos[0]?.base64) {
         parts.push({
           inlineData: {
-            mimeType: sanitizedStanding.mimeType,
-            data: sanitizedStanding.base64,
+            mimeType: ALLOWED_IMAGE_MIMES.has(photos[0].mimeType) ? photos[0].mimeType : 'image/jpeg',
+            data: photos[0].base64,
           },
         });
       }
-    }
 
-    // Attach client pet reference photos (up to 3 for Sheet 1, 1 supplementary for Sheet 2/3)
-    const photoLimit = sheet === 'primary' ? 3 : 1;
-    let attachedClientPhotos = 0;
-    if (Array.isArray(photos)) {
-      for (const photo of photos.slice(0, photoLimit)) {
-        if (
-          photo &&
-          typeof photo.mimeType === 'string' &&
-          ALLOWED_IMAGE_MIMES.has(photo.mimeType) &&
-          typeof photo.base64 === 'string' &&
-          photo.base64.length > 32 &&
-          photo.base64.length < 5_000_000
-        ) {
+      const hasSecAnchor =
+        typeof secondaryAnchorBase64 === 'string' && secondaryAnchorBase64.length > 32;
+      if (hasSecAnchor && secondaryAnchorBase64) {
+        const safeMime2 =
+          typeof secondaryAnchorMimeType === 'string' &&
+          ALLOWED_IMAGE_MIMES.has(secondaryAnchorMimeType)
+            ? secondaryAnchorMimeType
+            : 'image/png';
+        const sanitized2 = ensureNeutralAnchorJpeg(secondaryAnchorBase64, safeMime2);
+        parts.push({
+          inlineData: { mimeType: sanitized2.mimeType, data: sanitized2.base64 },
+        });
+      } else if (Array.isArray(secondaryPhotos) && secondaryPhotos[0]?.base64) {
+        parts.push({
+          inlineData: {
+            mimeType: ALLOWED_IMAGE_MIMES.has(secondaryPhotos[0].mimeType)
+              ? secondaryPhotos[0].mimeType
+              : 'image/jpeg',
+            data: secondaryPhotos[0].base64,
+          },
+        });
+      }
+
+      const fallbackPalette2 = DEFAULT_PALETTES[secondaryPet.animalType] || DEFAULT_PALETTES.gato;
+      const safePalette2 = sanitizePalette(secondaryPalette, fallbackPalette2);
+
+      promptText = buildDuoTumbleReskinPrompt({
+        pet1: pet,
+        pet2: secondaryPet,
+        palette1: safePalette,
+        palette2: safePalette2,
+        characterSheet1: safeCharacterSheet,
+        characterSheet2:
+          typeof secondaryCharacterSheet === 'string' ? secondaryCharacterSheet.trim() : undefined,
+        selectedAccessory: effectiveSelectedAccessory,
+      });
+    } else if (isTemplateReskinSheet && templateBase64) {
+      // Block 3 — Template-Driven Faithful Reskin:
+      // IMAGE 1 = Pose & Grid Master Template (exact PNG or JPEG)
+      // IMAGE 2 = Customer's real pet photo
+      // IMAGE 3 (from 2nd sheet onward) = Clean cropped anchor sprite on neutral #E6E6E6
+      parts.push({
+        inlineData: {
+          mimeType: safeTemplateMime,
+          data: templateBase64.replace(/^data:image\/[a-zA-Z0-9.+-]+;base64,/, '').trim(),
+        },
+      });
+
+      let attachedClientPhotos = 0;
+      if (Array.isArray(photos)) {
+        for (const photo of photos.slice(0, 1)) {
+          if (
+            photo &&
+            typeof photo.mimeType === 'string' &&
+            ALLOWED_IMAGE_MIMES.has(photo.mimeType) &&
+            typeof photo.base64 === 'string' &&
+            photo.base64.length > 32 &&
+            photo.base64.length < 5_000_000
+          ) {
+            parts.push({
+              inlineData: {
+                mimeType: photo.mimeType,
+                data: photo.base64,
+              },
+            });
+            attachedClientPhotos++;
+          }
+        }
+      }
+      if (attachedClientPhotos === 0 && auth.order?.photo_paths?.length) {
+        const storedPhotos = await downloadOrderPhotosFromStorage(auth.order.photo_paths, 1);
+        for (const photo of storedPhotos) {
           parts.push({
             inlineData: {
               mimeType: photo.mimeType,
               data: photo.base64,
             },
           });
-          attachedClientPhotos++;
         }
       }
-    }
 
-    if (attachedClientPhotos === 0 && auth.order?.photo_paths?.length) {
-      const storedPhotos = await downloadOrderPhotosFromStorage(auth.order.photo_paths, photoLimit);
-      for (const photo of storedPhotos) {
+      let hasAnchorSprite = false;
+      const chosenAnchorBase64 = hasRawStanding
+        ? standingAnchorBase64
+        : hasRawAnchor
+          ? anchorSheetBase64
+          : sheet === 'base_core_a' &&
+              typeof previewAnchorBase64 === 'string' &&
+              previewAnchorBase64.length > 32
+            ? previewAnchorBase64
+            : undefined;
+      const chosenAnchorMime = hasRawStanding
+        ? standingAnchorMimeType
+        : hasRawAnchor
+          ? anchorSheetMimeType
+          : previewAnchorMimeType;
+
+      if (chosenAnchorBase64) {
+        const safeAnchorMime =
+          typeof chosenAnchorMime === 'string' && ALLOWED_IMAGE_MIMES.has(chosenAnchorMime)
+            ? chosenAnchorMime
+            : 'image/png';
+        const sanitizedAnchor = ensureNeutralAnchorJpeg(chosenAnchorBase64, safeAnchorMime);
         parts.push({
           inlineData: {
-            mimeType: photo.mimeType,
-            data: photo.base64,
+            mimeType: sanitizedAnchor.mimeType,
+            data: sanitizedAnchor.base64,
           },
         });
+        hasAnchorSprite = true;
+      }
+
+      promptText = buildTemplateReskinPrompt({
+        pet,
+        characterSheet: safeCharacterSheet,
+        palette: safePalette,
+        templateSpec: {
+          sheetKey: sheet as 'base_core_a' | 'base_core_b' | 'base_tap' | 'base_walk' | 'base_run' | 'personality',
+          cols: grid.cols,
+          rows: grid.rows,
+          poses: grid.poses.map((p) => p.name),
+        },
+        visualTraits: safeVisualTraits,
+        speciesProfile: safeSpeciesProfile,
+        selectedAccessory: effectiveSelectedAccessory,
+        hasAnchorSprite,
+      });
+    } else {
+      // Safe Textual Fallback (for archetypes whose template files have not been uploaded yet,
+      // and untouched flyer pipeline)
+      promptText =
+        sheet === 'primary'
+          ? buildPrimarySheetPrompt({
+              pet,
+              characterSheet: safeCharacterSheet,
+              palette: safePalette,
+              visualTraits: safeVisualTraits,
+              speciesProfile: safeSpeciesProfile,
+              hasPreviewAnchor: hasValidPreviewAnchor,
+              selectedAccessory: effectiveSelectedAccessory,
+            })
+          : isGallopSheet
+            ? buildGallopSheetPrompt({
+                pet,
+                characterSheet: safeCharacterSheet,
+                palette: safePalette,
+                grid,
+                visualTraits: safeVisualTraits,
+                speciesProfile: safeSpeciesProfile,
+                selectedAccessory: effectiveSelectedAccessory,
+                hasStandingAnchor: hasValidStandingAnchor,
+              })
+            : buildAnchoredSheetPrompt({
+                pet,
+                characterSheet: safeCharacterSheet,
+                palette: safePalette,
+                grid,
+                visualTraits: safeVisualTraits,
+                speciesProfile: safeSpeciesProfile,
+                selectedAccessory: effectiveSelectedAccessory,
+                hasStandingAnchor: hasValidStandingAnchor,
+              });
+
+      if (hasValidPreviewAnchor && previewAnchorBase64) {
+        const safePreviewMime =
+          typeof previewAnchorMimeType === 'string' && ALLOWED_IMAGE_MIMES.has(previewAnchorMimeType)
+            ? previewAnchorMimeType
+            : 'image/png';
+        const sanitizedPreview = ensureNeutralAnchorJpeg(previewAnchorBase64, safePreviewMime);
+        parts.push({
+          inlineData: {
+            mimeType: sanitizedPreview.mimeType,
+            data: sanitizedPreview.base64,
+          },
+        });
+      }
+
+      if (isGallopSheet) {
+        if (hasValidStandingAnchor && standingAnchorBase64) {
+          const safeStandingMime =
+            typeof standingAnchorMimeType === 'string' && ALLOWED_IMAGE_MIMES.has(standingAnchorMimeType)
+              ? standingAnchorMimeType
+              : 'image/png';
+          const sanitizedStanding = ensureNeutralAnchorJpeg(standingAnchorBase64, safeStandingMime);
+          parts.push({
+            inlineData: {
+              mimeType: sanitizedStanding.mimeType,
+              data: sanitizedStanding.base64,
+            },
+          });
+        } else if (anchorSheetBase64) {
+          const safeAnchorMime =
+            typeof anchorSheetMimeType === 'string' && ALLOWED_IMAGE_MIMES.has(anchorSheetMimeType)
+              ? anchorSheetMimeType
+              : 'image/jpeg';
+          const sanitizedAnchor = ensureNeutralAnchorJpeg(anchorSheetBase64, safeAnchorMime);
+          parts.push({
+            inlineData: {
+              mimeType: sanitizedAnchor.mimeType,
+              data: sanitizedAnchor.base64,
+            },
+          });
+        }
+      } else {
+        if (isAnchoredSheet && anchorSheetBase64) {
+          const safeAnchorMime =
+            typeof anchorSheetMimeType === 'string' && ALLOWED_IMAGE_MIMES.has(anchorSheetMimeType)
+              ? anchorSheetMimeType
+              : 'image/jpeg';
+          const sanitizedAnchor = ensureNeutralAnchorJpeg(anchorSheetBase64, safeAnchorMime);
+          parts.push({
+            inlineData: {
+              mimeType: sanitizedAnchor.mimeType,
+              data: sanitizedAnchor.base64,
+            },
+          });
+        }
+
+        if (hasValidStandingAnchor && standingAnchorBase64) {
+          const safeStandingMime =
+            typeof standingAnchorMimeType === 'string' && ALLOWED_IMAGE_MIMES.has(standingAnchorMimeType)
+              ? standingAnchorMimeType
+              : 'image/png';
+          const sanitizedStanding = ensureNeutralAnchorJpeg(standingAnchorBase64, safeStandingMime);
+          parts.push({
+            inlineData: {
+              mimeType: sanitizedStanding.mimeType,
+              data: sanitizedStanding.base64,
+            },
+          });
+        }
+      }
+
+      const photoLimit = sheet === 'primary' ? 3 : 1;
+      let attachedClientPhotos = 0;
+      if (Array.isArray(photos)) {
+        for (const photo of photos.slice(0, photoLimit)) {
+          if (
+            photo &&
+            typeof photo.mimeType === 'string' &&
+            ALLOWED_IMAGE_MIMES.has(photo.mimeType) &&
+            typeof photo.base64 === 'string' &&
+            photo.base64.length > 32 &&
+            photo.base64.length < 5_000_000
+          ) {
+            parts.push({
+              inlineData: {
+                mimeType: photo.mimeType,
+                data: photo.base64,
+              },
+            });
+            attachedClientPhotos++;
+          }
+        }
+      }
+
+      if (attachedClientPhotos === 0 && auth.order?.photo_paths?.length) {
+        const storedPhotos = await downloadOrderPhotosFromStorage(auth.order.photo_paths, photoLimit);
+        for (const photo of storedPhotos) {
+          parts.push({
+            inlineData: {
+              mimeType: photo.mimeType,
+              data: photo.base64,
+            },
+          });
+        }
       }
     }
 

@@ -8,6 +8,14 @@ import type {
 } from './types.js';
 import { buildDefaultSpeciesProfile } from './defaults.js';
 import {
+  getTemplateSheetSpecByKey,
+  isTemplateSheetKind,
+  resolveTemplateArchetype,
+  type DuoPairKey,
+  type TemplateArchetypeId,
+  type TemplateSheetSpec,
+} from './poseTemplates.js';
+import {
   buildStrictAccessoryPromptDirective,
   resolvePetSelectedAccessoryNames,
 } from './storeCatalog.js';
@@ -139,19 +147,19 @@ function buildPrimaryPoses(speciesProfile?: SpeciesProfile): SheetPoseSpec[] {
   }
 
   if (loco === 'crawler') {
-    const idleBase = ov.idle || 'resting low on the ground facing right with alert bright eyes';
-    const walkBase = ov.walk || 'low steady crawling/slithering cycle facing right close to ground';
-    const happyBase = ov.happy || 'happy cheerful head bob facing right with bright smiling eyes';
-    const stretchBase = ov.stretch || 'stretching body and neck forward relaxed low on ground';
+    const idleBase = ov.idle || 'resting compactly on the ground in a neat curled S-shape facing right with alert bright eyes';
+    const walkBase = ov.walk || 'compact sinusoidal S-wave crawling/slithering cycle facing right fitting inside ~65% of cell width';
+    const happyBase = ov.happy || 'happy cheerful head bob in compact curled posture facing right with bright smiling eyes';
+    const stretchBase = ov.stretch || 'compact curved upward neck stretch fitting comfortably inside ~65% of cell width';
     return [
       { name: 'idle1', promptHint: `${idleBase}, eyes open` },
       { name: 'idle2', promptHint: `${idleBase}, gentle blinking eyes closed` },
       { name: 'idle3', promptHint: `${idleBase}, curious slight head tilt` },
-      { name: 'sit_front', promptHint: 'resting low facing slightly toward viewer with adorable friendly expression' },
-      { name: 'walk1', promptHint: `STRICT 90-DEGREE SIDE PROFILE FACING RIGHT — ${walkBase}, frame 1 forward extension, NEVER face left or camera` },
-      { name: 'walk2', promptHint: `STRICT 90-DEGREE SIDE PROFILE FACING RIGHT — ${walkBase}, frame 2 mid-glide shift, NEVER face left or camera` },
-      { name: 'walk3', promptHint: `STRICT 90-DEGREE SIDE PROFILE FACING RIGHT — ${walkBase}, frame 3 alternate stride/coil, NEVER face left or camera` },
-      { name: 'walk4', promptHint: `STRICT 90-DEGREE SIDE PROFILE FACING RIGHT — ${walkBase}, frame 4 recovery step/coil, NEVER face left or camera` },
+      { name: 'sit_front', promptHint: 'compact curled body resting low facing slightly toward viewer with adorable friendly expression' },
+      { name: 'walk1', promptHint: `STRICT 90-DEGREE SIDE PROFILE FACING RIGHT — ${walkBase}, frame 1 forward S-wave crest near head, NEVER face left or stretch to cell edges` },
+      { name: 'walk2', promptHint: `STRICT 90-DEGREE SIDE PROFILE FACING RIGHT — ${walkBase}, frame 2 mid-body S-wave shift, NEVER face left or stretch to cell edges` },
+      { name: 'walk3', promptHint: `STRICT 90-DEGREE SIDE PROFILE FACING RIGHT — ${walkBase}, frame 3 rear S-wave push, NEVER face left or stretch to cell edges` },
+      { name: 'walk4', promptHint: `STRICT 90-DEGREE SIDE PROFILE FACING RIGHT — ${walkBase}, frame 4 compact coil recovery, NEVER face left or stretch to cell edges` },
       { name: 'happy1', promptHint: `${happyBase}, pose 1` },
       { name: 'happy2', promptHint: `${happyBase}, pose 2 excited lifted head` },
       { name: 'happy3', promptHint: `${happyBase}, pose 3 affectionate cozy smile` },
@@ -336,15 +344,15 @@ function buildSecondaryPoses(speciesProfile?: SpeciesProfile): SheetPoseSpec[] {
       {
         name: 'grab',
         promptHint:
-          'The pet dangling helplessly in mid-air as if lifted gently by the scruff of its back/neck, all four paws hanging loosely downward, surprised wide cute eyes, slight vertical stretch. NEVER lying down or sleeping!',
+          'UPRIGHT orientation (HEAD AT THE TOP, NEVER upside down!): the pet dangling helplessly in mid-air as if lifted gently by the scruff of its back/neck, all four paws hanging loosely DOWNWARD, surprised wide cute eyes, slight vertical stretch. NEVER lying down or sleeping!',
       },
       {
         name: 'fall1',
-        promptHint: `Falling through the air upright/belly-down facing right (head on right, tail on left) with all 4 legs spread out bracing to land, tail flared for balance, frame 1${fallHint}`,
+        promptHint: `UPRIGHT orientation (HEAD AT THE TOP, upright/belly-down, paws pointing DOWNWARD — NEVER upside down!): falling through the air facing right (head on right, tail on left) with all 4 legs spread out bracing to land, tail flared for balance, frame 1${fallHint}`,
       },
       {
         name: 'fall2',
-        promptHint: `Falling through the air upright/belly-down facing right (head on right, tail on left) with all 4 legs spread out bracing to land, tail flared for balance, frame 2 preparing for touchdown${fallHint}`,
+        promptHint: `UPRIGHT orientation (HEAD AT THE TOP, upright/belly-down, paws pointing DOWNWARD — NEVER upside down!): falling through the air facing right (head on right, tail on left) with all 4 legs spread out bracing to land, tail flared for balance, frame 2 preparing for touchdown${fallHint}`,
       },
     ];
   }
@@ -717,21 +725,21 @@ export function getTertiarySheetGrid(
   const screenTap1Pose: SheetPoseSpec = isQuadrupedOrHopper && !ov.screenTap
     ? {
         name: 'screen_tap1',
-        promptHint: `Pet sitting/standing naturally in cute front-3/4 view leaning forward with one front paw raised ready to gently press against the viewer's screen (NEVER standing like a human T-posing with both arms stretched wide sideways!) — draw ONLY the isolated pet body on solid ${CHROMA_BG_HEX}, NEVER draw a glass pane, screen border, diagonal reflection stripes, or rectangular frame`,
+        promptHint: `Pet sitting/standing naturally in cute front-3/4 view leaning forward with one front paw raised playfully toward the viewer (NEVER standing like a human T-posing with both arms stretched wide sideways!) — draw ONLY the isolated pet body on solid ${CHROMA_BG_HEX}, zero boxes, borders, or frames`,
       }
     : {
         name: 'screen_tap1',
-        promptHint: `${tapBase} (frame 1) — draw ONLY the isolated pet body on solid ${CHROMA_BG_HEX}, NEVER draw a glass pane, screen border, diagonal reflection stripes, or rectangular frame`,
+        promptHint: `${tapBase} (frame 1) — draw ONLY the isolated pet body on solid ${CHROMA_BG_HEX}, zero boxes, borders, or frames`,
       };
 
   const screenTap2Pose: SheetPoseSpec = isQuadrupedOrHopper && !ov.screenTap
     ? {
         name: 'screen_tap2',
-        promptHint: `Pet sitting/standing naturally in cute front-3/4 view leaning forward pressing one front paw gently forward against invisible glass with bright curious eyes (NEVER standing like a human T-posing with both arms stretched wide sideways!) — draw ONLY the isolated pet body on solid ${CHROMA_BG_HEX}, NEVER draw a glass pane, screen border, diagonal reflection stripes, or rectangular frame`,
+        promptHint: `Pet sitting/standing naturally in cute front-3/4 view leaning forward reaching one front paw gently toward the viewer with bright curious eyes (NEVER standing like a human T-posing with both arms stretched wide sideways!) — draw ONLY the isolated pet body on solid ${CHROMA_BG_HEX}, zero boxes, borders, or frames`,
       }
     : {
         name: 'screen_tap2',
-        promptHint: `${tapBase} (frame 2 animated reaction with bright curious eyes) — draw ONLY the isolated pet body on solid ${CHROMA_BG_HEX}, NEVER draw a glass pane, screen border, diagonal reflection stripes, or rectangular frame`,
+        promptHint: `${tapBase} (frame 2 animated reaction with bright curious eyes) — draw ONLY the isolated pet body on solid ${CHROMA_BG_HEX}, zero boxes, borders, or frames`,
       };
 
   const groomPose: SheetPoseSpec = {
@@ -854,8 +862,49 @@ export function getSheetGridSpec(
   sheet: SpriteSheetKind,
   personality: PersonalityId,
   customActions?: CustomActionDef[],
-  speciesProfile?: SpeciesProfile
+  speciesProfile?: SpeciesProfile,
+  templateOptions?: {
+    archetype?: TemplateArchetypeId;
+    duoPairKey?: DuoPairKey;
+    cols?: number;
+    rows?: number;
+    poses?: string[];
+  }
 ): SheetGridSpec {
+  if (isTemplateSheetKind(sheet)) {
+    const resolvedArchetype =
+      templateOptions?.archetype ||
+      resolveTemplateArchetype({ speciesProfile });
+    const tpl = getTemplateSheetSpecByKey({
+      sheet,
+      archetype: resolvedArchetype,
+      personality,
+      duoPairKey: templateOptions?.duoPairKey,
+    });
+    const cols =
+      typeof templateOptions?.cols === 'number' && templateOptions.cols >= 1 && templateOptions.cols <= 8
+        ? Math.floor(templateOptions.cols)
+        : tpl?.cols || 2;
+    const rows =
+      typeof templateOptions?.rows === 'number' && templateOptions.rows >= 1 && templateOptions.rows <= 8
+        ? Math.floor(templateOptions.rows)
+        : tpl?.rows || 2;
+    const poseNames =
+      Array.isArray(templateOptions?.poses) && templateOptions.poses.length > 0
+        ? templateOptions.poses
+        : tpl?.poses || [];
+    return {
+      sheet,
+      title: tpl?.labelPt || `TEMPLATE RESKIN SHEET (${sheet})`,
+      cols,
+      rows,
+      aspectRatio: tpl?.aspectRatio || (cols >= 4 && rows <= 2 ? '16:9' : '4:3'),
+      poses: poseNames.map((name) => ({
+        name,
+        promptHint: `Exact reskin matching cell "${name}" of IMAGE 1 template`,
+      })),
+    };
+  }
   if (sheet === 'primary') return getPrimarySheetGrid(speciesProfile);
   if (sheet === 'gallop') return getGallopSheetGrid(speciesProfile);
   if (sheet === 'secondary') return getSecondarySheetGrid(personality, speciesProfile);
@@ -1242,4 +1291,134 @@ export function buildTertiarySheetPrompt(params: {
   hasStandingAnchor?: boolean;
 }): string {
   return buildAnchoredSheetPrompt(params);
+}
+
+/**
+ * Block 3: Faithful Template-Driven Reskin Prompt.
+ * IMAGE 1 = Pose & Grid Master Template (PNG or JPEG)
+ * IMAGE 2 = Customer's real pet photo
+ * IMAGE 3 (optional, from 2nd sheet onward) = Clean cropped 16-bit anchor sprite on neutral #E6E6E6
+ */
+export function buildTemplateReskinPrompt(params: {
+  pet: BackendPetInput;
+  characterSheet: string;
+  palette: PetPalette;
+  templateSpec: Pick<TemplateSheetSpec, 'sheetKey' | 'cols' | 'rows' | 'poses'>;
+  visualTraits?: string[];
+  speciesProfile?: SpeciesProfile;
+  selectedAccessory?: string;
+  hasAnchorSprite?: boolean;
+}): string {
+  const {
+    pet,
+    characterSheet,
+    palette,
+    templateSpec,
+    visualTraits,
+    selectedAccessory,
+    hasAnchorSprite = false,
+  } = params;
+  const profile =
+    params.speciesProfile ||
+    pet.speciesProfile ||
+    buildDefaultSpeciesProfile(pet.animalType, pet.customAnimalLabel);
+  const effectiveSelectedAccessory = selectedAccessory ?? pet.selectedAccessory;
+  const chosenAccessories = resolvePetSelectedAccessoryNames(
+    pet.accessories,
+    effectiveSelectedAccessory
+  );
+  const accessoryDirective = buildStrictAccessoryPromptDirective(
+    pet.accessories,
+    effectiveSelectedAccessory
+  );
+  const mandatoryTraitsText = formatVisualTraitsBlock(pet, visualTraits);
+  const winged = isWingedSpecies({
+    animalType: pet.animalType,
+    customAnimalLabel: pet.customAnimalLabel,
+    speciesProfile: profile,
+    description: pet.customDescription,
+    characterSheet,
+  });
+
+  const anchorImageLine = hasAnchorSprite
+    ? `\nIMAGE 3 is the APPROVED 16-BIT PIXEL ART ANCHOR SPRITE of this exact pet on neutral ${NEUTRAL_ANCHOR_HEX} background.`
+    : '';
+
+  const anchorRuleLine = hasAnchorSprite
+    ? `\n3. Match IMAGE 3's exact 16-bit pixel art style, palette RGB colors, 1px dark outline, head-to-body ratio, and markings 100% identically across every cell.`
+    : '';
+
+  const wingedRuleLine = winged
+    ? `\n- WINGED SPECIES RULE: ${WINGED_SPECIES_MANDATORY_RULE}`
+    : '';
+
+  const cellOrderList = templateSpec.poses
+    .map((pose, idx) => {
+      const r = Math.floor(idx / templateSpec.cols) + 1;
+      const c = (idx % templateSpec.cols) + 1;
+      return `Row ${r}, Col ${c} = ${pose}`;
+    })
+    .join(' | ');
+
+  return `PIXEL ART CHARACTER RESKIN — STRICT POSE & GRID LOCK:
+IMAGE 1 is the MASTER POSE & GRID TEMPLATE (${templateSpec.cols} columns x ${templateSpec.rows} rows = ${templateSpec.poses.length} cells).
+IMAGE 2 is the CUSTOMER'S REAL PET PHOTO.${anchorImageLine}
+
+RULES:
+1. Preserve 100% of the exact grid layout, cell spacing, margins, facing direction, body orientation, spine curve, head angle, leg/paw/wing/tail positions, and frame-to-frame animation rhythm of IMAGE 1. Do NOT invent new poses, do NOT flip directions, do NOT move sprites out of their cells.
+2. Replace the generic template character with the EXACT real pet from IMAGE 2 (exact breed, fur/coat/feather/scale colors, spots, stripes, ear shape, face, eye color, tail markings) — completely ignoring the sitting/lying posture of IMAGE 2.${anchorRuleLine}
+4. Render in crisp 16-bit HD pixel art (SNES/GBA style, clean 1px dark closed outline, 3-to-4 tone cel shading) on a 100% flat solid uniform ${CHROMA_BG_HEX} pure magenta chroma background.
+5. NO grid lines, NO boxes, NO borders, NO frames, NO drop shadows, NO ground lines, NO text or labels.
+6. ACCESSORY LOCK (ALL ${templateSpec.poses.length} CELLS): ${accessoryDirective}${wingedRuleLine}
+
+PET IDENTITY & PALETTE REFERENCE:
+- Name: ${pet.name} | Species: ${profile.speciesLabel}
+- Visual traits: ${mandatoryTraitsText}
+- Color Palette Guide: ${formatPaletteGuide(palette, chosenAccessories.length > 0)}
+- Character Sheet Summary: ${characterSheet}
+- Cell order (${templateSpec.cols}x${templateSpec.rows}, left-to-right, top-to-bottom, NO labels drawn): ${cellOrderList}`;
+}
+
+/**
+ * Block 4: Exclusive Duo Tumble Reskin Prompt (2x2 -> tumble1..tumble4).
+ * IMAGE 1 = 2x2 Master Tumble Template (VERY LIGHT WHITE-GRAY mannequin = PET 1; MEDIUM-GRAY mannequin = PET 2)
+ * IMAGE 2 = Photo or clean neutral anchor sprite of PET 1
+ * IMAGE 3 = Photo or clean neutral anchor sprite of PET 2
+ */
+export function buildDuoTumbleReskinPrompt(params: {
+  pet1: BackendPetInput;
+  pet2: BackendPetInput;
+  palette1: PetPalette;
+  palette2: PetPalette;
+  characterSheet1?: string;
+  characterSheet2?: string;
+  selectedAccessory?: string;
+}): string {
+  const { pet1, pet2, palette1, palette2, characterSheet1, characterSheet2, selectedAccessory } =
+    params;
+  const effectiveAccessory = selectedAccessory ?? pet1.selectedAccessory;
+  const chosenAccessories1 = resolvePetSelectedAccessoryNames(pet1.accessories, effectiveAccessory);
+  const chosenAccessories2 = resolvePetSelectedAccessoryNames(pet2.accessories, pet2.selectedAccessory);
+  const accessoryDirective1 = buildStrictAccessoryPromptDirective(
+    pet1.accessories,
+    effectiveAccessory
+  );
+
+  return `2x2 PIXEL ART DUO TUMBLE RESKIN — STRICT POSE & GRID LOCK:
+IMAGE 1 is the 2x2 MASTER TUMBLE TEMPLATE (4 cells: tumble1, tumble2, tumble3, tumble4) showing TWO pets tumbling playfully together.
+Notice the two distinct gray mannequins in IMAGE 1: the VERY LIGHT WHITE-GRAY mannequin is PET 1, and the MEDIUM-GRAY mannequin is PET 2.
+IMAGE 2 is PET 1 (${pet1.name}).
+IMAGE 3 is PET 2 (${pet2.name}).
+
+RULES:
+1. Preserve 100% of the exact 2x2 grid, cell margins, overlapping body positions, tumbling angles, and animation progression of IMAGE 1.
+2. Reskin the VERY LIGHT WHITE-GRAY mannequin into PET 1 (exact colors, markings, ears, tail, and 16-bit pixel art style of IMAGE 2).
+3. Reskin the MEDIUM-GRAY mannequin into PET 2 (exact colors, markings, ears, tail, and 16-bit pixel art style of IMAGE 3).
+4. Keep both pets clearly distinguishable in every cell (zero color bleeding between them).
+5. Render in crisp 16-bit HD pixel art (1px dark closed outline, 3-to-4 tone cel shading) on a 100% flat solid uniform ${CHROMA_BG_HEX} pure magenta chroma background. NO grid lines, NO borders, NO shadows, NO text.
+
+DUO IDENTITY REFERENCE:
+- PET 1 (VERY LIGHT WHITE-GRAY mannequin): ${pet1.name} — ${formatPaletteGuide(palette1, chosenAccessories1.length > 0)}. ${characterSheet1 ? `Summary: ${characterSheet1.slice(0, 380)}` : ''} ${accessoryDirective1}
+- PET 2 (MEDIUM-GRAY mannequin): ${pet2.name} — ${formatPaletteGuide(palette2, chosenAccessories2.length > 0)}. ${characterSheet2 ? `Summary: ${characterSheet2.slice(0, 380)}` : ''}
+- Cell order (2x2, NO labels drawn): Row 1, Col 1 = tumble1 | Row 1, Col 2 = tumble2 | Row 2, Col 1 = tumble3 | Row 2, Col 2 = tumble4`;
 }

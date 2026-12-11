@@ -45,6 +45,14 @@ import {
   type PipelinePhotoInput,
 } from './lib/pipelineClient';
 import { loadOrderPreviewAnchors, saveOrderPreviewAnchors } from './lib/previewQuota';
+import {
+  fetchTemplateImageWithFallback,
+  getClientArchetypeTemplateSheets,
+  resolveClientDuoPairKey,
+  resolveClientTemplateArchetype,
+  type DuoPairKey,
+  type TemplateArchetypeId,
+} from './lib/templateLoader';
 import { isSupabaseConfigured, supabaseConfigError } from './lib/supabaseClient';
 import {
   fetchPublicStoreSettingsFromSupabase,
@@ -500,15 +508,31 @@ function PixelPetApp() {
 
       const sheetMetaLabel = (sheet: SpriteSheetKind): string => {
         if (sheet === 'primary') return 'Folha 1 — Base & Caminhada (Âncora)';
+        if (sheet === 'walk') return 'Folha Caminhada 2x2 — walk1..walk4';
         if (sheet === 'gallop') return 'Folha Galope 2x2 — Corrida (run1..run4)';
         if (sheet === 'secondary') return 'Folha 2 — Física, Sono & Queda';
+        if (sheet === 'base_core_a') return 'Molde Base A — 3x3 (idle, happy, sleep, stretch1)';
+        if (sheet === 'base_core_b') return 'Molde Base B — 3x2 (stretch2, crouch, jump, grab, fall)';
+        if (sheet === 'base_tap') return 'Molde Interação Tela — 2x2 (tap1..tap4)';
+        if (sheet === 'base_walk') return 'Molde Caminhada — reskin fiel';
+        if (sheet === 'base_run') return 'Molde Corrida — reskin fiel';
+        if (sheet === 'personality') return 'Molde Personalidade — 2x2';
+        if (sheet === 'tumble') return 'Molde Dupla Tumble — 2x2 (tumble1..tumble4)';
         return 'Folha 3 — Ações, Personalidade & Interação';
       };
 
       const sheetNumberLabel = (sheet: SpriteSheetKind): string => {
         if (sheet === 'primary') return 'Folha 1';
+        if (sheet === 'walk') return 'Folha Caminhada 2x2';
         if (sheet === 'gallop') return 'Folha Galope 2x2';
         if (sheet === 'secondary') return 'Folha 2';
+        if (sheet === 'base_core_a') return 'Molde Base A (3x3)';
+        if (sheet === 'base_core_b') return 'Molde Base B (3x2)';
+        if (sheet === 'base_tap') return 'Molde Interação (2x2)';
+        if (sheet === 'base_walk') return 'Molde Caminhada';
+        if (sheet === 'base_run') return 'Molde Corrida';
+        if (sheet === 'personality') return 'Molde Personalidade (2x2)';
+        if (sheet === 'tumble') return 'Molde Dupla Tumble (2x2)';
         return 'Folha 3';
       };
 
@@ -537,17 +561,33 @@ function PixelPetApp() {
         };
       };
 
-      const collectOrderedSprites = (cache: PetPipelineSheetCache): GeneratedSpriteAsset[] => [
-        ...(cache.croppedSprites.primary || []),
-        ...(cache.croppedSprites.gallop || []),
-        ...(cache.croppedSprites.secondary || []),
-        ...(cache.croppedSprites.tertiary || []),
+      const ORDERED_PET_SHEETS: readonly SpriteSheetKind[] = [
+        'base_core_a',
+        'base_core_b',
+        'base_tap',
+        'base_walk',
+        'base_run',
+        'personality',
+        'primary',
+        'walk',
+        'gallop',
+        'secondary',
+        'tertiary',
       ];
 
+      const collectOrderedSprites = (cache: PetPipelineSheetCache): GeneratedSpriteAsset[] => {
+        const merged: GeneratedSpriteAsset[] = [];
+        for (const s of ORDERED_PET_SHEETS) {
+          const list = cache.croppedSprites[s];
+          if (list && list.length > 0) merged.push(...list);
+        }
+        return merged;
+      };
+
       const collectOrderedPreviews = (cache: PetPipelineSheetCache): RawSpriteSheetPreview[] =>
-        (['primary', 'gallop', 'secondary', 'tertiary'] as const)
-          .map((s) => cache.rawPreviews[s])
-          .filter((item): item is RawSpriteSheetPreview => Boolean(item));
+        ORDERED_PET_SHEETS.map((s) => cache.rawPreviews[s]).filter(
+          (item): item is RawSpriteSheetPreview => Boolean(item)
+        );
 
       const generateSingleSheet = async (params: {
         sheet: SpriteSheetKind;
@@ -565,6 +605,13 @@ function PixelPetApp() {
         standingAnchorMimeType?: string;
         previewAnchorBase64?: string;
         previewAnchorMimeType?: string;
+        templateBase64?: string;
+        templateMimeType?: 'image/png' | 'image/jpeg';
+        templateArchetype?: TemplateArchetypeId;
+        duoPairKey?: DuoPairKey;
+        templateCols?: number;
+        templateRows?: number;
+        templatePoses?: string[];
         sheetCache: PetPipelineSheetCache;
       }): Promise<GeneratedRawSheetAsset> => {
         const cached = params.sheetCache.rawSheets[params.sheet];
@@ -600,10 +647,22 @@ function PixelPetApp() {
                   standingAnchorMimeType: params.standingAnchorMimeType || 'image/png',
                 }
               : {}),
-            ...(params.sheet === 'primary' && params.previewAnchorBase64
+            ...((params.sheet === 'primary' || params.sheet === 'base_core_a') &&
+            params.previewAnchorBase64
               ? {
                   previewAnchorBase64: params.previewAnchorBase64,
                   previewAnchorMimeType: params.previewAnchorMimeType || 'image/png',
+                }
+              : {}),
+            ...(params.templateBase64
+              ? {
+                  templateBase64: params.templateBase64,
+                  templateMimeType: params.templateMimeType || 'image/png',
+                  templateArchetype: params.templateArchetype,
+                  duoPairKey: params.duoPairKey,
+                  templateCols: params.templateCols,
+                  templateRows: params.templateRows,
+                  templatePoses: params.templatePoses,
                 }
               : {}),
           },
@@ -645,6 +704,11 @@ function PixelPetApp() {
         customActions?: CustomActionDef[];
         rawAsset: GeneratedRawSheetAsset;
         referenceColorStats?: PetPipelineSheetCache['primaryColorStats'];
+        templateArchetype?: TemplateArchetypeId;
+        duoPairKey?: DuoPairKey;
+        templateCols?: number;
+        templateRows?: number;
+        templatePoses?: string[];
         isFinalSheet?: boolean;
         sheetCache: PetPipelineSheetCache;
       }): Promise<GeneratedSpriteAsset[]> => {
@@ -653,6 +717,7 @@ function PixelPetApp() {
           return cachedSprites;
         }
 
+        const isAnchorOrigin = params.sheet === 'primary' || params.sheet === 'base_core_a';
         const cropRes = await fetchPipelineJsonWithAutoRetry<CroppedSheetApiResponse>({
           url: '/api/pipeline/crop',
           headers: authHeaders,
@@ -667,8 +732,16 @@ function PixelPetApp() {
             speciesProfile: params.speciesProfile,
             customActions: params.sheet === 'tertiary' ? params.customActions : undefined,
             imageBase64: params.rawAsset.rawSheetBase64,
-            referenceColorStats:
-              params.sheet !== 'primary' ? params.referenceColorStats : undefined,
+            referenceColorStats: !isAnchorOrigin ? params.referenceColorStats : undefined,
+            ...(params.templateArchetype
+              ? {
+                  templateArchetype: params.templateArchetype,
+                  duoPairKey: params.duoPairKey,
+                  templateCols: params.templateCols,
+                  templateRows: params.templateRows,
+                  templatePoses: params.templatePoses,
+                }
+              : {}),
           },
           fallbackError: `Falha ao recortar ${sheetNumberLabel(params.sheet)} de ${params.petLabel}.`,
           maxAutoRetries: PIPELINE_AUTO_RETRY_MAX,
@@ -692,7 +765,7 @@ function PixelPetApp() {
         }
 
         params.sheetCache.croppedSprites[params.sheet] = cropRes.sprites;
-        if (params.sheet === 'primary') {
+        if (isAnchorOrigin) {
           if (cropRes.metrics) {
             params.sheetCache.primaryMetrics = cropRes.metrics;
           }
@@ -778,7 +851,195 @@ function PixelPetApp() {
           });
         };
 
-        // 2) Gerar SOMENTE a Folha 1 (âncora visual)
+        // 2) Verificar se existem Folhas-Base Mestras em public/templates/<archetype>/ (.png -> .jpg -> .jpeg)
+        // Se base_core_a existir, executa Template-Driven Reskinning; caso contrário, fallback textual seguro intacto!
+        const templateArchetype = resolveClientTemplateArchetype({
+          animalType: params.pet.animalType,
+          customAnimalLabel: params.pet.customAnimalLabel,
+          speciesProfile: params.speciesProfile,
+          description: params.pet.customDescription,
+        });
+        const archetypeSheets = getClientArchetypeTemplateSheets(
+          templateArchetype,
+          params.pet.personality
+        );
+        const baseCoreASpec = archetypeSheets[0];
+        const baseCoreATemplate = baseCoreASpec
+          ? await fetchTemplateImageWithFallback(baseCoreASpec.publicBasePath)
+          : null;
+
+        const savedPreviews =
+          orderPreviewAnchorsRef.current.get(order.id) ||
+          order.approvedPreviews ||
+          loadOrderPreviewAnchors(order.id);
+        const approvedPreviewForPet =
+          params.petIndex === 1 ? savedPreviews?.pet1 : savedPreviews?.pet2;
+
+        // Comprimir cópia de referência da prévia idle1 sobre fundo neutro #E6E6E6 (<= 768px JPEG 0.82) antes de enviar ao Gemini
+        if (approvedPreviewForPet?.anchorBase64 && !params.sheetCache.compressedPreviewAnchor) {
+          params.sheetCache.compressedPreviewAnchor = await compressAnchorSheetToJpeg(
+            approvedPreviewForPet.anchorBase64,
+            approvedPreviewForPet.anchorMimeType,
+            ANCHOR_MAX_WIDTH,
+            ANCHOR_JPEG_QUALITY
+          );
+        }
+        const previewAnchorRef = params.sheetCache.compressedPreviewAnchor;
+
+        if (baseCoreATemplate && baseCoreASpec) {
+          // === MODO FOLHAS-BASE MESTRAS (TEMPLATE-DRIVEN RESKINNING) ===
+          if (isCloud && params.petIndex === 1) {
+            await updateCloudOrderPipeline(order.id, {
+              status: 'generating',
+              pipelineStep: 2,
+              characterSheet: params.characterSheet,
+              palette: params.palette,
+              secondaryPalette: checkpoint.analysis?.secondaryPalette,
+              visualTraits: checkpoint.analysis?.visualTraits1,
+              customActions: checkpoint.analysis?.customActions1,
+              secondaryVisualTraits: checkpoint.analysis?.visualTraits2,
+              secondaryCustomActions: checkpoint.analysis?.customActions2,
+              speciesProfile: checkpoint.analysis?.speciesProfile1,
+              secondarySpeciesProfile: checkpoint.analysis?.speciesProfile2,
+            });
+          }
+
+          const availableTemplateQueue: Array<{
+            spec: (typeof archetypeSheets)[number];
+            asset: NonNullable<Awaited<ReturnType<typeof fetchTemplateImageWithFallback>>>;
+          }> = [{ spec: baseCoreASpec, asset: baseCoreATemplate }];
+
+          for (let si = 1; si < archetypeSheets.length; si++) {
+            const spec = archetypeSheets[si];
+            const loaded = await fetchTemplateImageWithFallback(spec.publicBasePath);
+            if (loaded) {
+              availableTemplateQueue.push({ spec, asset: loaded });
+            }
+          }
+
+          let cleanAnchorBase64: string | undefined;
+          let cleanAnchorMime: string | undefined;
+
+          for (let ti = 0; ti < availableTemplateQueue.length; ti++) {
+            const { spec, asset } = availableTemplateQueue[ti];
+            const isFirstTemplateSheet = ti === 0;
+            const isLastTemplateSheet =
+              ti === availableTemplateQueue.length - 1 && params.customActions.length === 0;
+
+            patchLocal({
+              status: isFirstTemplateSheet ? 'generating' : 'cleaning',
+              pipelineStep: isFirstTemplateSheet
+                ? stepForPhase('sheet1')
+                : ti < 3
+                  ? stepForPhase('sheet2')
+                  : stepForPhase('sheet3'),
+              pipelineStatusMessage: `Aplicando molde mestre ${ti + 1}/${availableTemplateQueue.length} (${spec.labelPt}) em ${petLabel}...`,
+            });
+
+            const rawTpl = await generateSingleSheet({
+              sheet: spec.sheet,
+              pet: params.pet,
+              petLabel,
+              petPhotos: params.petPhotos,
+              characterSheet: params.characterSheet,
+              palette: params.palette,
+              visualTraits: params.visualTraits,
+              speciesProfile: params.speciesProfile,
+              anchorBase64: isFirstTemplateSheet ? undefined : cleanAnchorBase64,
+              anchorMimeType: isFirstTemplateSheet ? undefined : cleanAnchorMime,
+              previewAnchorBase64: isFirstTemplateSheet ? previewAnchorRef?.base64 : undefined,
+              previewAnchorMimeType: isFirstTemplateSheet ? previewAnchorRef?.mimeType : undefined,
+              templateBase64: asset.base64,
+              templateMimeType: asset.mimeType,
+              templateArchetype,
+              templateCols: spec.cols,
+              templateRows: spec.rows,
+              templatePoses: spec.poses,
+              sheetCache: params.sheetCache,
+            });
+
+            patchLocal({
+              status: 'packaging',
+              pipelineStep: isFirstTemplateSheet ? stepForPhase('crop1') : stepForPhase('crop23'),
+              pipelineStatusMessage: `Recortando ${spec.labelPt} de ${petLabel}...`,
+            });
+
+            const croppedSprites = await cropSingleSheet({
+              sheet: spec.sheet,
+              petIndex: params.petIndex,
+              pet: params.pet,
+              petLabel,
+              palette: params.palette,
+              speciesProfile: params.speciesProfile,
+              rawAsset: rawTpl,
+              referenceColorStats: isFirstTemplateSheet
+                ? undefined
+                : params.sheetCache.primaryColorStats,
+              templateArchetype,
+              templateCols: spec.cols,
+              templateRows: spec.rows,
+              templatePoses: spec.poses,
+              isFinalSheet: params.isLastPetInOrder && isLastTemplateSheet && !isDuoOrder,
+              sheetCache: params.sheetCache,
+            });
+            syncCroppedProgress();
+
+            if (isFirstTemplateSheet) {
+              const idleSprite =
+                croppedSprites.find((s) => s.name === 'idle1') || croppedSprites[0];
+              if (idleSprite?.dataUrl) {
+                cleanAnchorBase64 = idleSprite.dataUrl.replace(
+                  /^data:image\/[a-zA-Z0-9.+-]+;base64,/,
+                  ''
+                );
+                cleanAnchorMime = 'image/png';
+              } else if (params.sheetCache.compressedAnchor) {
+                cleanAnchorBase64 = params.sheetCache.compressedAnchor.base64;
+                cleanAnchorMime = params.sheetCache.compressedAnchor.mimeType;
+              }
+            }
+          }
+
+          // Somente gera folha extra de truques customizados se o cliente preencheu truques explicitamente
+          if (params.customActions.length > 0 && cleanAnchorBase64) {
+            patchLocal({
+              status: 'packaging',
+              pipelineStep: stepForPhase('sheet3'),
+              pipelineStatusMessage: `Gerando ${params.customActions.length} truque(s) exclusivo(s) de ${petLabel}...`,
+            });
+            const rawCustom = await generateSingleSheet({
+              sheet: 'tertiary',
+              pet: params.pet,
+              petLabel,
+              petPhotos: params.petPhotos,
+              characterSheet: params.characterSheet,
+              palette: params.palette,
+              visualTraits: params.visualTraits,
+              customActions: params.customActions,
+              speciesProfile: params.speciesProfile,
+              anchorBase64: cleanAnchorBase64,
+              anchorMimeType: cleanAnchorMime || 'image/png',
+              sheetCache: params.sheetCache,
+            });
+            await cropSingleSheet({
+              sheet: 'tertiary',
+              petIndex: params.petIndex,
+              pet: params.pet,
+              petLabel,
+              palette: params.palette,
+              speciesProfile: params.speciesProfile,
+              customActions: params.customActions,
+              rawAsset: rawCustom,
+              referenceColorStats: params.sheetCache.primaryColorStats,
+              isFinalSheet: params.isLastPetInOrder && !isDuoOrder,
+              sheetCache: params.sheetCache,
+            });
+            syncCroppedProgress();
+          }
+          return;
+        }
+
+        // === FALLBACK TEXTUAL SEGURO (quando a pasta do arquétipo ainda não possui moldes) ===
         patchLocal({
           status: 'generating',
           pipelineStep: stepForPhase('sheet1'),
@@ -799,24 +1060,6 @@ function PixelPetApp() {
             secondarySpeciesProfile: checkpoint.analysis?.speciesProfile2,
           });
         }
-
-        const savedPreviews =
-          orderPreviewAnchorsRef.current.get(order.id) ||
-          order.approvedPreviews ||
-          loadOrderPreviewAnchors(order.id);
-        const approvedPreviewForPet =
-          params.petIndex === 1 ? savedPreviews?.pet1 : savedPreviews?.pet2;
-
-        // Comprimir cópia de referência da prévia idle1 sobre fundo neutro #EFEFEF (<= 768px JPEG 0.82) antes de enviar ao Gemini
-        if (approvedPreviewForPet?.anchorBase64 && !params.sheetCache.compressedPreviewAnchor) {
-          params.sheetCache.compressedPreviewAnchor = await compressAnchorSheetToJpeg(
-            approvedPreviewForPet.anchorBase64,
-            approvedPreviewForPet.anchorMimeType,
-            ANCHOR_MAX_WIDTH,
-            ANCHOR_JPEG_QUALITY
-          );
-        }
-        const previewAnchorRef = params.sheetCache.compressedPreviewAnchor;
 
         const rawPrimary = await generateSingleSheet({
           sheet: 'primary',
@@ -1105,12 +1348,116 @@ function PixelPetApp() {
             sheetCache: checkpoint.pet2,
             isLastPetInOrder: true,
           });
+
+          // Block 4: Exclusive Duo Tumble (2x2 -> tumble1..tumble4) — STRICTLY for Duo orders (2 pets)!
+          // Single-pet orders NEVER fetch, generate, or package tumble sprites.
+          const arch1 = resolveClientTemplateArchetype({
+            animalType: resolvedPets[0].animalType,
+            customAnimalLabel: resolvedPets[0].customAnimalLabel,
+            speciesProfile: analysis.speciesProfile1,
+            description: resolvedPets[0].customDescription,
+          });
+          const arch2 = resolveClientTemplateArchetype({
+            animalType: resolvedPets[1].animalType,
+            customAnimalLabel: resolvedPets[1].customAnimalLabel,
+            speciesProfile: analysis.speciesProfile2,
+            description: resolvedPets[1].customDescription,
+          });
+          const duoPairKey = resolveClientDuoPairKey(arch1, arch2);
+          if (duoPairKey && (!checkpoint.extras || checkpoint.extras.length === 0)) {
+            const tumbleTemplate = await fetchTemplateImageWithFallback(
+              `/templates/duo/${duoPairKey}/tumble`
+            );
+            if (tumbleTemplate) {
+              patchLocal({
+                status: 'packaging',
+                pipelineStep: 4.85,
+                pipelineStatusMessage: `Gerando animação exclusiva de pega-pega (tumble 2x2) para ${resolvedPets[0].name} & ${resolvedPets[1].name}...`,
+              });
+              const p1Sprites = collectOrderedSprites(checkpoint.pet1);
+              const p2Sprites = collectOrderedSprites(checkpoint.pet2);
+              const p1Anchor = p1Sprites.find((s) => s.name === 'idle1') || p1Sprites[0];
+              const p2Anchor = p2Sprites.find((s) => s.name === 'idle1') || p2Sprites[0];
+              const p1AnchorB64 = p1Anchor?.dataUrl
+                ? p1Anchor.dataUrl.replace(/^data:image\/[a-zA-Z0-9.+-]+;base64,/, '')
+                : undefined;
+              const p2AnchorB64 = p2Anchor?.dataUrl
+                ? p2Anchor.dataUrl.replace(/^data:image\/[a-zA-Z0-9.+-]+;base64,/, '')
+                : undefined;
+
+              const tumbleGenRes = await fetchPipelineJsonWithAutoRetry<GenerateSheetApiResponse>({
+                url: '/api/pipeline/generate-sheet',
+                headers: authHeaders,
+                body: {
+                  ...orderAuthPayload,
+                  sheet: 'tumble',
+                  pet: resolvedPets[0],
+                  secondaryPet: resolvedPets[1],
+                  selectedAccessory: order.selectedAccessory || 'Nenhum',
+                  characterSheet: analysis.characterSheet,
+                  secondaryCharacterSheet: analysis.secondaryCharacterSheet,
+                  palette: analysis.palette1,
+                  secondaryPalette: analysis.palette2,
+                  speciesProfile: analysis.speciesProfile1,
+                  duoPairKey,
+                  templateBase64: tumbleTemplate.base64,
+                  templateMimeType: tumbleTemplate.mimeType,
+                  templateCols: 2,
+                  templateRows: 2,
+                  templatePoses: ['tumble1', 'tumble2', 'tumble3', 'tumble4'],
+                  ...(p1AnchorB64
+                    ? { anchorSheetBase64: p1AnchorB64, anchorSheetMimeType: 'image/png' }
+                    : {}),
+                  ...(p2AnchorB64
+                    ? { secondaryAnchorBase64: p2AnchorB64, secondaryAnchorMimeType: 'image/png' }
+                    : {}),
+                  photos: pet1Photos.slice(0, 1),
+                  secondaryPhotos: pet2Photos.slice(0, 1),
+                },
+                fallbackError: 'Falha ao gerar a folha de pega-pega (tumble) da dupla.',
+                maxAutoRetries: PIPELINE_AUTO_RETRY_MAX,
+                retryDelayMs: PIPELINE_AUTO_RETRY_DELAY_MS,
+              });
+
+              if (tumbleGenRes.rawSheetBase64) {
+                const tumbleCropRes = await fetchPipelineJsonWithAutoRetry<CroppedSheetApiResponse>({
+                  url: '/api/pipeline/crop',
+                  headers: authHeaders,
+                  body: {
+                    ...orderAuthPayload,
+                    sheet: 'tumble',
+                    planType: '2_pets',
+                    petIndex: 1,
+                    isFinalSheet: true,
+                    pet: resolvedPets[0],
+                    palette: analysis.palette1,
+                    speciesProfile: analysis.speciesProfile1,
+                    duoPairKey,
+                    templateCols: 2,
+                    templateRows: 2,
+                    templatePoses: ['tumble1', 'tumble2', 'tumble3', 'tumble4'],
+                    imageBase64: tumbleGenRes.rawSheetBase64,
+                  },
+                  fallbackError: 'Falha ao recortar os 4 quadros de pega-pega (tumble).',
+                  maxAutoRetries: PIPELINE_AUTO_RETRY_MAX,
+                  retryDelayMs: PIPELINE_AUTO_RETRY_DELAY_MS,
+                });
+                if (tumbleCropRes.sprites && tumbleCropRes.sprites.length > 0) {
+                  checkpoint.extras = tumbleCropRes.sprites;
+                }
+              }
+            }
+          }
         }
 
         const pet1AllSprites = collectOrderedSprites(checkpoint.pet1);
         const pet1RawSheets = collectOrderedPreviews(checkpoint.pet1);
         const pet2AllSprites = hasSecondPet ? collectOrderedSprites(checkpoint.pet2) : undefined;
         const pet2RawSheets = hasSecondPet ? collectOrderedPreviews(checkpoint.pet2) : undefined;
+        const duoExtraSprites =
+          hasSecondPet && checkpoint.extras && checkpoint.extras.length > 0
+            ? checkpoint.extras
+            : undefined;
 
         // Clear checkpoint on full completion so future manual reprocessing generates fresh art
         pipelineCheckpointRef.current.delete(order.id);
@@ -1124,6 +1471,7 @@ function PixelPetApp() {
           generatedSprites: {
             pet1: pet1AllSprites,
             ...(pet2AllSprites && pet2AllSprites.length > 0 ? { pet2: pet2AllSprites } : {}),
+            ...(duoExtraSprites ? { extras: duoExtraSprites } : {}),
           },
           rawSheets: {
             pet1: pet1RawSheets,
@@ -1132,7 +1480,10 @@ function PixelPetApp() {
           spriteMetrics: checkpoint.pet1.primaryMetrics
             ? {
                 ...checkpoint.pet1.primaryMetrics,
-                spriteCount: pet1AllSprites.length + (pet2AllSprites?.length || 0),
+                spriteCount:
+                  pet1AllSprites.length +
+                  (pet2AllSprites?.length || 0) +
+                  (duoExtraSprites?.length || 0),
               }
             : undefined,
         });

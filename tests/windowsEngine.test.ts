@@ -129,11 +129,11 @@ test('embedded C# strictly obeys C# 5.0 rules (zero C# 6+ syntax) and includes a
     'Must NEVER mutate this.Location in C# (use UpdateLayeredWindow)'
   );
 
-  // Verify this.Size is only set inside form constructors (exact 3 occurrences: BallForm, PreyForm, PetForm), never in ApplyScale or animation loop
+  // Verify this.Size is only set inside form constructors (exact 4 occurrences: BallForm, PreyForm, TumbleForm, PetForm), never in ApplyScale or animation loop
   const sizeAssignments = codeNoComments.match(/this\.Size\s*=/g) || [];
   assert.equal(
     sizeAssignments.length,
-    3,
+    4,
     'this.Size should only be set once per Form constructor (never during animation or ApplyScale)'
   );
 
@@ -153,7 +153,7 @@ test('embedded C# strictly obeys C# 5.0 rules (zero C# 6+ syntax) and includes a
   // Verify sleep mode wakes up through stretch before walking inside StepSimulation
   const sleepBlockIdx = cs.indexOf('MODO COCHILO (SLEEP)');
   assert.ok(sleepBlockIdx >= 0, 'Expected explicit StepSimulation sleep handling block');
-  const sleepBlockSlice = cs.slice(sleepBlockIdx, sleepBlockIdx + 1600);
+  const sleepBlockSlice = cs.slice(sleepBlockIdx, sleepBlockIdx + 2200);
   assert.ok(sleepBlockSlice.includes('State = "stretch";'), 'Sleep must wake naturally through stretch');
   assert.ok(sleepBlockSlice.includes('wakeToWalk = true;'), 'Sleep wake-up must resume walking after stretch');
 });
@@ -665,7 +665,7 @@ test('flyer standard: ROT_PAD rotation buffer, HighQualityBicubic, full-screen f
 
   // 3. ZERO CS0108 WARNINGS: No Form subclass may declare Deactivate/Activate/Focus/Hide/Show/Close
   const forbiddenFormMethods = ['Deactivate', 'Activate', 'Focus', 'Hide', 'Show', 'Close'];
-  const formClassRegex = /class\s+(BallForm|PreyForm|PetForm)\s*:\s*Form\s*\{/g;
+  const formClassRegex = /class\s+(BallForm|PreyForm|TumbleForm|PetForm)\s*:\s*Form\s*\{/g;
   let m: RegExpExecArray | null;
   while ((m = formClassRegex.exec(codeNoComments)) !== null) {
     const className = m[1];
@@ -821,9 +821,9 @@ test('v9.4 engine includes ShowWithoutActivation on all 3 forms, tray 63-char li
 
   assert.ok(ps1.includes('Motor Windows Nativo v9.4'), 'Expected v9.4 header');
 
-  // ShowWithoutActivation present on BallForm, PreyForm, and PetForm (exact 3 occurrences)
+  // ShowWithoutActivation present on BallForm, PreyForm, TumbleForm, and PetForm (exact 4 occurrences)
   const swaMatches = cs.match(/protected override bool ShowWithoutActivation/g) || [];
-  assert.equal(swaMatches.length, 3, 'ShowWithoutActivation must be overridden on BallForm, PreyForm, and PetForm');
+  assert.equal(swaMatches.length, 4, 'ShowWithoutActivation must be overridden on BallForm, PreyForm, TumbleForm, and PetForm');
 
   // Tray icon text clamped at 63 chars
   assert.ok(cs.includes('if (trayLabel.Length > 63)'), 'SetupTrayIcon must check 63-char limit');

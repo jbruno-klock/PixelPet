@@ -633,10 +633,18 @@ ${speciesProfileInitCode}
             map["walk2"] = new string[] { "walk1", "walk3", "idle1" };
             map["walk3"] = new string[] { "walk1", "walk2", "idle1" };
             map["walk4"] = new string[] { "walk2", "walk1", "idle1" };
+            map["walk5"] = new string[] { "walk1", "walk3", "idle1" };
+            map["walk6"] = new string[] { "walk2", "walk4", "idle1" };
+            map["walk7"] = new string[] { "walk3", "walk1", "idle1" };
+            map["walk8"] = new string[] { "walk4", "walk2", "idle1" };
             map["run1"] = new string[] { "walk1", "sprint", "idle1" };
             map["run2"] = new string[] { "run1", "walk2", "idle1" };
             map["run3"] = new string[] { "run1", "walk3", "idle1" };
             map["run4"] = new string[] { "run2", "walk4", "idle1" };
+            map["run5"] = new string[] { "run1", "run3", "walk1", "idle1" };
+            map["run6"] = new string[] { "run2", "run4", "walk2", "idle1" };
+            map["run7"] = new string[] { "run3", "run1", "walk3", "idle1" };
+            map["run8"] = new string[] { "run4", "run2", "walk4", "idle1" };
             map["sprint"] = new string[] { "run1", "run3", "walk1", "idle1" };
             map["crouch"] = new string[] { "stalk", "stretch1", "idle1" };
             map["stalk"] = new string[] { "crouch", "walk1", "idle1" };
@@ -646,20 +654,32 @@ ${speciesProfileInitCode}
             map["grab"] = new string[] { "fall1", "jump", "idle1" };
             map["fall1"] = new string[] { "fall2", "grab", "jump", "idle1" };
             map["fall2"] = new string[] { "fall1", "grab", "jump", "idle1" };
-            // Regra estrita do cochilo: sleep2 mapeia SEMPRE para sleep1 (nunca para idle ou walk)
+            // Regra estrita do cochilo: sleep2 e deep_sleep mapeiam SEMPRE para sleep1 (nunca para idle ou walk)
             map["sleep2"] = new string[] { "sleep1" };
             map["sleep1"] = new string[] { "sleep2", "crouch" };
+            map["deep_sleep"] = new string[] { "sleep2", "sleep1" };
+            map["yawn"] = new string[] { "stretch2", "stretch1", "idle2", "idle1" };
+            map["loaf"] = new string[] { "idle2", "idle1", "sleep1" };
+            map["drowsy_sit"] = new string[] { "idle2", "loaf", "idle1" };
             map["stretch1"] = new string[] { "stretch2", "crouch", "idle1" };
             map["stretch2"] = new string[] { "stretch1", "happy2", "idle1" };
             map["happy1"] = new string[] { "happy2", "happy3", "sit_front", "idle1" };
             map["happy2"] = new string[] { "happy1", "happy3", "jump", "idle1" };
             map["happy3"] = new string[] { "happy1", "happy2", "idle1" };
+            map["purr_rub"] = new string[] { "happy3", "happy1", "idle2", "idle1" };
+            map["knead1"] = new string[] { "knead2", "happy1", "idle1" };
+            map["knead2"] = new string[] { "knead1", "happy2", "idle1" };
+            map["beg_hug"] = new string[] { "happy2", "happy1", "sit_front", "idle1" };
             map["hiss"] = new string[] { "scratch_prep", "stretch2", "crouch", "idle1" };
             map["bite"] = new string[] { "hiss", "scratch", "jump", "idle1" };
             map["scratch_prep"] = new string[] { "scratch", "hiss", "happy2", "idle1" };
             map["scratch"] = new string[] { "scratch_prep", "bite", "hiss", "happy2", "idle1" };
-            map["screen_tap1"] = new string[] { "screen_tap2", "sit_front", "happy1", "idle1" };
-            map["screen_tap2"] = new string[] { "screen_tap1", "sit_front", "happy2", "idle1" };
+            map["tap1"] = new string[] { "screen_tap1", "tap2", "sit_front", "happy1", "idle1" };
+            map["tap2"] = new string[] { "screen_tap2", "tap1", "sit_front", "happy2", "idle1" };
+            map["tap3"] = new string[] { "tap1", "screen_tap1", "happy1", "idle1" };
+            map["tap4"] = new string[] { "tap2", "screen_tap2", "happy2", "idle1" };
+            map["screen_tap1"] = new string[] { "tap1", "screen_tap2", "sit_front", "happy1", "idle1" };
+            map["screen_tap2"] = new string[] { "tap2", "screen_tap1", "sit_front", "happy2", "idle1" };
             map["groom"] = new string[] { "happy3", "sit_front", "idle2", "idle1" };
             map["curious"] = new string[] { "sit_front", "idle3", "idle1" };
             map["custom1_1"] = new string[] { "custom1_2", "happy1", "idle1" };
@@ -1539,6 +1559,233 @@ ${speciesProfileInitCode}
         }
     }
 
+    internal class TumbleForm : Form {
+        private List<Bitmap> rawFrames = new List<Bitmap>();
+        private List<Bitmap> scaledFrames = new List<Bitmap>();
+        private Bitmap frameBuffer;
+        private List<ParticleItem> particles = new List<ParticleItem>();
+        private int baseW;
+        private int baseH;
+        private int drawW;
+        private int drawH;
+        private const int OverlayTop = 40;
+        private float posX;
+        private float posY;
+        private int rollDir = 1;
+        private float remainingSec = 0f;
+        private float animTimer = 0f;
+        private float particleTimer = 0f;
+        private int frameIdx = 0;
+        private bool isActive = false;
+        private Random rng = new Random();
+
+        internal bool HasSprites {
+            get { return rawFrames.Count > 0; }
+        }
+
+        internal bool Active {
+            get { return isActive; }
+        }
+
+        internal float CenterX {
+            get { return posX + (drawW * 0.5f); }
+        }
+
+        protected override CreateParams CreateParams {
+            get {
+                CreateParams cp = base.CreateParams;
+                cp.ExStyle |= NativeMethods.WS_EX_LAYERED | NativeMethods.WS_EX_TOOLWINDOW | NativeMethods.WS_EX_TOPMOST;
+                return cp;
+            }
+        }
+
+        protected override bool ShowWithoutActivation {
+            get { return true; }
+        }
+
+        internal TumbleForm(string baseDir, int canvasW, int canvasH) {
+            baseW = Math.Max(148, (int)Math.Round(canvasW * 0.72f));
+            baseH = Math.Max(120, (int)Math.Round(canvasH * 0.72f));
+            this.FormBorderStyle = FormBorderStyle.None;
+            this.ShowInTaskbar = false;
+            this.TopMost = true;
+
+            string extrasDir = Path.Combine(Path.Combine(baseDir, "sprites"), "extras");
+            if (Directory.Exists(extrasDir)) {
+                string[] names = new string[] { "tumble1.png", "tumble2.png", "tumble3.png", "tumble4.png" };
+                for (int i = 0; i < names.Length; i++) {
+                    string fullPath = Path.Combine(extrasDir, names[i]);
+                    if (File.Exists(fullPath)) {
+                        try {
+                            using (Bitmap raw = new Bitmap(fullPath)) {
+                                Bitmap pargb = new Bitmap(raw.Width, raw.Height, PixelFormat.Format32bppPArgb);
+                                using (Graphics g = Graphics.FromImage(pargb)) {
+                                    g.Clear(Color.Transparent);
+                                    g.InterpolationMode = InterpolationMode.NearestNeighbor;
+                                    g.PixelOffsetMode = PixelOffsetMode.Half;
+                                    g.DrawImage(raw, 0, 0, raw.Width, raw.Height);
+                                }
+                                rawFrames.Add(pargb);
+                            }
+                        } catch {
+                            // Ignora quadro corrompido individualmente
+                        }
+                    }
+                }
+            }
+
+            if (rawFrames.Count > 0) {
+                RebuildScaleBuffers(1.0f);
+            }
+        }
+
+        internal void RebuildScaleBuffers(float scale) {
+            if (rawFrames.Count == 0) return;
+            DisposeScaledBuffers();
+            drawW = Math.Max(110, (int)Math.Round(baseW * scale));
+            drawH = Math.Max(90, (int)Math.Round(baseH * scale));
+            for (int i = 0; i < rawFrames.Count; i++) {
+                scaledFrames.Add(SpriteBankHelper.CreatePrescaledBitmap(rawFrames[i], drawW, drawH, false));
+            }
+            frameBuffer = new Bitmap(drawW, drawH + OverlayTop, PixelFormat.Format32bppPArgb);
+            this.Size = new Size(drawW, drawH + OverlayTop);
+        }
+
+        private void DisposeScaledBuffers() {
+            for (int i = 0; i < scaledFrames.Count; i++) {
+                if (scaledFrames[i] != null) scaledFrames[i].Dispose();
+            }
+            scaledFrames.Clear();
+            if (frameBuffer != null) {
+                frameBuffer.Dispose();
+                frameBuffer = null;
+            }
+        }
+
+        internal void StartTumble(float centerX, float groundBottomY, int direction, float durationSec, float scale) {
+            if (rawFrames.Count == 0) return;
+            RebuildScaleBuffers(scale);
+            Rectangle wa = Screen.PrimaryScreen.WorkingArea;
+            posX = centerX - (drawW * 0.5f);
+            if (posX < wa.Left + 8.0f) posX = wa.Left + 8.0f;
+            if (posX > wa.Right - drawW - 8.0f) posX = wa.Right - drawW - 8.0f;
+            posY = groundBottomY - drawH - OverlayTop;
+            rollDir = (direction < 0) ? -1 : 1;
+            remainingSec = Math.Max(0.6f, durationSec);
+            animTimer = 0f;
+            particleTimer = 0f;
+            frameIdx = 0;
+            particles.Clear();
+            SpawnParticle("POW!", Color.FromArgb(255, 249, 115, 22), 0.72f);
+            SpawnParticle("\u2726", Color.FromArgb(255, 250, 204, 21), 0.68f);
+            isActive = true;
+            if (!this.Visible) {
+                this.Show();
+            }
+            RenderFrame();
+        }
+
+        internal void HideTumble() {
+            isActive = false;
+            remainingSec = 0f;
+            particles.Clear();
+            if (this.Visible) {
+                this.Hide();
+            }
+        }
+
+        private void SpawnParticle(string text, Color color, float lifeSec) {
+            ParticleItem p = new ParticleItem();
+            p.Kind = "text";
+            p.Text = text;
+            p.X = (drawW * 0.35f) + (float)(rng.NextDouble() * drawW * 0.30f);
+            p.Y = OverlayTop + 8.0f - (float)(rng.NextDouble() * 10.0f);
+            p.Vx = (float)((rng.NextDouble() - 0.5) * 46.0);
+            p.Vy = -38.0f - (float)(rng.NextDouble() * 18.0);
+            p.Size = 12f;
+            p.LifeSec = lifeSec;
+            p.MaxLifeSec = lifeSec;
+            p.Color = color;
+            particles.Add(p);
+        }
+
+        internal bool StepTumble(Rectangle wa, float dt) {
+            if (!isActive || scaledFrames.Count == 0) return true;
+            remainingSec -= dt;
+            posX += rollDir * 68.0f * dt;
+            if (posX < wa.Left + 8.0f) { posX = wa.Left + 8.0f; rollDir = 1; }
+            if (posX > wa.Right - drawW - 8.0f) { posX = wa.Right - drawW - 8.0f; rollDir = -1; }
+
+            animTimer += dt;
+            if (animTimer >= 0.11f) {
+                animTimer -= 0.11f;
+                frameIdx = (frameIdx + 1) % scaledFrames.Count;
+            }
+
+            particleTimer += dt;
+            if (particleTimer >= 0.24f) {
+                particleTimer = 0f;
+                bool pow = (rng.Next(2) == 0);
+                SpawnParticle(
+                    pow ? "POW!" : "\u2726",
+                    pow ? Color.FromArgb(255, 249, 115, 22) : Color.FromArgb(255, 250, 204, 21),
+                    0.58f
+                );
+            }
+
+            for (int i = particles.Count - 1; i >= 0; i--) {
+                ParticleItem p = particles[i];
+                p.X += p.Vx * dt;
+                p.Y += p.Vy * dt;
+                p.LifeSec -= dt;
+                if (p.LifeSec <= 0f) particles.RemoveAt(i);
+            }
+
+            RenderFrame();
+            return (remainingSec <= 0f);
+        }
+
+        private void RenderFrame() {
+            if (!this.Visible || !this.IsHandleCreated || frameBuffer == null || scaledFrames.Count == 0) return;
+            Bitmap spr = scaledFrames[frameIdx % scaledFrames.Count];
+            using (Graphics g = Graphics.FromImage(frameBuffer)) {
+                g.CompositingMode = CompositingMode.SourceCopy;
+                g.Clear(Color.Transparent);
+                g.CompositingMode = CompositingMode.SourceOver;
+                g.CompositingQuality = CompositingQuality.HighSpeed;
+                g.InterpolationMode = InterpolationMode.NearestNeighbor;
+                g.PixelOffsetMode = PixelOffsetMode.Half;
+                g.DrawImageUnscaled(spr, 0, OverlayTop);
+
+                if (particles.Count > 0) {
+                    Font font = GdiCache.GetParticleFont();
+                    for (int i = 0; i < particles.Count; i++) {
+                        ParticleItem p = particles[i];
+                        int alpha = (int)((p.LifeSec / Math.Max(0.01f, p.MaxLifeSec)) * 255.0f);
+                        if (!string.IsNullOrEmpty(p.Text)) {
+                            SolidBrush shadow = GdiCache.GetBrush(alpha, 18, 18, 24);
+                            SolidBrush fg = GdiCache.GetBrush(alpha, p.Color.R, p.Color.G, p.Color.B);
+                            g.DrawString(p.Text, font, shadow, p.X + 1, p.Y + 1);
+                            g.DrawString(p.Text, font, fg, p.X, p.Y);
+                        }
+                    }
+                }
+            }
+            NativeMethods.ApplyLayeredBitmap(this.Handle, frameBuffer, (int)Math.Round(posX), (int)Math.Round(posY));
+        }
+
+        protected override void Dispose(bool disposing) {
+            if (disposing) {
+                DisposeScaledBuffers();
+                for (int i = 0; i < rawFrames.Count; i++) {
+                    if (rawFrames[i] != null) rawFrames[i].Dispose();
+                }
+                rawFrames.Clear();
+            }
+            base.Dispose(disposing);
+        }
+    }
+
     internal class PetForm : Form {
         private PixelBichoController controller;
         internal PetProfileConfig Profile;
@@ -1571,6 +1818,7 @@ ${speciesProfileInitCode}
         private float strideBobOffsetY = 0f;
         private string[] WalkFrames;
         private string[] RunFrames;
+        private string[] TapFrames;
         private int walkCycleIdx;
         private int runCycleIdx;
         private float butterflyJumpCooldown = 0f;
@@ -1596,6 +1844,9 @@ ${speciesProfileInitCode}
         // Sono calmo e respiração lenta
         private float sleepBreathTimer;
         private int sleepBreathFrame = 1;
+        private float sleepElapsedSec = 0f;
+        private float pendingNapSec = 0f;
+        private float personalityParticleTimer = 0f;
         private float zzzTimer;
         private bool wakeToWalk = false;
 
@@ -1708,6 +1959,23 @@ ${speciesProfileInitCode}
                 }
             }
             RunFrames = loadedRunFrames.ToArray();
+
+            List<string> loadedTapFrames = new List<string>();
+            string[] tapCandidates = new string[] { "tap1", "tap2", "tap3", "tap4" };
+            for (int ti = 0; ti < tapCandidates.Length; ti++) {
+                if (rawSprites.ContainsKey(tapCandidates[ti])) {
+                    loadedTapFrames.Add(tapCandidates[ti]);
+                }
+            }
+            if (loadedTapFrames.Count == 0) {
+                string[] legacyTapCandidates = new string[] { "screen_tap1", "screen_tap2" };
+                for (int ti = 0; ti < legacyTapCandidates.Length; ti++) {
+                    if (rawSprites.ContainsKey(legacyTapCandidates[ti])) {
+                        loadedTapFrames.Add(legacyTapCandidates[ti]);
+                    }
+                }
+            }
+            TapFrames = loadedTapFrames.ToArray();
 
             this.FormBorderStyle = FormBorderStyle.None;
             this.ShowInTaskbar = false;
@@ -2288,13 +2556,33 @@ ${speciesProfileInitCode}
                 return;
             }
 
-            State = "happy";
-            StateTimer = (Profile.Personality == "carinhoso") ? 1.85f : 1.15f;
-            SpawnFloatingParticle(GetSpeciesSoundHappy(), Color.FromArgb(255, 244, 63, 94), 0.90f);
-            int hearts = (Profile.Personality == "carinhoso") ? 2 : 1;
-            for (int i = 0; i < hearts; i++) {
-                SpawnFloatingParticle("\u2665", Color.FromArgb(255, 244, 63, 94), 0.82f + i * 0.16f);
+            if (Profile.Personality == "carinhoso") {
+                int cRoll = rng.Next(3);
+                if (cRoll == 0 && HasSprite("purr_rub")) {
+                    State = "purr_rub";
+                    StateTimer = 2.0f;
+                } else if (cRoll == 1 && (HasSprite("knead1") || HasSprite("knead2"))) {
+                    State = "knead";
+                    StateTimer = 2.3f;
+                } else if (cRoll == 2 && HasSprite("beg_hug")) {
+                    State = "beg_hug";
+                    StateTimer = 2.0f;
+                } else {
+                    State = "happy";
+                    StateTimer = 1.85f;
+                }
+                personalityParticleTimer = 0f;
+                SpawnFloatingParticle(GetSpeciesSoundHappy(), Color.FromArgb(255, 244, 63, 94), 0.92f);
+                for (int i = 0; i < 3; i++) {
+                    SpawnFloatingParticle("\u2665", Color.FromArgb(255, 244, 63, 94), 0.85f + i * 0.16f);
+                }
+                return;
             }
+
+            State = "happy";
+            StateTimer = 1.15f;
+            SpawnFloatingParticle(GetSpeciesSoundHappy(), Color.FromArgb(255, 244, 63, 94), 0.90f);
+            SpawnFloatingParticle("\u2665", Color.FromArgb(255, 244, 63, 94), 0.82f);
         }
 
         internal void TriggerGrumpyOutburst() {
@@ -2418,15 +2706,40 @@ ${speciesProfileInitCode}
                 TriggerGrumpyOutburst();
             } else if (Profile.Personality == "eletrico") {
                 if (IsFlyer() && controller.FlyFreeEnabled) TriggerFlyRoam();
-                else if (rng.Next(2) == 0) TriggerZoomies();
+                else if (HasSprite("stalk") && rng.Next(3) == 0) {
+                    State = "stalk";
+                    StateTimer = 1.5f;
+                    SpawnFloatingParticle("\u26A1", Color.FromArgb(255, 250, 204, 21), 0.80f);
+                } else if (rng.Next(2) == 0) TriggerZoomies();
                 else TriggerAcrobaticFlip();
             } else if (Profile.Personality == "preguicoso") {
-                State = "stretch";
-                StateTimer = 1.6f;
+                if (HasSprite("yawn")) {
+                    pendingNapSec = 0f;
+                    State = "yawn";
+                    StateTimer = 1.5f;
+                } else if (HasSprite("loaf")) {
+                    State = "loaf";
+                    StateTimer = 4.2f;
+                } else {
+                    State = "stretch";
+                    StateTimer = 1.6f;
+                }
                 SpawnFloatingParticle("YAWN...", Color.FromArgb(255, 148, 163, 184), 0.95f);
             } else {
-                State = "happy";
-                StateTimer = 2.0f;
+                if (HasSprite("knead1") || HasSprite("knead2")) {
+                    State = "knead";
+                    StateTimer = 2.4f;
+                } else if (HasSprite("beg_hug")) {
+                    State = "beg_hug";
+                    StateTimer = 2.1f;
+                } else if (HasSprite("purr_rub")) {
+                    State = "purr_rub";
+                    StateTimer = 2.1f;
+                } else {
+                    State = "happy";
+                    StateTimer = 2.0f;
+                }
+                personalityParticleTimer = 0f;
                 SpawnFloatingParticle(GetSpeciesSoundHappy(), Color.FromArgb(255, 244, 63, 94), 0.92f);
                 SpawnFloatingParticle("\u2665", Color.FromArgb(255, 251, 113, 133), 1.05f);
                 SpawnFloatingParticle("\u2665", Color.FromArgb(255, 244, 63, 94), 1.20f);
@@ -2483,9 +2796,15 @@ ${speciesProfileInitCode}
             zzzTimer = 0.45f;
         }
 
+        private bool HasSprite(string key) {
+            return rawSprites != null && !string.IsNullOrEmpty(key) && rawSprites.ContainsKey(key);
+        }
+
         private bool IsShortReactionState() {
             return State == "happy" || State == "hiss" || State == "bite" ||
-                   State == "scratch" || State == "stretch" || State == "lunge";
+                   State == "scratch" || State == "stretch" || State == "lunge" ||
+                   State == "purr_rub" || State == "knead" || State == "beg_hug" ||
+                   State == "yawn" || State == "loaf" || State == "drowsy_sit";
         }
 
         private bool ShouldChaseBall(BallForm ball) {
@@ -2511,10 +2830,20 @@ ${speciesProfileInitCode}
             } else {
                 swimBaseY = Y;
             }
+            float effectiveNap = (Profile.Personality == "preguicoso") ? (durationSec * 1.35f) : durationSec;
+            if (Profile.Personality == "preguicoso" && HasSprite("yawn") && State != "yawn") {
+                pendingNapSec = effectiveNap;
+                State = "yawn";
+                StateTimer = 1.15f;
+                SpawnFloatingParticle("YAWN...", Color.FromArgb(255, 148, 163, 184), 0.95f);
+                return;
+            }
+            pendingNapSec = 0f;
             State = "sleep";
-            StateTimer = durationSec;
+            StateTimer = effectiveNap;
             sleepBreathTimer = 0f;
             sleepBreathFrame = 1;
+            sleepElapsedSec = 0f;
             zzzTimer = 0.25f;
             SpawnFloatingParticle("Zzz", Color.FromArgb(255, 148, 163, 184), 1.15f);
         }
@@ -3313,6 +3642,7 @@ ${speciesProfileInitCode}
                     Y = floorY;
                 }
                 StateTimer -= dt;
+                sleepElapsedSec += dt;
 
                 // Respiração calma entre sleep1 e sleep2 (~0.85s)
                 sleepBreathTimer += dt;
@@ -3323,8 +3653,9 @@ ${speciesProfileInitCode}
 
                 // Partículas "Zzz" suaves a cada ~1.5s
                 zzzTimer += dt;
-                if (zzzTimer >= 1.5f) {
-                    zzzTimer -= 1.5f;
+                float zzzInterval = (Profile.Personality == "preguicoso" && sleepElapsedSec > 3.0f) ? 1.85f : 1.5f;
+                if (zzzTimer >= zzzInterval) {
+                    zzzTimer -= zzzInterval;
                     SpawnFloatingParticle("Zzz", Color.FromArgb(255, 148, 163, 184), 1.15f);
                     if (IsAquatic()) SpawnBubbleParticle();
                 }
@@ -3542,7 +3873,7 @@ ${speciesProfileInitCode}
                 }
 
                 // Prioridade de comportamento no chão:
-                // 1) Estados curtos de reação (happy, hiss, bite, scratch, stretch, lunge) completam StateTimer ANTES de perseguir bolinha/presa/mouse
+                // 1) Estados curtos de reação e personalidade (happy, hiss, bite, scratch, stretch, lunge, purr_rub, knead, beg_hug, yawn, loaf, drowsy_sit)
                 if (IsShortReactionState() && StateTimer > 0f) {
                     StateTimer -= dt;
                     if (State == "lunge") {
@@ -3553,10 +3884,33 @@ ${speciesProfileInitCode}
                         StepGroundVelocity(0f, false, dt);
                         UpdateHopCurve(dt, false, false);
                     }
+                    if (State == "purr_rub" || State == "knead" || State == "beg_hug") {
+                        personalityParticleTimer += dt;
+                        if (personalityParticleTimer >= 0.65f) {
+                            personalityParticleTimer = 0f;
+                            SpawnFloatingParticle("\u2665", Color.FromArgb(255, 244, 63, 94), 0.92f);
+                        }
+                    } else if (State == "drowsy_sit" || State == "loaf") {
+                        personalityParticleTimer += dt;
+                        if (personalityParticleTimer >= 1.6f) {
+                            personalityParticleTimer = 0f;
+                            SpawnFloatingParticle("z..", Color.FromArgb(255, 148, 163, 184), 0.95f);
+                        }
+                    }
                     if (StateTimer <= 0f) {
                         Vx = 0f;
                         strideBobOffsetY = 0f;
-                        if (wakeToWalk) {
+                        if (State == "yawn" && pendingNapSec > 0f) {
+                            float nextNap = pendingNapSec;
+                            pendingNapSec = 0f;
+                            State = "sleep";
+                            StateTimer = nextNap;
+                            sleepBreathTimer = 0f;
+                            sleepBreathFrame = 1;
+                            sleepElapsedSec = 0f;
+                            zzzTimer = 0.25f;
+                            SpawnFloatingParticle("Zzz", Color.FromArgb(255, 148, 163, 184), 1.15f);
+                        } else if (wakeToWalk) {
                             wakeToWalk = false;
                             State = "walk";
                             StateTimer = 2.0f + (float)rng.NextDouble() * 1.5f;
@@ -3842,21 +4196,8 @@ ${speciesProfileInitCode}
 
                 float verticalGap = Math.Abs((Y + petDrawH * 0.5f) - (partner.Y + partner.PetH * 0.5f));
                 if (TagCooldownSec <= 0f && Math.Abs(dx) < catchDist && verticalGap < Math.Max(52.0f, (petDrawH + partner.PetH) * 0.42f)) {
-                    State = "tumble";
-                    StateTimer = 0.52f;
-                    Vx = 0f;
-                    Vy = 0f;
-                    strideBobOffsetY = 0f;
-                    spriteRotationDeg = 0f;
-                    partner.State = "tumble";
-                    partner.StateTimer = 0.52f;
-                    partner.Vx = 0f;
-                    partner.Vy = 0f;
-                    partner.strideBobOffsetY = 0f;
-                    partner.spriteRotationDeg = 0f;
-                    SpawnMoveParticle();
-                    SpawnFloatingParticle(rng.Next(2) == 0 ? "POW!" : "\u26A1", Color.FromArgb(255, 249, 115, 22), 0.78f);
-                    partner.SpawnFloatingParticle("\u2726", Color.FromArgb(255, 250, 204, 21), 0.74f);
+                    controller.TriggerDuoTumbleCatch(this, partner);
+                    return;
                 }
             } else {
                 float fleeDir = (dx >= 0f) ? -1.0f : 1.0f;
@@ -4057,30 +4398,36 @@ ${speciesProfileInitCode}
                 return;
             }
 
-            // Próximo estado ponderado pela personalidade
+            // Próximo estado ponderado pela personalidade (com suporte real aos 4 packs de personalidade quando presentes)
             int roll = rng.Next(100);
             if (Profile.Personality == "preguicoso") {
-                if (roll < 42) { TriggerNap(5.5f + (float)rng.NextDouble() * 4.5f); }
-                else if (roll < 64) { State = "stretch"; StateTimer = 1.6f + (float)rng.NextDouble() * 0.8f; }
-                else if (roll < 86) { State = "walk"; StateTimer = 2.0f + (float)rng.NextDouble() * 1.8f; FacingLeft = (rng.Next(2) == 0); }
+                if (roll < 38) { TriggerNap(6.5f + (float)rng.NextDouble() * 4.5f); }
+                else if (roll < 52 && HasSprite("loaf")) { State = "loaf"; StateTimer = 4.2f + (float)rng.NextDouble() * 2.4f; personalityParticleTimer = 0f; }
+                else if (roll < 64 && HasSprite("drowsy_sit")) { State = "drowsy_sit"; StateTimer = 3.2f + (float)rng.NextDouble() * 2.0f; personalityParticleTimer = 0f; }
+                else if (roll < 74) { State = "stretch"; StateTimer = 1.6f + (float)rng.NextDouble() * 0.8f; }
+                else if (roll < 90) { State = "walk"; StateTimer = 2.0f + (float)rng.NextDouble() * 1.8f; FacingLeft = (rng.Next(2) == 0); }
                 else { State = "idle"; StateTimer = 1.4f + (float)rng.NextDouble() * 1.2f; }
             } else if (Profile.Personality == "eletrico") {
-                if (autoEvents && roll < 20) { TriggerZoomies(); }
-                else if (roll < 48) { State = "run"; StateTimer = 1.6f + (float)rng.NextDouble() * 1.5f; FacingLeft = (rng.Next(2) == 0); }
-                else if (roll < 74) { State = "walk"; StateTimer = 1.6f + (float)rng.NextDouble() * 1.6f; FacingLeft = (rng.Next(2) == 0); }
-                else if (roll < 88) { TriggerAcrobaticFlip(); }
+                if (autoEvents && roll < 18) { TriggerZoomies(); }
+                else if (roll < 30 && HasSprite("stalk")) { State = "stalk"; StateTimer = 1.3f + (float)rng.NextDouble() * 0.7f; }
+                else if (roll < 56) { State = "run"; StateTimer = 1.6f + (float)rng.NextDouble() * 1.5f; FacingLeft = (rng.Next(2) == 0); }
+                else if (roll < 78) { State = "walk"; StateTimer = 1.6f + (float)rng.NextDouble() * 1.6f; FacingLeft = (rng.Next(2) == 0); }
+                else if (roll < 92) { TriggerAcrobaticFlip(); }
                 else { State = "idle"; StateTimer = 0.9f + (float)rng.NextDouble() * 0.8f; }
             } else if (Profile.Personality == "carinhoso") {
-                if (roll < 36) { State = "walk"; StateTimer = 2.0f + (float)rng.NextDouble() * 2.0f; FacingLeft = (rng.Next(2) == 0); }
-                else if (roll < 62) { State = "happy"; StateTimer = 1.8f + (float)rng.NextDouble() * 1.2f; SpawnFloatingParticle(GetSpeciesSoundHappy(), Color.FromArgb(255, 244, 63, 94), 0.95f); }
-                else if (roll < 82) { State = "idle"; StateTimer = 1.4f + (float)rng.NextDouble() * 1.2f; }
+                if (roll < 34) { State = "walk"; StateTimer = 2.0f + (float)rng.NextDouble() * 2.0f; FacingLeft = (rng.Next(2) == 0); }
+                else if (roll < 46 && (HasSprite("knead1") || HasSprite("knead2"))) { State = "knead"; StateTimer = 2.5f + (float)rng.NextDouble() * 1.0f; personalityParticleTimer = 0f; SpawnFloatingParticle("\u2665", Color.FromArgb(255, 244, 63, 94), 0.95f); }
+                else if (roll < 56 && HasSprite("purr_rub")) { State = "purr_rub"; StateTimer = 2.2f + (float)rng.NextDouble() * 0.9f; personalityParticleTimer = 0f; SpawnFloatingParticle("\u2665", Color.FromArgb(255, 244, 63, 94), 0.95f); }
+                else if (roll < 64 && HasSprite("beg_hug")) { State = "beg_hug"; StateTimer = 2.0f + (float)rng.NextDouble() * 0.8f; personalityParticleTimer = 0f; SpawnFloatingParticle("\u2665", Color.FromArgb(255, 244, 63, 94), 0.95f); }
+                else if (roll < 76) { State = "happy"; StateTimer = 1.8f + (float)rng.NextDouble() * 1.2f; SpawnFloatingParticle(GetSpeciesSoundHappy(), Color.FromArgb(255, 244, 63, 94), 0.95f); }
+                else if (roll < 88) { State = "idle"; StateTimer = 1.4f + (float)rng.NextDouble() * 1.2f; }
                 else { TriggerNap(4.0f + (float)rng.NextDouble() * 2.5f); }
             } else {
                 // brabo
-                if (roll < 40) { State = "walk"; StateTimer = 1.8f + (float)rng.NextDouble() * 2.0f; FacingLeft = (rng.Next(2) == 0); }
-                else if (roll < 62) { State = "idle"; StateTimer = 1.4f + (float)rng.NextDouble() * 1.4f; }
-                else if (roll < 78) { State = "stretch"; StateTimer = 1.4f + (float)rng.NextDouble() * 0.7f; }
-                else if (roll < 90) { State = "run"; StateTimer = 1.3f + (float)rng.NextDouble() * 1.2f; FacingLeft = (rng.Next(2) == 0); }
+                if (roll < 38) { State = "walk"; StateTimer = 1.8f + (float)rng.NextDouble() * 2.0f; FacingLeft = (rng.Next(2) == 0); }
+                else if (roll < 56) { State = "idle"; StateTimer = 1.4f + (float)rng.NextDouble() * 1.4f; }
+                else if (roll < 70) { State = "stretch"; StateTimer = 1.4f + (float)rng.NextDouble() * 0.7f; }
+                else if (roll < 86) { State = "run"; StateTimer = 1.3f + (float)rng.NextDouble() * 1.2f; FacingLeft = (rng.Next(2) == 0); }
                 else { TriggerNap(3.8f + (float)rng.NextDouble() * 2.2f); }
             }
         }
@@ -4116,6 +4463,15 @@ ${speciesProfileInitCode}
             return string.Format("run{0}", (runCycleIdx % 4) + 1);
         }
 
+        private string GetCurrentTapFrameKey() {
+            if (TapFrames != null && TapFrames.Length > 0) {
+                int tapIdx = ((int)(animClock / 0.22f)) % TapFrames.Length;
+                return TapFrames[tapIdx];
+            }
+            int f2 = ((int)(animClock / 0.28f)) % 2 + 1;
+            return string.Format("screen_tap{0}", f2);
+        }
+
         private string ResolvePoseKey() {
             int f3 = ((int)(animClock / 0.18f)) % 3 + 1;
             int f2 = ((int)(animClock / 0.28f)) % 2 + 1;
@@ -4144,7 +4500,19 @@ ${speciesProfileInitCode}
                 return (RunFrames != null && RunFrames.Length >= 2) ? GetCurrentRunFrameKey() : "sprint";
             }
             if (State == "tumble") return (((int)(animClock / 0.12f)) % 2 == 0) ? "flip" : "spin_jump";
-            if (State == "sleep" || State == "nap_together") return string.Format("sleep{0}", sleepBreathFrame);
+            if (State == "sleep") {
+                if (Profile.Personality == "preguicoso" && sleepElapsedSec > 3.0f && HasSprite("deep_sleep")) {
+                    return "deep_sleep";
+                }
+                return string.Format("sleep{0}", sleepBreathFrame);
+            }
+            if (State == "nap_together") return string.Format("sleep{0}", sleepBreathFrame);
+            if (State == "yawn") return "yawn";
+            if (State == "loaf") return "loaf";
+            if (State == "drowsy_sit") return "drowsy_sit";
+            if (State == "purr_rub") return "purr_rub";
+            if (State == "knead") return (((int)(animClock / 0.34f)) % 2 == 0) ? "knead1" : "knead2";
+            if (State == "beg_hug") return "beg_hug";
             if (State == "stretch") return (StateTimer > 0.8f) ? "stretch1" : "stretch2";
             if (State == "happy") return string.Format("happy{0}", f3);
             if (State == "fall") return string.Format("fall{0}", f2);
@@ -4157,7 +4525,7 @@ ${speciesProfileInitCode}
             if (State == "hiss") return "hiss";
             if (State == "bite") return "bite";
             if (State == "scratch") return (StateTimer > 0.55f) ? "scratch_prep" : "scratch";
-            if (State == "screen_tap") return string.Format("screen_tap{0}", f2);
+            if (State == "screen_tap") return GetCurrentTapFrameKey();
             if (State == "curious") return "curious";
             return string.Format("idle{0}", f3);
         }
@@ -4265,6 +4633,7 @@ ${speciesProfileInitCode}
         private List<PetForm> pets = new List<PetForm>();
         private BallForm ballForm;
         private PreyForm preyForm;
+        private TumbleForm tumbleForm;
         private Timer loopTimer;
         private Stopwatch frameWatch;
         private NotifyIcon trayIcon;
@@ -4291,6 +4660,7 @@ ${speciesProfileInitCode}
         private float autoEventTimer = 0f;
         private float duoNapTargetX = 0f;
         private int duoTagSwapsLeft = 0;
+        private float currentScale = 1.0f;
         private Random rng = new Random();
 
         internal float DuoNapTargetX {
@@ -4350,6 +4720,14 @@ ${speciesProfileInitCode}
                 );
                 pets[0].RenderFrame(true);
                 pets[1].RenderFrame(true);
+
+                // TumbleForm EXCLUSIVO para Dupla: carrega sprites/extras/tumble1..4.png somente se existirem
+                TumbleForm candidateTumble = new TumbleForm(baseDir, canvasW, canvasH);
+                if (candidateTumble.HasSprites) {
+                    tumbleForm = candidateTumble;
+                } else {
+                    candidateTumble.Dispose();
+                }
             }
 
             SpeciesProfileDef primarySp = SpeciesProfileRegistry.GetForPet(0);
@@ -4778,23 +5156,38 @@ ${speciesProfileInitCode}
 
         internal void CancelDuoActivity(PetForm draggedPet) {
             duoTagSwapsLeft = 0;
+            if (tumbleForm != null && tumbleForm.Active) {
+                tumbleForm.HideTumble();
+                for (int i = 0; i < pets.Count; i++) {
+                    if (pets[i] != null && !pets[i].Visible && !allHidden) {
+                        pets[i].Show();
+                    }
+                }
+            }
             for (int i = 0; i < pets.Count; i++) {
                 PetForm p = pets[i];
                 if (p == null) continue;
-                if (p.State == "meet_nap" || p.State == "nap_together" || p.State == "tag" || p.State == "tumble") {
+                if (p.State == "meet_nap" || p.State == "nap_together" || p.State == "tag" || p.State == "tumble" || p.State == "tumble_hidden") {
                     p.ResetFromDuo(p != draggedPet || p.State != "grab");
                 }
             }
         }
 
         private void ResizeAllPets(float scale) {
+            currentScale = scale;
             for (int i = 0; i < pets.Count; i++) {
                 pets[i].ApplyScale(scale);
+            }
+            if (tumbleForm != null && tumbleForm.HasSprites) {
+                tumbleForm.RebuildScaleBuffers(scale);
             }
         }
 
         private void ToggleAllVisibility() {
             allHidden = !allHidden;
+            if (allHidden && tumbleForm != null && tumbleForm.Active) {
+                tumbleForm.HideTumble();
+            }
             for (int i = 0; i < pets.Count; i++) {
                 if (allHidden) pets[i].Hide();
                 else { pets[i].Show(); pets[i].RenderFrame(true); }
@@ -4811,6 +5204,9 @@ ${speciesProfileInitCode}
         internal void StartDuoTag() {
             if (pets.Count < 2) return;
             RegisterUserInteraction();
+            if (tumbleForm != null && tumbleForm.Active) {
+                tumbleForm.HideTumble();
+            }
             pets[0].Show();
             pets[1].Show();
             pets[0].CancelCustomActionSafe();
@@ -4829,6 +5225,60 @@ ${speciesProfileInitCode}
             pets[1].DuoNapReady = false;
             PetForm chaser = firstChases ? pets[0] : pets[1];
             chaser.SpawnFloatingParticle("PEGA!", Color.FromArgb(255, 249, 115, 22), 0.78f);
+        }
+
+        internal void TriggerDuoTumbleCatch(PetForm chaser, PetForm runner) {
+            if (chaser == null || runner == null) return;
+            if (tumbleForm != null && tumbleForm.HasSprites && !tumbleForm.Active) {
+                float midX = (chaser.CenterX + runner.CenterX) * 0.5f;
+                int rollDir = (chaser.CenterX <= runner.CenterX) ? 1 : -1;
+                Rectangle wa = Screen.PrimaryScreen.WorkingArea;
+                chaser.State = "tumble_hidden";
+                chaser.StateTimer = 1.3f;
+                chaser.Vx = 0f;
+                chaser.Vy = 0f;
+                runner.State = "tumble_hidden";
+                runner.StateTimer = 1.3f;
+                runner.Vx = 0f;
+                runner.Vy = 0f;
+                chaser.Hide();
+                runner.Hide();
+                tumbleForm.StartTumble(midX, wa.Bottom, rollDir, 1.20f, currentScale);
+                return;
+            }
+
+            // Fallback suave quando sprites/extras/tumble*.png não existe
+            chaser.State = "tumble";
+            chaser.StateTimer = 0.52f;
+            chaser.Vx = 0f;
+            chaser.Vy = 0f;
+            runner.State = "tumble";
+            runner.StateTimer = 0.52f;
+            runner.Vx = 0f;
+            runner.Vy = 0f;
+            chaser.SpawnFloatingParticle(rng.Next(2) == 0 ? "POW!" : "\u26A1", Color.FromArgb(255, 249, 115, 22), 0.78f);
+            runner.SpawnFloatingParticle("\u2726", Color.FromArgb(255, 250, 204, 21), 0.74f);
+        }
+
+        private void CompleteDuoTumbleForm() {
+            if (tumbleForm == null) return;
+            float midX = tumbleForm.CenterX;
+            tumbleForm.HideTumble();
+            if (pets.Count < 2) return;
+            Rectangle wa = Screen.PrimaryScreen.WorkingArea;
+            float leftX = Math.Max(wa.Left + 8.0f, midX - pets[0].PetW * 0.85f);
+            float rightX = Math.Min(wa.Right - pets[1].PetW - 8.0f, midX + pets[1].PetW * 0.15f);
+            pets[0].X = leftX;
+            pets[1].X = rightX;
+            if (!pets[0].IsAquatic()) pets[0].Y = pets[0].GroundY;
+            if (!pets[1].IsAquatic()) pets[1].Y = pets[1].GroundY;
+            if (!allHidden) {
+                pets[0].Show();
+                pets[1].Show();
+                pets[0].RenderFrame(true);
+                pets[1].RenderFrame(true);
+            }
+            OnDuoTumbleComplete(pets[0], pets[1]);
         }
 
         internal void OnDuoTumbleComplete(PetForm a, PetForm b) {
@@ -4985,9 +5435,15 @@ ${speciesProfileInitCode}
             ballForm.StepPhysics(dt);
             preyForm.StepPhysics(pets, dt);
 
-            for (int i = 0; i < pets.Count; i++) {
-                PetForm partner = (pets.Count > 1) ? pets[i == 0 ? 1 : 0] : null;
-                pets[i].StepSimulation(ballForm, preyForm, partner, followMouse, autoEvents, dt);
+            if (tumbleForm != null && tumbleForm.Active) {
+                if (tumbleForm.StepTumble(Screen.PrimaryScreen.WorkingArea, dt)) {
+                    CompleteDuoTumbleForm();
+                }
+            } else {
+                for (int i = 0; i < pets.Count; i++) {
+                    PetForm partner = (pets.Count > 1) ? pets[i == 0 ? 1 : 0] : null;
+                    pets[i].StepSimulation(ballForm, preyForm, partner, followMouse, autoEvents, dt);
+                }
             }
 
             // Reaplica KeepTopMost apenas a cada ~120 ticks (~2s) quando o menu não estiver aberto
@@ -4997,6 +5453,7 @@ ${speciesProfileInitCode}
                 }
                 if (ballForm.Visible) NativeMethods.KeepTopMost(ballForm.Handle);
                 if (preyForm.Visible) NativeMethods.KeepTopMost(preyForm.Handle);
+                if (tumbleForm != null && tumbleForm.Visible) NativeMethods.KeepTopMost(tumbleForm.Handle);
             }
         }
 
@@ -5017,6 +5474,7 @@ ${speciesProfileInitCode}
             }
             if (ballForm != null) { ballForm.Close(); ballForm.Dispose(); }
             if (preyForm != null) { preyForm.Close(); preyForm.Dispose(); }
+            if (tumbleForm != null) { tumbleForm.Close(); tumbleForm.Dispose(); }
             for (int i = 0; i < pets.Count; i++) {
                 pets[i].Close();
                 pets[i].Dispose();

@@ -18,6 +18,12 @@ import {
   sliceAndProcessSpriteSheet,
   type SheetColorStats,
 } from '../spriteProcessor.js';
+import {
+  isTemplateSheetKind,
+  resolveTemplateArchetype,
+  type DuoPairKey,
+  type TemplateArchetypeId,
+} from '../poseTemplates.js';
 import { getSheetGridSpec } from '../spritePrompts.js';
 import type {
   ApiRequest,
@@ -29,12 +35,33 @@ import type {
   SpriteSheetKind,
 } from '../types.js';
 
-const VALID_SHEETS = new Set<SpriteSheetKind>(['primary', 'gallop', 'secondary', 'tertiary']);
+const VALID_SHEETS = new Set<SpriteSheetKind>([
+  'primary',
+  'walk',
+  'gallop',
+  'secondary',
+  'tertiary',
+  'base_core_a',
+  'base_core_b',
+  'base_tap',
+  'base_walk',
+  'base_run',
+  'personality',
+  'tumble',
+]);
 
 function getCropStageLabel(sheet: SpriteSheetKind): string {
   if (sheet === 'primary') return 'Recorte por detecção de ilhas — Folha 1';
+  if (sheet === 'walk') return 'Recorte por detecção de ilhas — Folha Caminhada 2x2';
   if (sheet === 'gallop') return 'Recorte por detecção de ilhas — Folha Galope 2x2';
   if (sheet === 'secondary') return 'Recorte por detecção de ilhas — Folha 2';
+  if (sheet === 'base_core_a') return 'Recorte por detecção de ilhas — Molde Base A (3x3)';
+  if (sheet === 'base_core_b') return 'Recorte por detecção de ilhas — Molde Base B (3x2)';
+  if (sheet === 'base_tap') return 'Recorte por detecção de ilhas — Molde Interação (2x2)';
+  if (sheet === 'base_walk') return 'Recorte por detecção de ilhas — Molde Caminhada';
+  if (sheet === 'base_run') return 'Recorte por detecção de ilhas — Molde Corrida';
+  if (sheet === 'personality') return 'Recorte por detecção de ilhas — Molde Personalidade (2x2)';
+  if (sheet === 'tumble') return 'Recorte por detecção de ilhas — Molde Dupla Tumble (2x2)';
   return 'Recorte por detecção de ilhas — Folha 3';
 }
 
@@ -69,6 +96,11 @@ export default async function pipelineCropHandler(req: ApiRequest, res: ApiRespo
       customActions,
       imageBase64,
       referenceColorStats,
+      templateArchetype,
+      duoPairKey,
+      templateCols,
+      templateRows,
+      templatePoses,
     } = parsedBody as {
       orderId?: string;
       accessToken?: string;
@@ -82,11 +114,17 @@ export default async function pipelineCropHandler(req: ApiRequest, res: ApiRespo
       customActions?: CustomActionDef[];
       imageBase64?: string;
       referenceColorStats?: SheetColorStats;
+      templateArchetype?: TemplateArchetypeId;
+      duoPairKey?: DuoPairKey;
+      templateCols?: number;
+      templateRows?: number;
+      templatePoses?: string[];
     };
 
     if (!sheet || !VALID_SHEETS.has(sheet)) {
       res.status(400).json({
-        error: 'Informe sheet="primary", sheet="gallop", sheet="secondary" ou sheet="tertiary" para o recorte.',
+        error:
+          'Informe um valor válido de sheet ("primary", "gallop", "secondary", "tertiary" ou folha-molde) para o recorte.',
       });
       return;
     }
@@ -125,21 +163,41 @@ export default async function pipelineCropHandler(req: ApiRequest, res: ApiRespo
     );
     const safeCustomActions = sanitizeCustomActions(customActions ?? pet.customActions);
 
+    const resolvedArchetype =
+      templateArchetype ||
+      resolveTemplateArchetype({
+        animalType: pet.animalType,
+        customAnimalLabel: pet.customAnimalLabel,
+        speciesProfile: safeSpeciesProfile,
+        description: pet.customDescription,
+      });
+
     const grid = getSheetGridSpec(
       sheet,
       pet.personality || 'carinhoso',
       safeCustomActions,
-      safeSpeciesProfile
+      safeSpeciesProfile,
+      isTemplateSheetKind(sheet)
+        ? {
+            archetype: resolvedArchetype,
+            duoPairKey,
+            cols: templateCols,
+            rows: templateRows,
+            poses: templatePoses,
+          }
+        : undefined
     );
 
     const cleanBase64 = imageBase64.replace(/^data:image\/[a-zA-Z0-9.+-]+;base64,/, '').trim();
     const rawSheetBuffer = Buffer.from(cleanBase64, 'base64');
 
     const alignmentMode =
-      safeSpeciesProfile.locomotionType === 'aquatic' ||
-      safeSpeciesProfile.locomotionType === 'flyer'
-        ? 'center_base'
-        : 'bottom';
+      sheet === 'tumble'
+        ? 'bottom'
+        : safeSpeciesProfile.locomotionType === 'aquatic' ||
+            safeSpeciesProfile.locomotionType === 'flyer'
+          ? 'center_base'
+          : 'bottom';
 
     const naturallyGreen = isPetNaturallyGreen({
       palettePrimaryHex: palette?.primary,
@@ -148,8 +206,9 @@ export default async function pipelineCropHandler(req: ApiRequest, res: ApiRespo
       description: pet.customDescription,
     });
 
+    const isAnchorOriginSheet = sheet === 'primary' || sheet === 'base_core_a';
     const validRefStats =
-      sheet !== 'primary' && isValidSheetColorStats(referenceColorStats)
+      !isAnchorOriginSheet && sheet !== 'tumble' && isValidSheetColorStats(referenceColorStats)
         ? referenceColorStats
         : undefined;
 
@@ -166,7 +225,7 @@ export default async function pipelineCropHandler(req: ApiRequest, res: ApiRespo
       locomotionType: safeSpeciesProfile.locomotionType,
       isNaturallyGreen: naturallyGreen,
       referenceColorStats: validRefStats,
-      generateNeutralAnchor: sheet === 'primary',
+      generateNeutralAnchor: isAnchorOriginSheet,
       neutralAnchorMaxWidth: 768,
     });
 
@@ -175,7 +234,7 @@ export default async function pipelineCropHandler(req: ApiRequest, res: ApiRespo
 
     // Best-effort sprite persistence in Supabase Storage so /pwa/:token works across phones & tablets
     let pwaToken: string | null = null;
-    if (auth.order?.id && processed.sprites.length > 0) {
+    if (sheet !== 'tumble' && auth.order?.id && processed.sprites.length > 0) {
       const persisted = await persistOrderSpritesForPwa({
         orderId: auth.order.id,
         planType: planType === '2_pets' || petIndex === 2 ? '2_pets' : '1_pet',

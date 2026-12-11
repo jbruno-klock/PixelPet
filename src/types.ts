@@ -190,7 +190,19 @@ export interface Coupon {
   updatedAt?: unknown;
 }
 
-export type SpriteSheetKind = 'primary' | 'gallop' | 'secondary' | 'tertiary';
+export type SpriteSheetKind =
+  | 'primary'
+  | 'walk'
+  | 'gallop'
+  | 'secondary'
+  | 'tertiary'
+  | 'base_core_a'
+  | 'base_core_b'
+  | 'base_tap'
+  | 'base_walk'
+  | 'base_run'
+  | 'personality'
+  | 'tumble';
 
 export interface GeneratedSpriteAsset {
   name: string;
@@ -292,6 +304,7 @@ export interface Order {
   generatedSprites?: {
     pet1: GeneratedSpriteAsset[];
     pet2?: GeneratedSpriteAsset[];
+    extras?: GeneratedSpriteAsset[];
   };
   rawSheets?: {
     pet1: RawSpriteSheetPreview[];
