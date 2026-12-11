@@ -77,8 +77,11 @@ export const ANCHOR_MAX_WIDTH = 768;
 export const ANCHOR_JPEG_QUALITY = 0.82;
 export const ANALYSIS_PHOTO_MAX_DIMENSION = 768;
 export const ANALYSIS_PHOTO_JPEG_QUALITY = 0.8;
-export const PIPELINE_AUTO_RETRY_MAX = 2;
-export const PIPELINE_AUTO_RETRY_DELAY_MS = 2000;
+export const PIPELINE_FETCH_TIMEOUT_MS = 68_000;
+export const PIPELINE_AUTO_RETRY_MAX = 3;
+export const PIPELINE_RETRY_DELAYS_MS: readonly number[] = [3000, 6000, 10000];
+export const PIPELINE_AUTO_RETRY_DELAY_MS = 3000;
+export const IMAGE_DECODE_TIMEOUT_MS = 8000;
 export const NEUTRAL_ANCHOR_HEX = '#E6E6E6';
 
 export interface PetPipelineSheetCache {
@@ -156,6 +159,22 @@ export async function compressAnchorSheetToJpeg(
   }
 
   return new Promise<CompressedAnchorImage>((resolve) => {
+    let settled = false;
+    const finish = (value: CompressedAnchorImage) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(guardTimer);
+      resolve(value);
+    };
+    const fallbackValue: CompressedAnchorImage = {
+      base64: cleanBase64,
+      mimeType: safeMime,
+      dataUrl: originalDataUrl,
+      width: 0,
+      height: 0,
+    };
+    const guardTimer = setTimeout(() => finish(fallbackValue), IMAGE_DECODE_TIMEOUT_MS);
+
     const img = new Image();
     img.onload = () => {
       try {
@@ -169,7 +188,7 @@ export async function compressAnchorSheetToJpeg(
         canvas.height = target.height;
         const ctx = canvas.getContext('2d');
         if (!ctx) {
-          resolve({
+          finish({
             base64: cleanBase64,
             mimeType: safeMime,
             dataUrl: originalDataUrl,
@@ -210,7 +229,7 @@ export async function compressAnchorSheetToJpeg(
         const jpegDataUrl = canvas.toDataURL('image/jpeg', clampedQuality);
         const match = /^data:image\/jpeg;base64,(.+)$/.exec(jpegDataUrl);
         if (!match) {
-          resolve({
+          finish({
             base64: cleanBase64,
             mimeType: safeMime,
             dataUrl: originalDataUrl,
@@ -219,7 +238,7 @@ export async function compressAnchorSheetToJpeg(
           });
           return;
         }
-        resolve({
+        finish({
           base64: match[1],
           mimeType: 'image/jpeg',
           dataUrl: jpegDataUrl,
@@ -227,24 +246,11 @@ export async function compressAnchorSheetToJpeg(
           height: target.height,
         });
       } catch {
-        resolve({
-          base64: cleanBase64,
-          mimeType: safeMime,
-          dataUrl: originalDataUrl,
-          width: 0,
-          height: 0,
-        });
+        finish(fallbackValue);
       }
     };
-    img.onerror = () => {
-      resolve({
-        base64: cleanBase64,
-        mimeType: safeMime,
-        dataUrl: originalDataUrl,
-        width: 0,
-        height: 0,
-      });
-    };
+    img.onerror = () => finish(fallbackValue);
+    img.onabort = () => finish(fallbackValue);
     img.src = originalDataUrl;
   });
 }
@@ -277,6 +283,16 @@ export async function compressPhotoForAnalysisToJpeg(
   }
 
   return new Promise<PipelinePhotoInput>((resolve) => {
+    let settled = false;
+    const fallbackValue: PipelinePhotoInput = { mimeType: safeMime, base64: cleanBase64 };
+    const finish = (value: PipelinePhotoInput) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(guardTimer);
+      resolve(value);
+    };
+    const guardTimer = setTimeout(() => finish(fallbackValue), IMAGE_DECODE_TIMEOUT_MS);
+
     const img = new Image();
     img.onload = () => {
       try {
@@ -290,7 +306,7 @@ export async function compressPhotoForAnalysisToJpeg(
         canvas.height = target.height;
         const ctx = canvas.getContext('2d');
         if (!ctx) {
-          resolve({ mimeType: safeMime, base64: cleanBase64 });
+          finish(fallbackValue);
           return;
         }
         ctx.fillStyle = '#FFFFFF';
@@ -301,20 +317,19 @@ export async function compressPhotoForAnalysisToJpeg(
         const jpegDataUrl = canvas.toDataURL('image/jpeg', clampedQuality);
         const match = /^data:image\/jpeg;base64,(.+)$/.exec(jpegDataUrl);
         if (!match || !match[1]) {
-          resolve({ mimeType: safeMime, base64: cleanBase64 });
+          finish(fallbackValue);
           return;
         }
-        resolve({
+        finish({
           mimeType: 'image/jpeg',
           base64: match[1],
         });
       } catch {
-        resolve({ mimeType: safeMime, base64: cleanBase64 });
+        finish(fallbackValue);
       }
     };
-    img.onerror = () => {
-      resolve({ mimeType: safeMime, base64: cleanBase64 });
-    };
+    img.onerror = () => finish(fallbackValue);
+    img.onabort = () => finish(fallbackValue);
     img.src = originalDataUrl;
   });
 }
@@ -455,7 +470,7 @@ export function splitPhotosForDuoPets(
 }
 
 export function isRetryableSheetStatus(status: number): boolean {
-  return status === 503 || status === 504;
+  return status === 503 || status === 504 || status === 429;
 }
 
 export interface FetchPipelineStepOptions {
@@ -463,9 +478,17 @@ export interface FetchPipelineStepOptions {
   headers: Record<string, string>;
   body: Record<string, unknown>;
   fallbackError: string;
+  stageLabel?: string;
+  timeoutMs?: number;
   maxAutoRetries?: number;
   retryDelayMs?: number;
-  onRetry?: (retryAttempt: number, statusCode: number) => void;
+  retryDelaysMs?: readonly number[];
+  onRetry?: (
+    retryAttempt: number,
+    statusCode: number,
+    delayMs: number,
+    maxRetries: number
+  ) => void;
   fetchFn?: typeof fetch;
   sleepFn?: (ms: number) => Promise<void>;
 }
@@ -476,10 +499,39 @@ function defaultSleep(ms: number): Promise<void> {
   });
 }
 
+function resolveRetryDelayMs(
+  retryIndexZeroBased: number,
+  options: FetchPipelineStepOptions
+): number {
+  if (Array.isArray(options.retryDelaysMs) && options.retryDelaysMs.length > 0) {
+    const idx = Math.min(retryIndexZeroBased, options.retryDelaysMs.length - 1);
+    return Math.max(0, options.retryDelaysMs[idx]);
+  }
+  if (typeof options.retryDelayMs === 'number') {
+    return Math.max(0, options.retryDelayMs);
+  }
+  const idx = Math.min(retryIndexZeroBased, PIPELINE_RETRY_DELAYS_MS.length - 1);
+  return PIPELINE_RETRY_DELAYS_MS[idx];
+}
+
+function isAbortOrNetworkError(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false;
+  const name = String((err as { name?: unknown }).name || '');
+  const message = String((err as { message?: unknown }).message || '');
+  return (
+    name === 'AbortError' ||
+    name === 'TimeoutError' ||
+    name === 'TypeError' ||
+    /aborted|timeout|network|failed to fetch|load failed/i.test(message)
+  );
+}
+
 /**
- * Executes a single pipeline HTTP step and automatically performs up to 2 extra retries
- * (2-second interval by default) when the server responds with HTTP 503 or HTTP 504,
- * preserving all earlier completed steps/sheets in memory without restarting the pipeline.
+ * Executes a single pipeline HTTP step with:
+ * - Real AbortController timeout (default 68,000ms) so the browser never hangs forever.
+ * - Up to 3 controlled front-end retries with progressive backoff (3s, 6s, 10s) on
+ *   transient HTTP 503, 504, 429, or network/timeout failures.
+ * - Preserves all earlier completed steps/sheets in memory without restarting the pipeline.
  */
 export async function fetchPipelineJsonWithAutoRetry<T>(
   options: FetchPipelineStepOptions
@@ -487,26 +539,84 @@ export async function fetchPipelineJsonWithAutoRetry<T>(
   const fetchImpl = options.fetchFn ?? fetch;
   const sleepImpl = options.sleepFn ?? defaultSleep;
   const maxAutoRetries = Math.max(0, options.maxAutoRetries ?? PIPELINE_AUTO_RETRY_MAX);
-  const retryDelayMs = Math.max(0, options.retryDelayMs ?? PIPELINE_AUTO_RETRY_DELAY_MS);
+  const timeoutMs = Math.max(50, Math.floor(options.timeoutMs ?? PIPELINE_FETCH_TIMEOUT_MS));
   const serializedBody = JSON.stringify(options.body);
+  const stagePrefix = options.stageLabel ? `[${options.stageLabel}] ` : '';
 
   for (let attempt = 0; attempt <= maxAutoRetries; attempt++) {
-    const response = await fetchImpl(options.url, {
-      method: 'POST',
-      headers: options.headers,
-      body: serializedBody,
-    });
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    let didTimeout = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
 
-    if (isRetryableSheetStatus(response.status) && attempt < maxAutoRetries) {
-      options.onRetry?.(attempt + 1, response.status);
-      if (retryDelayMs > 0) {
-        await sleepImpl(retryDelayMs);
+    try {
+      const fetchPromise = fetchImpl(options.url, {
+        method: 'POST',
+        headers: options.headers,
+        body: serializedBody,
+        ...(controller ? { signal: controller.signal } : {}),
+      });
+      // Prevent orphaned AbortError unhandledRejection if timeoutPromise wins Promise.race first
+      fetchPromise.catch(() => {});
+
+      const timeoutPromise = new Promise<never>((_resolve, reject) => {
+        timer = setTimeout(() => {
+          didTimeout = true;
+          controller?.abort();
+          const sec = Math.round(timeoutMs / 1000);
+          const timeoutErr = new Error(
+            `${stagePrefix}Tempo limite excedido (${sec}s / HTTP 504). ${options.fallbackError}`
+          );
+          timeoutErr.name = 'AbortError';
+          reject(timeoutErr);
+        }, timeoutMs);
+      });
+
+      const response = await Promise.race([fetchPromise, timeoutPromise]);
+
+      if (isRetryableSheetStatus(response.status) && attempt < maxAutoRetries) {
+        const delayMs = resolveRetryDelayMs(attempt, options);
+        options.onRetry?.(attempt + 1, response.status, delayMs, maxAutoRetries);
+        if (delayMs > 0) {
+          await sleepImpl(delayMs);
+        }
+        continue;
       }
-      continue;
-    }
 
-    return parseApiJsonResponse<T>(response, options.fallbackError);
+      return await parseApiJsonResponse<T>(response, options.fallbackError);
+    } catch (err) {
+      const isTimeoutOrNet = didTimeout || isAbortOrNetworkError(err);
+      if (isTimeoutOrNet && attempt < maxAutoRetries) {
+        const delayMs = resolveRetryDelayMs(attempt, options);
+        // Use 504 on timeout and 0 on generic network drop so UI formats a clear message
+        const retryStatus = didTimeout ? 504 : 0;
+        options.onRetry?.(attempt + 1, retryStatus, delayMs, maxAutoRetries);
+        if (delayMs > 0) {
+          await sleepImpl(delayMs);
+        }
+        continue;
+      }
+
+      if (didTimeout) {
+        const sec = Math.round(timeoutMs / 1000);
+        throw new Error(
+          `${stagePrefix}Tempo limite excedido após ${sec}s (HTTP 504). ${options.fallbackError}`
+        );
+      }
+
+      if (err instanceof Error) {
+        if (stagePrefix && !err.message.includes(options.stageLabel || '')) {
+          throw new Error(`${stagePrefix}${err.message}`);
+        }
+        throw err;
+      }
+
+      throw new Error(`${stagePrefix}${options.fallbackError}`);
+    } finally {
+      if (timer !== undefined) {
+        clearTimeout(timer);
+      }
+    }
   }
 
-  throw new Error(options.fallbackError);
+  throw new Error(`${stagePrefix}${options.fallbackError}`);
 }

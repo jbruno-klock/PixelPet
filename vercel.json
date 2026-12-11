@@ -33,7 +33,7 @@
       "destination": "/api/pipeline/health"
     },
     {
-      "source": "/((?!api(?:/|$)).*)",
+      "source": "/((?!api(?:/|$)|templates(?:/|$)).*)",
       "destination": "/index.html"
     }
   ]

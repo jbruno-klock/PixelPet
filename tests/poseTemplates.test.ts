@@ -16,6 +16,7 @@ import {
   resolveTemplateArchetype,
 } from '../api/_lib/poseTemplates.js';
 import {
+  TEMPLATE_FETCH_TIMEOUT_MS,
   fetchTemplateImageWithFallback,
   getClientArchetypeTemplateSheets,
   getClientLegacyLocomotionFallbackSpec,
@@ -251,6 +252,27 @@ test('Block 2c: fetchTemplateImageWithFallback tries .png -> .jpg -> .jpeg, reje
 
   const res3 = await fetchTemplateImageWithFallback('/templates/quadruped_dog/base_core_a', mockFetch3);
   assert.equal(res3, null);
+
+  // Case 4: Stalled template fetch MUST abort at timeoutMs (default 8000ms) and resolve to null without ever hanging
+  assert.equal(TEMPLATE_FETCH_TIMEOUT_MS, 8000);
+  let abortCount = 0;
+  const stalledFetch = ((_url: RequestInfo | URL, init?: RequestInit) => {
+    return new Promise<Response>((_resolve, reject) => {
+      init?.signal?.addEventListener('abort', () => {
+        abortCount++;
+        const err = new Error('Aborted');
+        err.name = 'AbortError';
+        reject(err);
+      });
+    });
+  }) as typeof fetch;
+
+  const t0 = Date.now();
+  const res4 = await fetchTemplateImageWithFallback('/templates/quadruped_dog/base_walk', stalledFetch, 60);
+  const elapsedMs = Date.now() - t0;
+  assert.equal(res4, null);
+  assert.equal(abortCount, 3, 'All 3 extension probes (.png, .jpg, .jpeg) must abort cleanly on timeout');
+  assert.ok(elapsedMs < 2000, `Expected fast abort across 3 extensions, took ${elapsedMs}ms`);
 });
 
 test('Block 3 & 4a: Duo pair resolver and faithful Template / Duo Tumble Reskin prompts obey all locks', () => {

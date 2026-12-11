@@ -337,61 +337,91 @@ function arrayBufferToBase64(buffer: ArrayBuffer): string {
   return btoa(binary);
 }
 
+export const TEMPLATE_FETCH_TIMEOUT_MS = 8000;
+
 /**
  * Auto-detects a template image under public/templates/ trying:
  *   1) <basePath>.png
  *   2) <basePath>.jpg
  *   3) <basePath>.jpeg
- * Strictly validates Content-Type starts with "image/" (ignoring SPA index.html 200 fallbacks)
+ * Strictly validates res.ok AND Content-Type starts with "image/" (ignoring SPA index.html 200 fallbacks),
+ * enforces a short 8000ms AbortController timeout so missing/stalled assets never hang a Promise,
  * and verifies real PNG/JPEG magic bytes before returning base64 + real MIME type.
  */
 export async function fetchTemplateImageWithFallback(
   publicBasePathWithoutExt: string,
-  fetchFn: typeof fetch = fetch
+  fetchFn: typeof fetch = fetch,
+  timeoutMs = TEMPLATE_FETCH_TIMEOUT_MS
 ): Promise<LoadedTemplateAsset | null> {
   const cleanBase = publicBasePathWithoutExt.replace(/\.(png|jpe?g)$/i, '');
+  const safeTimeoutMs = Math.max(50, Math.floor(timeoutMs));
 
   for (const candidate of TEMPLATE_EXTENSIONS) {
     const url = `${cleanBase}${candidate.ext}`;
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+
     try {
-      const response = await fetchFn(url, { method: 'GET', cache: 'no-cache' });
-      if (!response.ok) continue;
+      const fetchAndRead = (async (): Promise<LoadedTemplateAsset | null> => {
+        const response = await fetchFn(url, {
+          method: 'GET',
+          cache: 'no-cache',
+          ...(controller ? { signal: controller.signal } : {}),
+        });
 
-      const contentType = (response.headers?.get?.('content-type') || '').toLowerCase();
-      if (!contentType.startsWith('image/')) {
-        // Ignore SPA HTML fallback (e.g. text/html returning index.html with 200 OK)
-        continue;
+        const ct = (response.headers?.get?.('content-type') || '').toLowerCase();
+        if (!response.ok || !ct.startsWith('image/')) {
+          // Ignore 404s and SPA HTML fallback (e.g. text/html returning index.html with 200 OK)
+          return null;
+        }
+
+        const buf = await response.arrayBuffer();
+        if (!buf || buf.byteLength < 64) return null;
+
+        const bytes = new Uint8Array(buf);
+        const isPng =
+          bytes.length >= 8 &&
+          bytes[0] === 0x89 &&
+          bytes[1] === 0x50 &&
+          bytes[2] === 0x4e &&
+          bytes[3] === 0x47;
+        const isJpeg =
+          bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff;
+        if (!isPng && !isJpeg) {
+          return null;
+        }
+
+        const realMimeType: 'image/png' | 'image/jpeg' = isPng
+          ? 'image/png'
+          : isJpeg
+            ? 'image/jpeg'
+            : candidate.fallbackMime;
+
+        return {
+          base64: arrayBufferToBase64(buf),
+          mimeType: realMimeType,
+          url,
+          extension: candidate.ext,
+        };
+      })().catch(() => null);
+
+      const timeoutPromise = new Promise<null>((resolve) => {
+        timer = setTimeout(() => {
+          controller?.abort();
+          resolve(null);
+        }, safeTimeoutMs);
+      });
+
+      const resolved = await Promise.race([fetchAndRead, timeoutPromise]);
+      if (resolved) {
+        return resolved;
       }
-
-      const buf = await response.arrayBuffer();
-      if (!buf || buf.byteLength < 64) continue;
-
-      const bytes = new Uint8Array(buf);
-      const isPng =
-        bytes.length >= 8 &&
-        bytes[0] === 0x89 &&
-        bytes[1] === 0x50 &&
-        bytes[2] === 0x4e &&
-        bytes[3] === 0x47;
-      const isJpeg = bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff;
-      if (!isPng && !isJpeg) {
-        continue;
-      }
-
-      const realMimeType: 'image/png' | 'image/jpeg' = isPng
-        ? 'image/png'
-        : isJpeg
-          ? 'image/jpeg'
-          : candidate.fallbackMime;
-
-      return {
-        base64: arrayBufferToBase64(buf),
-        mimeType: realMimeType,
-        url,
-        extension: candidate.ext,
-      };
     } catch {
-      // Try next extension
+      // Try next extension without ever leaving a Promise hanging
+    } finally {
+      if (timer !== undefined) {
+        clearTimeout(timer);
+      }
     }
   }
 

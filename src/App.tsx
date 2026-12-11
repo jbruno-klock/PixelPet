@@ -30,8 +30,9 @@ import {
   ANALYSIS_PHOTO_MAX_DIMENSION,
   ANCHOR_JPEG_QUALITY,
   ANCHOR_MAX_WIDTH,
-  PIPELINE_AUTO_RETRY_DELAY_MS,
   PIPELINE_AUTO_RETRY_MAX,
+  PIPELINE_FETCH_TIMEOUT_MS,
+  PIPELINE_RETRY_DELAYS_MS,
   compressAnchorSheetToJpeg,
   compressPhotosForAnalysis,
   createEmptyOrderCheckpoint,
@@ -304,6 +305,7 @@ function PixelPetApp() {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [checkoutError, setCheckoutError] = useState<string | null>(null);
   const [checkingPaymentOrderId, setCheckingPaymentOrderId] = useState<string | null>(null);
+  const [generatingOrderId, setGeneratingOrderId] = useState<string | null>(null);
   const [cancellingOrderId, setCancellingOrderId] = useState<string | null>(null);
   const [cancelOrderError, setCancelOrderError] = useState<string | null>(null);
 
@@ -446,57 +448,97 @@ function PixelPetApp() {
         setUserOrders((prev) => prev.map((o) => (o.id === order.id ? { ...o, ...updates } : o)));
       };
 
-      const adminToken = await getSupabaseSessionAccessToken();
-      const isApproved = order.paymentStatus === 'approved' || order.paymentStatus === 'paid';
-      if (!adminToken && !isApproved) {
-        patchLocal({
-          errorMessage: 'Pagamento ainda não confirmado. Conclua o pagamento antes de gerar o seu PixelPet.',
-        });
-        return;
-      }
-
-      const authHeaders: Record<string, string> = {
-        'Content-Type': 'application/json',
-        ...(adminToken ? { Authorization: `Bearer ${adminToken}` } : {}),
-      };
-      const orderAuthPayload = {
-        orderId: order.id,
-        accessToken: order.accessToken || '',
+      const safeUpdateCloudPipeline = async (
+        payload: Parameters<typeof updateCloudOrderPipeline>[1]
+      ) => {
+        if (!isCloud) return;
+        try {
+          await Promise.race([
+            updateCloudOrderPipeline(order.id, payload),
+            new Promise<void>((resolve) => {
+              setTimeout(resolve, 6000);
+            }),
+          ]);
+        } catch (cloudErr) {
+          console.warn('Optional cloud pipeline status sync skipped:', cloudErr);
+        }
       };
 
-      const rawPhotos =
-        photos.length > 0 ? photos : orderPhotosRef.current.get(order.id) || [];
-      const resolvedPets = resolveOrderPetsForPipeline(order.packageType, order.pets);
-      const isDuoOrder = order.packageType === 'duo' && resolvedPets.length >= 2;
-      if (
-        isDuoOrder &&
-        (order.pets.length !== resolvedPets.length ||
-          order.pets[0]?.name !== resolvedPets[0]?.name ||
-          order.pets[1]?.name !== resolvedPets[1]?.name)
-      ) {
-        patchLocal({ pets: resolvedPets });
-      }
+      const formatRetryStatusMessage = (
+        stageLabel: string,
+        attempt: number,
+        maxRetries: number,
+        statusCode: number,
+        delayMs: number
+      ): string => {
+        const waitSec = Math.max(1, Math.round(delayMs / 1000));
+        const reason =
+          statusCode === 504
+            ? 'HTTP 504 / timeout'
+            : statusCode > 0
+              ? `HTTP ${statusCode}`
+              : 'falha de rede';
+        return `Servidor de IA ocupado (${reason}) em ${stageLabel}. Nova tentativa ${attempt}/${maxRetries} em ${waitSec}s...`;
+      };
 
-      // Comprimir todas as fotos via HTML5 Canvas (máx. 768px no maior lado, JPEG 0.80)
-      // antes da análise multimodal e geração das folhas para evitar HTTP 503 (especialmente na Dupla)
-      const effectivePhotos: PipelinePhotoInput[] =
-        rawPhotos.length > 0
-          ? await compressPhotosForAnalysis(
-              rawPhotos,
-              ANALYSIS_PHOTO_MAX_DIMENSION,
-              ANALYSIS_PHOTO_JPEG_QUALITY
-            )
-          : [];
-      if (effectivePhotos.length > 0) {
-        orderPhotosRef.current.set(order.id, effectivePhotos);
-      }
+      let currentStage = 'Validação inicial do pedido';
+      let completedSuccessfully = false;
+      setGeneratingOrderId(order.id);
 
-      const { pet1Photos, pet2Photos } = splitPhotosForDuoPets(
-        effectivePhotos,
-        resolvedPets[0]?.photoCount,
-        resolvedPets[1]?.photoCount,
-        isDuoOrder
-      );
+      try {
+        const adminToken = await getSupabaseSessionAccessToken();
+        const isApproved = order.paymentStatus === 'approved' || order.paymentStatus === 'paid';
+        if (!adminToken && !isApproved) {
+          patchLocal({
+            errorMessage:
+              'Pagamento ainda não confirmado. Conclua o pagamento antes de gerar o seu PixelPet.',
+          });
+          return;
+        }
+
+        const authHeaders: Record<string, string> = {
+          'Content-Type': 'application/json',
+          ...(adminToken ? { Authorization: `Bearer ${adminToken}` } : {}),
+        };
+        const orderAuthPayload = {
+          orderId: order.id,
+          accessToken: order.accessToken || '',
+        };
+
+        currentStage = 'Preparando fotos do pedido';
+        const rawPhotos =
+          photos.length > 0 ? photos : orderPhotosRef.current.get(order.id) || [];
+        const resolvedPets = resolveOrderPetsForPipeline(order.packageType, order.pets);
+        const isDuoOrder = order.packageType === 'duo' && resolvedPets.length >= 2;
+        if (
+          isDuoOrder &&
+          (order.pets.length !== resolvedPets.length ||
+            order.pets[0]?.name !== resolvedPets[0]?.name ||
+            order.pets[1]?.name !== resolvedPets[1]?.name)
+        ) {
+          patchLocal({ pets: resolvedPets });
+        }
+
+        // Comprimir todas as fotos via HTML5 Canvas (máx. 768px no maior lado, JPEG 0.80)
+        // antes da análise multimodal e geração das folhas para evitar HTTP 503 (especialmente na Dupla)
+        const effectivePhotos: PipelinePhotoInput[] =
+          rawPhotos.length > 0
+            ? await compressPhotosForAnalysis(
+                rawPhotos,
+                ANALYSIS_PHOTO_MAX_DIMENSION,
+                ANALYSIS_PHOTO_JPEG_QUALITY
+              )
+            : [];
+        if (effectivePhotos.length > 0) {
+          orderPhotosRef.current.set(order.id, effectivePhotos);
+        }
+
+        const { pet1Photos, pet2Photos } = splitPhotosForDuoPets(
+          effectivePhotos,
+          resolvedPets[0]?.photoCount,
+          resolvedPets[1]?.photoCount,
+          isDuoOrder
+        );
 
       type GenerateSheetApiResponse = {
         sheet: SpriteSheetKind;
@@ -690,11 +732,19 @@ function PixelPetApp() {
               : {}),
           },
           fallbackError: `Falha ao gerar ${sheetNumberLabel(params.sheet)} de ${params.petLabel}.`,
+          stageLabel: `Geração da folha ${params.sheet}`,
+          timeoutMs: PIPELINE_FETCH_TIMEOUT_MS,
           maxAutoRetries: PIPELINE_AUTO_RETRY_MAX,
-          retryDelayMs: PIPELINE_AUTO_RETRY_DELAY_MS,
-          onRetry: (attempt, statusCode) => {
+          retryDelaysMs: PIPELINE_RETRY_DELAYS_MS,
+          onRetry: (attempt, statusCode, delayMs, maxRetries) => {
             patchLocal({
-              pipelineStatusMessage: `${sheetNumberLabel(params.sheet)} de ${params.petLabel} demorou mais que o esperado (HTTP ${statusCode}). Tentativa extra ${attempt}/${PIPELINE_AUTO_RETRY_MAX} em 2s sem refazer as folhas anteriores...`,
+              pipelineStatusMessage: formatRetryStatusMessage(
+                `${sheetNumberLabel(params.sheet)} (${params.sheet})`,
+                attempt,
+                maxRetries,
+                statusCode,
+                delayMs
+              ),
             });
           },
         });
@@ -784,11 +834,19 @@ function PixelPetApp() {
               : {}),
           },
           fallbackError: `Falha ao recortar ${sheetNumberLabel(params.sheet)} de ${params.petLabel}.`,
+          stageLabel: `Recorte da folha ${params.sheet}`,
+          timeoutMs: PIPELINE_FETCH_TIMEOUT_MS,
           maxAutoRetries: PIPELINE_AUTO_RETRY_MAX,
-          retryDelayMs: PIPELINE_AUTO_RETRY_DELAY_MS,
-          onRetry: (attempt, statusCode) => {
+          retryDelaysMs: PIPELINE_RETRY_DELAYS_MS,
+          onRetry: (attempt, statusCode, delayMs, maxRetries) => {
             patchLocal({
-              pipelineStatusMessage: `Recorte de ${sheetNumberLabel(params.sheet)} de ${params.petLabel} instável (HTTP ${statusCode}). Tentativa extra ${attempt}/${PIPELINE_AUTO_RETRY_MAX} em 2s...`,
+              pipelineStatusMessage: formatRetryStatusMessage(
+                `recorte de ${sheetNumberLabel(params.sheet)} (${params.sheet})`,
+                attempt,
+                maxRetries,
+                statusCode,
+                delayMs
+              ),
             });
           },
         });
@@ -908,6 +966,14 @@ function PixelPetApp() {
 
         // 2) Verificar se existem Folhas-Base Mestras em public/templates/<archetype>/ (.png -> .jpg -> .jpeg)
         // Se base_core_a existir, executa Template-Driven Reskinning; caso contrário, fallback textual seguro intacto!
+        currentStage = `Carregando moldes de poses para ${petLabel}`;
+        patchLocal({
+          status: 'generating',
+          pipelineStep: isDuoOrder ? (params.petIndex === 1 ? 1.15 : 3.1) : 1.15,
+          pipelineStatusMessage: `Preparando fila de folhas de ${petLabel}...`,
+          errorMessage: undefined,
+        });
+
         const templateArchetype = resolveClientTemplateArchetype({
           animalType: params.pet.animalType,
           customAnimalLabel: params.pet.customAnimalLabel,
@@ -943,8 +1009,8 @@ function PixelPetApp() {
 
         if (baseCoreATemplate && baseCoreASpec) {
           // === MODO FOLHAS-BASE MESTRAS (TEMPLATE-DRIVEN RESKINNING) ===
-          if (isCloud && params.petIndex === 1) {
-            await updateCloudOrderPipeline(order.id, {
+          if (params.petIndex === 1) {
+            await safeUpdateCloudPipeline({
               status: 'generating',
               pipelineStep: 2,
               characterSheet: params.characterSheet,
@@ -1005,6 +1071,18 @@ function PixelPetApp() {
             }
           }
 
+          const totalQueueSheets =
+            availableTemplateQueue.length + (params.customActions.length > 0 ? 1 : 0);
+          const queueStartStep = isDuoOrder ? (params.petIndex === 1 ? 1.2 : 3.15) : 1.2;
+          const queueSpanStep = isDuoOrder ? 1.65 : 3.55;
+          const stepForTemplateSlot = (slotIdx: number, subPhase: 0.4 | 0.9): number =>
+            Number(
+              Math.min(
+                4.8,
+                queueStartStep + ((slotIdx + subPhase) / Math.max(1, totalQueueSheets)) * queueSpanStep
+              ).toFixed(2)
+            );
+
           let cleanAnchorBase64: string | undefined;
           let cleanAnchorMime: string | undefined;
 
@@ -1013,15 +1091,21 @@ function PixelPetApp() {
             const isFirstTemplateSheet = ti === 0;
             const isLastTemplateSheet =
               ti === availableTemplateQueue.length - 1 && params.customActions.length === 0;
+            const sheetNum = ti + 1;
 
+            currentStage = `Gerando folha ${sheetNum} de ${totalQueueSheets} (${spec.sheetKey})`;
             patchLocal({
               status: isFirstTemplateSheet ? 'generating' : 'cleaning',
-              pipelineStep: isFirstTemplateSheet
-                ? stepForPhase('sheet1')
-                : ti < 3
-                  ? stepForPhase('sheet2')
-                  : stepForPhase('sheet3'),
-              pipelineStatusMessage: `Aplicando molde mestre ${ti + 1}/${availableTemplateQueue.length} (${spec.labelPt}) em ${petLabel}...`,
+              pipelineStep: stepForTemplateSlot(ti, 0.4),
+              pipelineStatusMessage: `Gerando folha ${sheetNum} de ${totalQueueSheets} (${spec.sheetKey}) — ${petLabel}...`,
+              pipelineQueueProgress: {
+                currentIndex: sheetNum,
+                totalSheets: totalQueueSheets,
+                currentSheetKey: spec.sheetKey,
+                currentSheetLabel: spec.labelPt,
+                phase: 'generating',
+              },
+              errorMessage: undefined,
             });
 
             const rawTpl = await generateSingleSheet({
@@ -1046,10 +1130,20 @@ function PixelPetApp() {
               sheetCache: params.sheetCache,
             });
 
+            // Limpa imediatamente qualquer aviso/retry da geração antes de iniciar o recorte
+            currentStage = `Recortando folha ${sheetNum} de ${totalQueueSheets} (${spec.sheetKey})`;
             patchLocal({
               status: 'packaging',
-              pipelineStep: isFirstTemplateSheet ? stepForPhase('crop1') : stepForPhase('crop23'),
-              pipelineStatusMessage: `Recortando ${spec.labelPt} de ${petLabel}...`,
+              pipelineStep: stepForTemplateSlot(ti, 0.9),
+              pipelineStatusMessage: `Recortando folha ${sheetNum} de ${totalQueueSheets} (${spec.sheetKey}) — ${petLabel}...`,
+              pipelineQueueProgress: {
+                currentIndex: sheetNum,
+                totalSheets: totalQueueSheets,
+                currentSheetKey: spec.sheetKey,
+                currentSheetLabel: spec.labelPt,
+                phase: 'cropping',
+              },
+              errorMessage: undefined,
             });
 
             let detectedGrayPoses: string[] = [];
@@ -1246,13 +1340,24 @@ function PixelPetApp() {
         }
 
         // === FALLBACK TEXTUAL SEGURO (quando a pasta do arquétipo ainda não possui moldes) ===
+        const fallbackLoco = params.speciesProfile?.locomotionType || 'quadruped';
+        const fallbackTotalSheets = fallbackLoco === 'quadruped' ? 4 : 3;
+        currentStage = `Gerando folha 1 de ${fallbackTotalSheets} (primary)`;
         patchLocal({
           status: 'generating',
           pipelineStep: stepForPhase('sheet1'),
-          pipelineStatusMessage: `Gerando Folha 1/3 HD de ${petLabel} (12 poses base + âncora visual)...`,
+          pipelineStatusMessage: `Gerando folha 1 de ${fallbackTotalSheets} (primary) — ${petLabel}...`,
+          pipelineQueueProgress: {
+            currentIndex: 1,
+            totalSheets: fallbackTotalSheets,
+            currentSheetKey: 'primary',
+            currentSheetLabel: 'Folha Base (primary)',
+            phase: 'generating',
+          },
+          errorMessage: undefined,
         });
-        if (isCloud && params.petIndex === 1) {
-          await updateCloudOrderPipeline(order.id, {
+        if (params.petIndex === 1) {
+          await safeUpdateCloudPipeline({
             status: 'generating',
             pipelineStep: 2,
             characterSheet: params.characterSheet,
@@ -1284,10 +1389,19 @@ function PixelPetApp() {
         // 2b) Recortar a Folha 1 imediatamente (zero chamadas de IA) para obter:
         //     - âncora visual limpa sobre fundo neutro cinza-claro #EFEFEF (zero fundo verde #00FF00)
         //     - estatísticas RGB de referência (colorStats) para equalização das Folhas 2 e 3
+        currentStage = `Recortando folha 1 de ${fallbackTotalSheets} (primary)`;
         patchLocal({
           status: 'cleaning',
           pipelineStep: stepForPhase('crop1'),
-          pipelineStatusMessage: `Recortando Folha 1/3 de ${petLabel} e preparando âncora neutra sem fundo verde...`,
+          pipelineStatusMessage: `Recortando folha 1 de ${fallbackTotalSheets} (primary) — ${petLabel}...`,
+          pipelineQueueProgress: {
+            currentIndex: 1,
+            totalSheets: fallbackTotalSheets,
+            currentSheetKey: 'primary',
+            currentSheetLabel: 'Folha Base (primary)',
+            phase: 'cropping',
+          },
+          errorMessage: undefined,
         });
         await cropSingleSheet({
           sheet: 'primary',
@@ -1327,10 +1441,19 @@ function PixelPetApp() {
         // 2c) Para quadrúpedes, gera a folha dedicada 2x2 exclusiva de galope (run1..run4) ancorada no walk1 limpo
         let rawGallop: GeneratedRawSheetAsset | undefined;
         if (isQuadrupedPet) {
+          currentStage = `Gerando folha 2 de ${fallbackTotalSheets} (gallop)`;
           patchLocal({
             status: 'cleaning',
             pipelineStep: stepForPhase('sheet2'),
-            pipelineStatusMessage: `Gerando Folha Galope 2x2 de ${petLabel} (run1..run4 ancorada em walk1)...`,
+            pipelineStatusMessage: `Gerando folha 2 de ${fallbackTotalSheets} (gallop) — ${petLabel}...`,
+            pipelineQueueProgress: {
+              currentIndex: 2,
+              totalSheets: fallbackTotalSheets,
+              currentSheetKey: 'gallop',
+              currentSheetLabel: 'Folha Galope (2x2)',
+              phase: 'generating',
+            },
+            errorMessage: undefined,
           });
           rawGallop = await generateSingleSheet({
             sheet: 'gallop',
@@ -1350,15 +1473,23 @@ function PixelPetApp() {
         }
 
         // 3) Gerar SOMENTE a Folha 2 usando a Folha 1 limpa sobre fundo neutro #EFEFEF como âncora (+ walk1 em pé para quadrúpedes)
+        const secIdx = isQuadrupedPet ? 3 : 2;
+        currentStage = `Gerando folha ${secIdx} de ${fallbackTotalSheets} (secondary)`;
         patchLocal({
           status: 'cleaning',
           pipelineStep: stepForPhase('sheet2'),
-          pipelineStatusMessage: isQuadrupedPet
-            ? `Gerando Folha 2 de ${petLabel} ancorada na Folha 1 (física, sono e queda · 3x3)...`
-            : `Gerando Folha 2/3 de ${petLabel} ancorada na Folha 1 (corrida, sono e física)...`,
+          pipelineStatusMessage: `Gerando folha ${secIdx} de ${fallbackTotalSheets} (secondary) — ${petLabel}...`,
+          pipelineQueueProgress: {
+            currentIndex: secIdx,
+            totalSheets: fallbackTotalSheets,
+            currentSheetKey: 'secondary',
+            currentSheetLabel: 'Folha Física & Sono (secondary)',
+            phase: 'generating',
+          },
+          errorMessage: undefined,
         });
-        if (isCloud && params.petIndex === 1) {
-          await updateCloudOrderPipeline(order.id, { status: 'cleaning', pipelineStep: 3 });
+        if (params.petIndex === 1) {
+          await safeUpdateCloudPipeline({ status: 'cleaning', pipelineStep: 3 });
         }
 
         const rawSecondary = await generateSingleSheet({
@@ -1378,16 +1509,22 @@ function PixelPetApp() {
         });
 
         // 4) Gerar SOMENTE a Folha 3 usando a Folha 1 limpa sobre fundo neutro #EFEFEF como âncora (+ walk1 em pé para quadrúpedes)
+        currentStage = `Gerando folha ${fallbackTotalSheets} de ${fallbackTotalSheets} (tertiary)`;
         patchLocal({
           status: 'packaging',
           pipelineStep: stepForPhase('sheet3'),
-          pipelineStatusMessage:
-            params.customActions.length > 0
-              ? `Gerando Folha 3 de ${petLabel} com ${params.customActions.length} truque(s) exclusivo(s) do pedido...`
-              : `Gerando Folha 3 de ${petLabel} ancorada na Folha 1 (ações, personalidade e interação)...`,
+          pipelineStatusMessage: `Gerando folha ${fallbackTotalSheets} de ${fallbackTotalSheets} (tertiary) — ${petLabel}...`,
+          pipelineQueueProgress: {
+            currentIndex: fallbackTotalSheets,
+            totalSheets: fallbackTotalSheets,
+            currentSheetKey: 'tertiary',
+            currentSheetLabel: 'Folha Ações & Personalidade (tertiary)',
+            phase: 'generating',
+          },
+          errorMessage: undefined,
         });
-        if (isCloud && params.petIndex === 1) {
-          await updateCloudOrderPipeline(order.id, { status: 'packaging', pipelineStep: 4 });
+        if (params.petIndex === 1) {
+          await safeUpdateCloudPipeline({ status: 'packaging', pipelineStep: 4 });
         }
 
         const rawTertiary = await generateSingleSheet({
@@ -1440,20 +1577,19 @@ function PixelPetApp() {
         }
       };
 
-      try {
         // Etapa 1: Análise multimodal das fotos comprimidas (<=768px JPEG 0.80) + paleta fiel
         if (!checkpoint.analysis) {
+          currentStage = 'Análise multimodal das fotos';
           patchLocal({
             status: 'analyzing',
-            pipelineStep: 1,
+            pipelineStep: 0.6,
             pipelineStatusMessage: isDuoOrder
               ? `Analisando fotos otimizadas de ${resolvedPets[0].name} e ${resolvedPets[1].name} (Pacote Dupla)...`
               : 'Analisando fotos e extraindo paleta de cores fiel do pet...',
+            pipelineQueueProgress: undefined,
             errorMessage: undefined,
           });
-          if (isCloud) {
-            await updateCloudOrderPipeline(order.id, { status: 'analyzing', pipelineStep: 1 });
-          }
+          await safeUpdateCloudPipeline({ status: 'analyzing', pipelineStep: 1 });
 
           const analyzeBody = await fetchPipelineJsonWithAutoRetry<{
             characterSheet?: string;
@@ -1480,11 +1616,19 @@ function PixelPetApp() {
               photos: effectivePhotos,
             },
             fallbackError: 'Falha na análise das fotos pela IA.',
+            stageLabel: 'Análise multimodal das fotos',
+            timeoutMs: PIPELINE_FETCH_TIMEOUT_MS,
             maxAutoRetries: PIPELINE_AUTO_RETRY_MAX,
-            retryDelayMs: PIPELINE_AUTO_RETRY_DELAY_MS,
-            onRetry: (attempt, statusCode) => {
+            retryDelaysMs: PIPELINE_RETRY_DELAYS_MS,
+            onRetry: (attempt, statusCode, delayMs, maxRetries) => {
               patchLocal({
-                pipelineStatusMessage: `Análise multimodal demorou mais que o esperado (HTTP ${statusCode}). Tentativa extra ${attempt}/${PIPELINE_AUTO_RETRY_MAX} em 2s...`,
+                pipelineStatusMessage: formatRetryStatusMessage(
+                  'análise multimodal',
+                  attempt,
+                  maxRetries,
+                  statusCode,
+                  delayMs
+                ),
               });
             },
           });
@@ -1512,8 +1656,11 @@ function PixelPetApp() {
           };
         }
 
+        // Limpa imediatamente qualquer aviso de retry da análise antes de avançar para as folhas
         const analysis = checkpoint.analysis;
         patchLocal({
+          pipelineStep: 1,
+          pipelineStatusMessage: 'Análise multimodal concluída! Iniciando fila de folhas de sprites...',
           errorMessage: undefined,
           characterSheet: analysis.characterSheet,
           palette: analysis.palette1,
@@ -1575,10 +1722,12 @@ function PixelPetApp() {
               `/templates/duo/${duoPairKey}/tumble`
             );
             if (tumbleTemplate) {
+              currentStage = 'Gerando animação da dupla (tumble)';
               patchLocal({
                 status: 'packaging',
                 pipelineStep: 4.85,
-                pipelineStatusMessage: `Gerando animação exclusiva de pega-pega (tumble 2x2) para ${resolvedPets[0].name} & ${resolvedPets[1].name}...`,
+                pipelineStatusMessage: `Gerando animação exclusiva de pega-pega (tumble) para ${resolvedPets[0].name} & ${resolvedPets[1].name}...`,
+                errorMessage: undefined,
               });
               const p1Sprites = collectOrderedSprites(checkpoint.pet1);
               const p2Sprites = collectOrderedSprites(checkpoint.pet2);
@@ -1621,11 +1770,28 @@ function PixelPetApp() {
                   secondaryPhotos: pet2Photos.slice(0, 1),
                 },
                 fallbackError: 'Falha ao gerar a folha de pega-pega (tumble) da dupla.',
+                stageLabel: 'Geração da folha tumble',
+                timeoutMs: PIPELINE_FETCH_TIMEOUT_MS,
                 maxAutoRetries: PIPELINE_AUTO_RETRY_MAX,
-                retryDelayMs: PIPELINE_AUTO_RETRY_DELAY_MS,
+                retryDelaysMs: PIPELINE_RETRY_DELAYS_MS,
+                onRetry: (attempt, statusCode, delayMs, maxRetries) => {
+                  patchLocal({
+                    pipelineStatusMessage: formatRetryStatusMessage(
+                      'folha tumble (dupla)',
+                      attempt,
+                      maxRetries,
+                      statusCode,
+                      delayMs
+                    ),
+                  });
+                },
               });
 
               if (tumbleGenRes.rawSheetBase64) {
+                currentStage = 'Recortando animação da dupla (tumble)';
+                patchLocal({
+                  pipelineStatusMessage: `Recortando animação de pega-pega (tumble) para ${resolvedPets[0].name} & ${resolvedPets[1].name}...`,
+                });
                 const tumbleCropRes = await fetchPipelineJsonWithAutoRetry<CroppedSheetApiResponse>({
                   url: '/api/pipeline/crop',
                   headers: authHeaders,
@@ -1645,8 +1811,21 @@ function PixelPetApp() {
                     imageBase64: tumbleGenRes.rawSheetBase64,
                   },
                   fallbackError: 'Falha ao recortar os 4 quadros de pega-pega (tumble).',
+                  stageLabel: 'Recorte da folha tumble',
+                  timeoutMs: PIPELINE_FETCH_TIMEOUT_MS,
                   maxAutoRetries: PIPELINE_AUTO_RETRY_MAX,
-                  retryDelayMs: PIPELINE_AUTO_RETRY_DELAY_MS,
+                  retryDelaysMs: PIPELINE_RETRY_DELAYS_MS,
+                  onRetry: (attempt, statusCode, delayMs, maxRetries) => {
+                    patchLocal({
+                      pipelineStatusMessage: formatRetryStatusMessage(
+                        'recorte tumble (dupla)',
+                        attempt,
+                        maxRetries,
+                        statusCode,
+                        delayMs
+                      ),
+                    });
+                  },
                 });
                 if (tumbleCropRes.sprites && tumbleCropRes.sprites.length > 0) {
                   checkpoint.extras = tumbleCropRes.sprites;
@@ -1667,13 +1846,16 @@ function PixelPetApp() {
 
         // Clear checkpoint on full completion so future manual reprocessing generates fresh art
         pipelineCheckpointRef.current.delete(order.id);
+        completedSuccessfully = true;
 
         // Etapa Final: Pronto para inspeção em fundo preto/claro, folhas originais (debug) e download ZIP
         patchLocal({
           status: 'ready',
           pipelineStep: 5,
           pipelineStatusMessage:
-            'Sprites HD recortados por detecção de ilhas, alinhados pela base e prontos para download.',
+            'Sprites HD recortados, alinhados pela base e prontos para download.',
+          pipelineQueueProgress: undefined,
+          errorMessage: undefined,
           generatedSprites: {
             pet1: pet1AllSprites,
             ...(pet2AllSprites && pet2AllSprites.length > 0 ? { pet2: pet2AllSprites } : {}),
@@ -1693,18 +1875,30 @@ function PixelPetApp() {
               }
             : undefined,
         });
-        if (isCloud) {
-          await updateCloudOrderPipeline(order.id, { status: 'ready', pipelineStep: 5 });
-        }
+        await safeUpdateCloudPipeline({ status: 'ready', pipelineStep: 5 });
       } catch (err) {
-        const msg = err instanceof Error ? err.message : 'Erro inesperado no pipeline.';
-        patchLocal({ status: 'error', errorMessage: msg, pipelineStatusMessage: undefined });
-        if (isCloud) {
-          await updateCloudOrderPipeline(order.id, {
-            status: 'error',
-            pipelineStep: 1,
-            errorMessage: msg,
-          });
+        const rawMsg =
+          err instanceof Error && err.message.trim()
+            ? err.message.trim()
+            : 'Erro inesperado durante a geração.';
+        const fullMsg =
+          currentStage && !rawMsg.toLowerCase().includes(currentStage.toLowerCase())
+            ? `Etapa "${currentStage}": ${rawMsg}`
+            : rawMsg;
+        patchLocal({
+          status: 'error',
+          errorMessage: fullMsg,
+          pipelineStatusMessage: undefined,
+        });
+        await safeUpdateCloudPipeline({
+          status: 'error',
+          pipelineStep: 1,
+          errorMessage: fullMsg,
+        });
+      } finally {
+        setGeneratingOrderId((curr) => (curr === order.id ? null : curr));
+        if (!completedSuccessfully) {
+          startedPipelineOrderIdsRef.current.delete(order.id);
         }
       }
     },
@@ -2108,6 +2302,7 @@ function PixelPetApp() {
   };
 
   const handleRetryOrder = async (order: Order) => {
+    if (generatingOrderId === order.id) return;
     const adminToken = await getSupabaseSessionAccessToken();
     const isApproved = order.paymentStatus === 'approved' || order.paymentStatus === 'paid';
     if (!adminToken && !isApproved) {
@@ -2324,6 +2519,7 @@ function PixelPetApp() {
             onRetryOrder={handleRetryOrder}
             onCheckPaymentStatus={handleCheckPaymentStatus}
             checkingPaymentOrderId={checkingPaymentOrderId}
+            generatingOrderId={generatingOrderId}
             onCancelOrder={handleCancelOrder}
             cancellingOrderId={cancellingOrderId}
             cancelOrderError={cancelOrderError}

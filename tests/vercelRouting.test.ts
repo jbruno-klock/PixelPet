@@ -140,7 +140,14 @@ test('vercel.json rewrites preserve /api/preview-pet, /api/coupons/validate, /ap
 
   const spaIdx = rewrites.findIndex((r) => r.destination === '/index.html');
   assert.ok(spaIdx >= 3, 'SPA fallback rewrite must come AFTER all /api rewrites');
-  assert.ok(rewrites[spaIdx].source?.includes('!api'), 'SPA rewrite must exclude /api routes');
+  const spaSource = rewrites[spaIdx].source || '';
+  assert.ok(spaSource.includes('!api'), 'SPA rewrite must exclude /api routes');
+  assert.ok(spaSource.includes('templates'), 'SPA rewrite must exclude /templates static assets');
+  const spaRegex = new RegExp(`^${spaSource}$`);
+  assert.equal(spaRegex.test('/api/pipeline/analyze'), false);
+  assert.equal(spaRegex.test('/templates/quadruped_cat/base_walk_a.png'), false);
+  assert.equal(spaRegex.test('/templates/quadruped_dog/base_core_a.jpeg'), false);
+  assert.equal(spaRegex.test('/pedidos'), true);
 });
 
 test('consolidated dynamic handlers dispatch valid routes (including URL fallback) and return 404 on unknown actions', async () => {

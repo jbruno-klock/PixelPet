@@ -7,6 +7,8 @@ import {
   ANCHOR_MAX_WIDTH,
   PIPELINE_AUTO_RETRY_DELAY_MS,
   PIPELINE_AUTO_RETRY_MAX,
+  PIPELINE_FETCH_TIMEOUT_MS,
+  PIPELINE_RETRY_DELAYS_MS,
   compressPhotosForAnalysis,
   computeConstrainedDimensions,
   fetchPipelineJsonWithAutoRetry,
@@ -16,13 +18,15 @@ import {
   splitPhotosForDuoPets,
 } from './pipelineClient';
 
-test('computeConstrainedDimensions defaults to 768px max anchor width and preserves aspect ratio without upscaling', () => {
+test('computeConstrainedDimensions defaults to 768px max anchor width and retry/timeout constants match anti-freeze spec', () => {
   assert.equal(ANCHOR_MAX_WIDTH, 768);
   assert.equal(ANCHOR_JPEG_QUALITY, 0.82);
   assert.equal(ANALYSIS_PHOTO_MAX_DIMENSION, 768);
   assert.equal(ANALYSIS_PHOTO_JPEG_QUALITY, 0.8);
-  assert.equal(PIPELINE_AUTO_RETRY_MAX, 2);
-  assert.equal(PIPELINE_AUTO_RETRY_DELAY_MS, 2000);
+  assert.equal(PIPELINE_FETCH_TIMEOUT_MS, 68_000);
+  assert.equal(PIPELINE_AUTO_RETRY_MAX, 3);
+  assert.deepEqual([...PIPELINE_RETRY_DELAYS_MS], [3000, 6000, 10000]);
+  assert.equal(PIPELINE_AUTO_RETRY_DELAY_MS, 3000);
   assert.deepEqual(computeConstrainedDimensions(1536, 1152), { width: 768, height: 576 });
   assert.deepEqual(computeConstrainedDimensions(2048, 1536), { width: 768, height: 576 });
   assert.deepEqual(computeConstrainedDimensions(1200, 1600), { width: 576, height: 768 });
@@ -30,34 +34,36 @@ test('computeConstrainedDimensions defaults to 768px max anchor width and preser
   assert.deepEqual(computeConstrainedDimensions(600, 450), { width: 600, height: 450 });
 });
 
-test('isRetryableSheetStatus matches only HTTP 503 and HTTP 504', () => {
+test('isRetryableSheetStatus matches HTTP 503, 504, and 429 only', () => {
   assert.equal(isRetryableSheetStatus(503), true);
   assert.equal(isRetryableSheetStatus(504), true);
+  assert.equal(isRetryableSheetStatus(429), true);
   assert.equal(isRetryableSheetStatus(200), false);
   assert.equal(isRetryableSheetStatus(402), false);
   assert.equal(isRetryableSheetStatus(404), false);
-  assert.equal(isRetryableSheetStatus(429), false);
   assert.equal(isRetryableSheetStatus(500), false);
 });
 
-test('fetchPipelineJsonWithAutoRetry defaults to 2 extra retries with 2s interval on HTTP 503 before surfacing error', async () => {
+test('fetchPipelineJsonWithAutoRetry enforces 3 progressive retries [3s, 6s, 10s] on 503/504/429 and AbortController timeouts', async () => {
   let calls = 0;
-  const retries: Array<{ attempt: number; status: number }> = [];
+  const retries: Array<{ attempt: number; status: number; delayMs: number; maxRetries: number }> = [];
   const sleeps: number[] = [];
 
-  // Succeeds on 3rd attempt (after 2 automatic retries with 2000ms interval)
+  // Succeeds on 4th attempt (after 3 automatic retries with progressive [3000, 6000, 10000] delays)
   const result503 = await fetchPipelineJsonWithAutoRetry<{ ok: boolean }>({
     url: '/api/pipeline/analyze',
     headers: { 'Content-Type': 'application/json' },
     body: { packageType: 'duo' },
+    stageLabel: 'análise multimodal',
     fallbackError: 'Falha na análise',
-    onRetry: (attempt, status) => retries.push({ attempt, status }),
+    onRetry: (attempt, status, delayMs, maxRetries) =>
+      retries.push({ attempt, status, delayMs, maxRetries }),
     sleepFn: async (ms) => {
       sleeps.push(ms);
     },
     fetchFn: (async () => {
       calls++;
-      if (calls <= 2) {
+      if (calls <= 3) {
         return new Response(
           JSON.stringify({
             error: 'A IA demorou mais que o esperado na análise. Reprocessando...',
@@ -73,14 +79,15 @@ test('fetchPipelineJsonWithAutoRetry defaults to 2 extra retries with 2s interva
   });
 
   assert.deepEqual(result503, { ok: true });
-  assert.equal(calls, 3);
+  assert.equal(calls, 4);
   assert.deepEqual(retries, [
-    { attempt: 1, status: 503 },
-    { attempt: 2, status: 503 },
+    { attempt: 1, status: 503, delayMs: 3000, maxRetries: 3 },
+    { attempt: 2, status: 503, delayMs: 6000, maxRetries: 3 },
+    { attempt: 3, status: 503, delayMs: 10000, maxRetries: 3 },
   ]);
-  assert.deepEqual(sleeps, [2000, 2000]);
+  assert.deepEqual(sleeps, [3000, 6000, 10000]);
 
-  // If all 3 attempts return 503, rejects cleanly so UI shows red "Reprocessar agora" button
+  // If all 4 attempts return 503, rejects cleanly with stageLabel + error so UI unlocks "Tentar novamente"
   let failCalls = 0;
   const failSleeps: number[] = [];
   await assert.rejects(
@@ -89,6 +96,7 @@ test('fetchPipelineJsonWithAutoRetry defaults to 2 extra retries with 2s interva
         url: '/api/pipeline/analyze',
         headers: { 'Content-Type': 'application/json' },
         body: { packageType: 'duo' },
+        stageLabel: 'análise multimodal',
         fallbackError: 'Falha na análise',
         sleepFn: async (ms) => {
           failSleeps.push(ms);
@@ -101,36 +109,79 @@ test('fetchPipelineJsonWithAutoRetry defaults to 2 extra retries with 2s interva
           });
         }) as typeof fetch,
       }),
-    /Servidor temporariamente sobrecarregado/
+    /\[análise multimodal\].*Servidor temporariamente sobrecarregado/
   );
-  assert.equal(failCalls, 3);
-  assert.deepEqual(failSleeps, [2000, 2000]);
+  assert.equal(failCalls, 4);
+  assert.deepEqual(failSleeps, [3000, 6000, 10000]);
 
-  // Also retries on raw text/HTML Vercel 504 gateway timeout
-  let calls504 = 0;
-  const result504 = await fetchPipelineJsonWithAutoRetry<{ sheet: string }>({
+  // Also retries on HTTP 429 rate-limit and raw text/HTML Vercel 504 gateway timeout
+  let calls429And504 = 0;
+  const result429And504 = await fetchPipelineJsonWithAutoRetry<{ sheet: string }>({
     url: '/api/pipeline/generate-sheet',
     headers: { 'Content-Type': 'application/json' },
-    body: { sheet: 'tertiary' },
-    fallbackError: 'Falha na Folha 3',
-    retryDelayMs: 100,
+    body: { sheet: 'base_walk_a' },
+    fallbackError: 'Falha na Folha',
+    retryDelaysMs: [10, 20, 30],
     sleepFn: async () => {},
     fetchFn: (async () => {
-      calls504++;
-      if (calls504 === 1) {
+      calls429And504++;
+      if (calls429And504 === 1) {
+        return new Response(JSON.stringify({ error: 'Rate limited' }), {
+          status: 429,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      if (calls429And504 === 2) {
         return new Response('FUNCTION_INVOCATION_TIMEOUT', {
           status: 504,
           headers: { 'Content-Type': 'text/plain' },
         });
       }
-      return new Response(JSON.stringify({ sheet: 'tertiary' }), {
+      return new Response(JSON.stringify({ sheet: 'base_walk_a' }), {
         status: 200,
         headers: { 'Content-Type': 'application/json' },
       });
     }) as typeof fetch,
   });
-  assert.deepEqual(result504, { sheet: 'tertiary' });
-  assert.equal(calls504, 2);
+  assert.deepEqual(result429And504, { sheet: 'base_walk_a' });
+  assert.equal(calls429And504, 3);
+
+  // Stalled fetch hits AbortController timeout, triggers abort signal, retries 3x, then rejects cleanly (never hangs)
+  let stalledCalls = 0;
+  let abortedSignals = 0;
+  const timeoutRetries: number[] = [];
+  await assert.rejects(
+    () =>
+      fetchPipelineJsonWithAutoRetry({
+        url: '/api/pipeline/generate-sheet',
+        headers: { 'Content-Type': 'application/json' },
+        body: { sheet: 'base_core_a' },
+        stageLabel: 'folha base_core_a',
+        fallbackError: 'Falha na geração da folha.',
+        timeoutMs: 60,
+        retryDelaysMs: [1, 1, 1],
+        onRetry: (attempt, status) => {
+          timeoutRetries.push(status);
+          assert.ok(attempt >= 1 && attempt <= 3);
+        },
+        sleepFn: async () => {},
+        fetchFn: ((_url: RequestInfo | URL, init?: RequestInit) => {
+          stalledCalls++;
+          return new Promise<Response>((_resolve, reject) => {
+            init?.signal?.addEventListener('abort', () => {
+              abortedSignals++;
+              const err = new Error('The operation was aborted.');
+              err.name = 'AbortError';
+              reject(err);
+            });
+          });
+        }) as typeof fetch,
+      }),
+    /\[folha base_core_a\].*HTTP 504/
+  );
+  assert.equal(stalledCalls, 4);
+  assert.equal(abortedSignals, 4);
+  assert.deepEqual(timeoutRetries, [504, 504, 504]);
 
   // Non-retryable 402 payment error does NOT auto-retry
   let calls402 = 0;

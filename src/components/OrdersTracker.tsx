@@ -45,6 +45,7 @@ interface OrdersTrackerProps {
   onRetryOrder?: (order: Order) => Promise<void>;
   onCheckPaymentStatus?: (order: Order) => Promise<void>;
   checkingPaymentOrderId?: string | null;
+  generatingOrderId?: string | null;
   onCancelOrder?: (order: Order) => Promise<void>;
   cancellingOrderId?: string | null;
   cancelOrderError?: string | null;
@@ -87,13 +88,30 @@ function isSafeMercadoPagoUrl(rawUrl: string | undefined): boolean {
   }
 }
 
-const PIPELINE_STAGES = [
-  { step: 1, label: 'Analisando fotos do pet e extraindo paleta fiel (multimodal)...' },
-  { step: 2, label: 'Gerando Folha 1/3 HD 16-bit/32-bit (âncora visual — 12 poses espaçadas)...' },
-  { step: 3, label: 'Gerando Folha 2/3 HD ancorada na Folha 1 (corrida, sono e física)...' },
-  { step: 4, label: 'Gerando Folha 3/3 HD ancorada na Folha 1 + recorte por detecção de ilhas...' },
-  { step: 5, label: 'Pronto! Sprites 220×180px limpos, alinhados pela base e ZIP disponível.' },
-];
+function buildDynamicPipelineStages(order: Order): Array<{ step: number; label: string }> {
+  const q = order.pipelineQueueProgress;
+  const sheetStageLabel = q
+    ? q.phase === 'cropping'
+      ? `Recortando folha ${q.currentIndex} de ${q.totalSheets} (${q.currentSheetKey})...`
+      : q.phase === 'done'
+        ? `Folhas HD geradas (${q.totalSheets} de ${q.totalSheets} concluídas)`
+        : `Gerando folha ${q.currentIndex} de ${q.totalSheets} (${q.currentSheetKey})...`
+    : order.pipelineStep >= 4.5
+      ? 'Folhas de sprites HD 16-bit geradas'
+      : 'Gerando fila dinâmica de folhas de sprites HD 16-bit...';
+
+  const cropStageLabel = q
+    ? `Recorte limpo, validação anti-clone e alinhamento pela base (${q.currentIndex}/${q.totalSheets})`
+    : 'Recorte limpo, validação de silhueta/cores e alinhamento pela base...';
+
+  return [
+    { step: 1, label: 'Analisando fotos do pet e extraindo paleta fiel (multimodal)...' },
+    { step: 2, label: sheetStageLabel },
+    { step: 3, label: cropStageLabel },
+    { step: 4, label: 'Finalizando sprites HD, âncoras de animação e motor Windows...' },
+    { step: 5, label: 'Pronto! Sprites HD limpos, alinhados pela base e pacote ZIP disponível.' },
+  ];
+}
 
 const LEGACY_PREVIEW_POSES: Array<{ pose: SpritePoseName; label: string }> = [
   { pose: 'idle1', label: 'idle1' },
@@ -129,6 +147,7 @@ export function OrdersTracker({
   onRetryOrder,
   onCheckPaymentStatus,
   checkingPaymentOrderId,
+  generatingOrderId,
   onCancelOrder,
   cancellingOrderId,
   cancelOrderError,
@@ -926,90 +945,134 @@ export function OrdersTracker({
                     )}
                 </div>
 
-                {activeOrder.status === 'error' && (
-                  <div
-                    role="alert"
-                    className="p-4 rounded-xl bg-red-50 border border-red-200 flex flex-wrap items-center justify-between gap-3"
-                  >
-                    <div>
-                      <p className="text-sm font-semibold text-red-900">
-                        A geração encontrou um erro na fábrica de sprites
-                      </p>
-                      <p className="text-xs text-red-800 mt-0.5">
-                        {activeOrder.errorMessage || 'Tente reprocessar o pedido.'}
-                      </p>
-                    </div>
-                    {onRetryOrder && (
-                      <button
-                        type="button"
-                        onClick={() => void onRetryOrder(activeOrder)}
-                        className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-red-700 hover:bg-red-800 rounded-lg"
-                      >
-                        <RefreshCw className="w-3.5 h-3.5" />
-                        Reprocessar agora
-                      </button>
-                    )}
-                  </div>
-                )}
+                {(() => {
+                  const isGeneratingActive = generatingOrderId === activeOrder.id;
+                  const isInterruptedStall =
+                    !isGeneratingActive &&
+                    activeOrder.status !== 'ready' &&
+                    activeOrder.status !== 'error';
+                  const dynamicStages = buildDynamicPipelineStages(activeOrder);
 
-                {/* Real-time 5-step progress tracker */}
-                <div>
-                  <div className="flex items-center justify-between gap-3 text-xs text-[#63564D] mb-2">
-                    <span>
-                      {activeOrder.pipelineStatusMessage || 'Progresso da Fábrica Automática HD'}
-                    </span>
-                    <span className="font-mono tabular-nums font-semibold text-[#2A211C] shrink-0">
-                      {Math.min(100, Math.round((activeOrder.pipelineStep / 5) * 100))}%
-                    </span>
-                  </div>
-                  <div className="w-full h-2 bg-[#F1F3F5] rounded-full overflow-hidden mb-5">
-                    <div
-                      className="h-full bg-[#E06D4D] transition-all duration-500"
-                      style={{ width: `${Math.min(100, (activeOrder.pipelineStep / 5) * 100)}%` }}
-                    />
-                  </div>
-
-                  <ol className="space-y-2.5">
-                    {PIPELINE_STAGES.map((stage) => {
-                      const done = activeOrder.pipelineStep >= stage.step;
-                      const current =
-                        activeOrder.pipelineStep >= stage.step - 1 &&
-                        activeOrder.pipelineStep < stage.step &&
-                        activeOrder.status !== 'error';
-                      return (
-                        <li
-                          key={stage.step}
-                          className={`flex items-center gap-3 text-sm ${
-                            done
-                              ? 'text-[#2A211C] font-medium'
-                              : current
-                                ? 'text-[#E06D4D] font-medium'
-                                : 'text-[#98A2B3]'
-                          }`}
+                  return (
+                    <>
+                      {activeOrder.status === 'error' && (
+                        <div
+                          role="alert"
+                          className="p-4 rounded-xl bg-red-50 border border-red-200 flex flex-wrap items-center justify-between gap-3"
                         >
-                          <span
-                            className={`w-5 h-5 rounded-full flex items-center justify-center text-xs shrink-0 ${
-                              done
-                                ? 'bg-[#16A34A] text-white'
-                                : current
-                                  ? 'bg-[#E06D4D]/15 text-[#E06D4D]'
-                                  : 'bg-[#F1F3F5] text-[#98A2B3]'
-                            }`}
+                          <div className="min-w-0 flex-1">
+                            <p className="text-sm font-semibold text-red-900">
+                              A geração encontrou um erro na fábrica de sprites
+                            </p>
+                            <p className="text-xs text-red-800 mt-0.5 break-words">
+                              {activeOrder.errorMessage || 'Tente novamente para continuar de onde parou.'}
+                            </p>
+                          </div>
+                          {onRetryOrder && (
+                            <button
+                              type="button"
+                              disabled={isGeneratingActive}
+                              onClick={() => void onRetryOrder(activeOrder)}
+                              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-red-700 hover:bg-red-800 rounded-lg disabled:opacity-60 shrink-0 cursor-pointer"
+                            >
+                              <RefreshCw className="w-3.5 h-3.5" />
+                              Tentar novamente
+                            </button>
+                          )}
+                        </div>
+                      )}
+
+                      {isInterruptedStall && onRetryOrder && (
+                        <div
+                          role="status"
+                          className="p-4 rounded-xl bg-amber-50 border border-amber-200 flex flex-wrap items-center justify-between gap-3"
+                        >
+                          <div className="min-w-0 flex-1">
+                            <p className="text-sm font-semibold text-amber-900">
+                              Geração pausada ou interrompida
+                            </p>
+                            <p className="text-xs text-amber-800 mt-0.5">
+                              Clique abaixo para retomar a geração sem perder as etapas já concluídas.
+                            </p>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => void onRetryOrder(activeOrder)}
+                            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-[#E06D4D] hover:bg-[#CC5B3C] rounded-lg shrink-0 cursor-pointer"
                           >
-                            {done ? (
-                              <Check className="w-3 h-3" />
-                            ) : current ? (
-                              <Loader2 className="w-3 h-3 animate-spin" />
-                            ) : (
-                              stage.step
-                            )}
+                            <RefreshCw className="w-3.5 h-3.5" />
+                            Tentar novamente
+                          </button>
+                        </div>
+                      )}
+
+                      {/* Real-time dynamic 5-step progress tracker */}
+                      <div>
+                        <div className="flex items-center justify-between gap-3 text-xs text-[#63564D] mb-2">
+                          <span>
+                            {activeOrder.status === 'error'
+                              ? 'Geração interrompida — clique em "Tentar novamente" para continuar.'
+                              : activeOrder.pipelineStatusMessage || 'Progresso da Fábrica Automática HD'}
                           </span>
-                          <span>{stage.label}</span>
-                        </li>
-                      );
-                    })}
-                  </ol>
-                </div>
+                          <span className="font-mono tabular-nums font-semibold text-[#2A211C] shrink-0">
+                            {Math.min(100, Math.round((activeOrder.pipelineStep / 5) * 100))}%
+                          </span>
+                        </div>
+                        <div className="w-full h-2 bg-[#F1F3F5] rounded-full overflow-hidden mb-5">
+                          <div
+                            className={`h-full transition-all duration-500 ${
+                              activeOrder.status === 'error' ? 'bg-red-500' : 'bg-[#E06D4D]'
+                            }`}
+                            style={{ width: `${Math.min(100, (activeOrder.pipelineStep / 5) * 100)}%` }}
+                          />
+                        </div>
+
+                        <ol className="space-y-2.5">
+                          {dynamicStages.map((stage) => {
+                            const done = activeOrder.pipelineStep >= stage.step;
+                            const current =
+                              isGeneratingActive &&
+                              activeOrder.pipelineStep >= stage.step - 1 &&
+                              activeOrder.pipelineStep < stage.step &&
+                              activeOrder.status !== 'error' &&
+                              activeOrder.status !== 'ready';
+                            return (
+                              <li
+                                key={stage.step}
+                                className={`flex items-center gap-3 text-sm ${
+                                  done
+                                    ? 'text-[#2A211C] font-medium'
+                                    : current
+                                      ? 'text-[#E06D4D] font-medium'
+                                      : 'text-[#98A2B3]'
+                                }`}
+                              >
+                                <span
+                                  className={`w-5 h-5 rounded-full flex items-center justify-center text-xs shrink-0 ${
+                                    done
+                                      ? 'bg-[#16A34A] text-white'
+                                      : current
+                                        ? 'bg-[#E06D4D]/15 text-[#E06D4D]'
+                                        : 'bg-[#F1F3F5] text-[#98A2B3]'
+                                  }`}
+                                >
+                                  {done ? (
+                                    <Check className="w-3 h-3" />
+                                  ) : current ? (
+                                    <Loader2 className="w-3 h-3 animate-spin" />
+                                  ) : (
+                                    stage.step
+                                  )}
+                                </span>
+                                <span>{stage.label}</span>
+                              </li>
+                            );
+                          })}
+                        </ol>
+                      </div>
+                    </>
+                  );
+                })()}
               </>
             )}
 

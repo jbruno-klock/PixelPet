@@ -272,6 +272,14 @@ export interface OrderApprovedPreviews {
   pet2?: ApprovedPetPreview;
 }
 
+export interface PipelineQueueProgress {
+  currentIndex: number;
+  totalSheets: number;
+  currentSheetKey: string;
+  currentSheetLabel: string;
+  phase: 'generating' | 'cropping' | 'retrying' | 'done';
+}
+
 export interface Order {
   id: string;
   orderNumber: string;
@@ -290,6 +298,7 @@ export interface Order {
   status: OrderStatus;
   pipelineStep: number; // 0..5
   pipelineStatusMessage?: string;
+  pipelineQueueProgress?: PipelineQueueProgress;
   subtotal: number;
   couponCode?: string;
   discountAmount: number;
