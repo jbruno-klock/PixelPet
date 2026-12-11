@@ -260,15 +260,16 @@ export default async function pipelineCropHandler(req: ApiRequest, res: ApiRespo
     const compactPreview = createCompactAnchorJpeg(rawSheetBuffer, 1024);
     const rawSheetDataUrl = `data:${compactPreview.mimeType};base64,${compactPreview.base64}`;
 
-    // Best-effort sprite persistence in Supabase Storage so /pwa/:token works across phones & tablets
+    // Best-effort sprite persistence in Supabase Storage so /pwa/:token and later ZIP downloads always have HD PNGs
     let pwaToken: string | null = null;
-    if (sheet !== 'tumble' && auth.order?.id && processed.sprites.length > 0) {
+    if (auth.order?.id && processed.sprites.length > 0) {
       const persisted = await persistOrderSpritesForPwa({
         orderId: auth.order.id,
-        planType: planType === '2_pets' || petIndex === 2 ? '2_pets' : '1_pet',
+        planType: planType === '2_pets' || petIndex === 2 || sheet === 'tumble' ? '2_pets' : '1_pet',
         petIndex: petIndex === 2 ? 2 : 1,
+        isExtras: sheet === 'tumble',
         sprites: processed.sprites,
-        speciesProfile: safeSpeciesProfile,
+        speciesProfile: sheet === 'tumble' ? undefined : safeSpeciesProfile,
         customActions: sheet === 'tertiary' ? safeCustomActions : undefined,
       });
       pwaToken = persisted.pwaToken;

@@ -26,10 +26,12 @@ import {
   resolveBackendOrderPetsForDuo,
   sanitizePalette,
 } from '../defaults.js';
+import type { SupabaseClient } from '@supabase/supabase-js';
 import {
   assertOrderAuthorizedForPipeline,
   markOrderStatusReady,
 } from '../orderGuard.js';
+import { downloadOrderSpritesForZip } from '../pwaData.js';
 import type {
   ApiRequest,
   ApiResponse,
@@ -271,6 +273,101 @@ export async function buildOrderZipBuffer(rawOrder: BackendOrderInput): Promise<
   return zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' });
 }
 
+export async function hydrateOrderSpritesFromStorageIfNeeded(
+  order: BackendOrderInput,
+  orderId: string | undefined,
+  deps: { supabaseClient?: SupabaseClient } = {}
+): Promise<{
+  order: BackendOrderInput;
+  spriteSource: 'hd-client' | 'hd-storage' | 'procedural-fallback';
+}> {
+  const isDuo = order.packageType === 'duo' && Boolean(order.pets[1]);
+  const clientPet1 = Array.isArray(order.generatedSprites?.pet1) ? order.generatedSprites.pet1 : [];
+  const clientPet2 = Array.isArray(order.generatedSprites?.pet2) ? order.generatedSprites.pet2 : [];
+  const clientExtras = Array.isArray(order.generatedSprites?.extras)
+    ? order.generatedSprites.extras
+    : [];
+
+  const needsPet1 = clientPet1.length === 0;
+  const needsPet2 = isDuo && clientPet2.length === 0;
+  const needsExtras = isDuo && clientExtras.length === 0;
+
+  if (!needsPet1 && !needsPet2 && !needsExtras) {
+    return { order, spriteSource: 'hd-client' };
+  }
+
+  if (!orderId) {
+    return {
+      order,
+      spriteSource: clientPet1.length > 0 ? 'hd-client' : 'procedural-fallback',
+    };
+  }
+
+  const stored = await downloadOrderSpritesForZip(orderId, isDuo, deps);
+  const mergedPet1 = clientPet1.length > 0 ? clientPet1 : stored.pet1;
+  const mergedPet2 = clientPet2.length > 0 ? clientPet2 : stored.pet2;
+  const mergedExtras = clientExtras.length > 0 ? clientExtras : stored.extras;
+
+  const hydratedFromStorage =
+    (needsPet1 && stored.pet1.length > 0) ||
+    (needsPet2 && stored.pet2.length > 0) ||
+    (needsExtras && stored.extras.length > 0);
+
+  if (!hydratedFromStorage) {
+    return {
+      order,
+      spriteSource: mergedPet1.length > 0 ? 'hd-client' : 'procedural-fallback',
+    };
+  }
+
+  const nextPets = order.pets.map((pet, idx) => {
+    if (idx === 0) {
+      return {
+        ...pet,
+        speciesProfile: pet.speciesProfile ?? stored.meta?.speciesProfile1,
+        customActions:
+          pet.customActions && pet.customActions.length > 0
+            ? pet.customActions
+            : stored.meta?.customActions1,
+      };
+    }
+    if (idx === 1) {
+      return {
+        ...pet,
+        speciesProfile: pet.speciesProfile ?? stored.meta?.speciesProfile2,
+        customActions:
+          pet.customActions && pet.customActions.length > 0
+            ? pet.customActions
+            : stored.meta?.customActions2,
+      };
+    }
+    return pet;
+  });
+
+  return {
+    order: {
+      ...order,
+      pets: nextPets,
+      speciesProfile: order.speciesProfile ?? stored.meta?.speciesProfile1,
+      secondarySpeciesProfile: order.secondarySpeciesProfile ?? stored.meta?.speciesProfile2,
+      customActions:
+        order.customActions && order.customActions.length > 0
+          ? order.customActions
+          : stored.meta?.customActions1,
+      secondaryCustomActions:
+        order.secondaryCustomActions && order.secondaryCustomActions.length > 0
+          ? order.secondaryCustomActions
+          : stored.meta?.customActions2,
+      generatedSprites: {
+        pet1: mergedPet1,
+        ...(mergedPet2.length > 0 ? { pet2: mergedPet2 } : {}),
+        ...(mergedExtras.length > 0 ? { extras: mergedExtras } : {}),
+      },
+    },
+    spriteSource: 'hd-storage',
+  };
+}
+
 export default async function pipelinePackageHandler(req: ApiRequest, res: ApiResponse) {
   if (req.method === 'OPTIONS') {
     res.status(204);
@@ -337,22 +434,29 @@ export default async function pipelinePackageHandler(req: ApiRequest, res: ApiRe
         : {}),
     };
 
-    const zipBuffer = await buildOrderZipBuffer(normalizedOrder);
+    const targetStorageOrderId = auth.order?.id || effectiveOrderId;
+    const { order: hydratedOrder, spriteSource } = await hydrateOrderSpritesFromStorageIfNeeded(
+      normalizedOrder,
+      targetStorageOrderId
+    );
+
+    const zipBuffer = await buildOrderZipBuffer(hydratedOrder);
     if (auth.order?.id) {
       await markOrderStatusReady(auth.order.id);
     }
 
-    const pet1 = normalizedOrder.pets[0];
+    const pet1 = hydratedOrder.pets[0];
     const rawSlugSource =
-      normalizedOrder.packageType === 'duo' && normalizedOrder.pets[1]?.name
-        ? `${pet1.name || 'PixelPet'} & ${normalizedOrder.pets[1].name}`
+      hydratedOrder.packageType === 'duo' && hydratedOrder.pets[1]?.name
+        ? `${pet1.name || 'PixelPet'} & ${hydratedOrder.pets[1].name}`
         : pet1.name || 'PixelPet';
     const safeName = buildPetSlug(rawSlugSource, 36);
-    const safeOrder = (normalizedOrder.orderNumber || 'ORDER')
+    const safeOrder = (hydratedOrder.orderNumber || 'ORDER')
       .replace(/[^a-zA-Z0-9_-]/g, '')
       .slice(0, 24);
 
     res.setHeader('Content-Type', 'application/zip');
+    res.setHeader('X-PixelPet-Sprite-Source', spriteSource);
     res.setHeader(
       'Content-Disposition',
       `attachment; filename="PixelPet-${safeName}-${safeOrder}.zip"`

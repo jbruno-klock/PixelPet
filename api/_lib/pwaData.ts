@@ -412,6 +412,7 @@ export async function persistOrderSpritesForPwa(params: {
   orderId: string;
   planType?: '1_pet' | '2_pets';
   petIndex?: 1 | 2;
+  isExtras?: boolean;
   sprites: GeneratedSpriteAsset[];
   speciesProfile?: SpeciesProfile;
   customActions?: CustomActionDef[];
@@ -427,9 +428,11 @@ export async function persistOrderSpritesForPwa(params: {
     const { bucket, prefix } = await resolveWritableSpritesBucket(supabase);
     const petIdx: 1 | 2 = params.petIndex === 2 ? 2 : 1;
     const isDuo = params.planType === '2_pets' || petIdx === 2;
-    const folder = isDuo
-      ? `${prefix}${safeOrderId}/sprites/pet${petIdx}`
-      : `${prefix}${safeOrderId}/sprites`;
+    const folder = params.isExtras
+      ? `${prefix}${safeOrderId}/sprites/extras`
+      : isDuo
+        ? `${prefix}${safeOrderId}/sprites/pet${petIdx}`
+        : `${prefix}${safeOrderId}/sprites`;
 
     let savedCount = 0;
     const uploadTasks = params.sprites.map(async (sprite) => {
@@ -599,6 +602,169 @@ async function loadSpritesForOrderFromStorage(
   }
 
   return { pet1Sprites: {}, pet2Sprites: {}, meta: null };
+}
+
+function inferSheetKindFromPoseName(poseName: string): GeneratedSpriteAsset['sheet'] {
+  if (/^walk[1-4]$/i.test(poseName)) return 'base_walk_a';
+  if (/^walk[5-8]$/i.test(poseName)) return 'base_walk_b';
+  if (/^run[1-4]$/i.test(poseName)) return 'base_run_a';
+  if (/^run[5-8]$/i.test(poseName) || poseName === 'sprint') return 'base_run_b';
+  if (/^tumble/i.test(poseName)) return 'tumble';
+  if (/^tap/i.test(poseName)) return 'base_tap';
+  if (/^(custom|hiss|bite|scratch|flip|spin)/i.test(poseName)) return 'tertiary';
+  if (/^(sleep|stretch|jump|fall|grab|crouch|stalk)/i.test(poseName)) return 'secondary';
+  return 'primary';
+}
+
+async function blobToBuffer(raw: unknown): Promise<Buffer | null> {
+  if (!raw) return null;
+  if (Buffer.isBuffer(raw)) return raw;
+  if (raw instanceof Uint8Array) return Buffer.from(raw);
+  if (typeof (raw as { arrayBuffer?: () => Promise<ArrayBuffer> }).arrayBuffer === 'function') {
+    const ab = await (raw as { arrayBuffer: () => Promise<ArrayBuffer> }).arrayBuffer();
+    return Buffer.from(ab);
+  }
+  return null;
+}
+
+async function downloadSpriteFolderAsAssets(
+  supabase: SupabaseClient,
+  bucket: string,
+  folderPath: string
+): Promise<GeneratedSpriteAsset[]> {
+  const cleanFolder = folderPath.replace(/^\/+|\/+$/g, '');
+  const { data: entries, error } = await supabase.storage.from(bucket).list(cleanFolder, {
+    limit: 120,
+  });
+  if (error || !Array.isArray(entries) || entries.length === 0) {
+    return [];
+  }
+
+  const pngFiles = entries
+    .map((e) => e.name)
+    .filter((name): name is string => typeof name === 'string' && /\.png$/i.test(name))
+    .sort((a, b) => a.localeCompare(b));
+
+  if (pngFiles.length === 0) return [];
+
+  const assets: GeneratedSpriteAsset[] = [];
+  const BATCH_SIZE = 12;
+
+  for (let i = 0; i < pngFiles.length; i += BATCH_SIZE) {
+    const batch = pngFiles.slice(i, i + BATCH_SIZE);
+    const downloaded = await Promise.all(
+      batch.map(async (fileName) => {
+        const poseKey = sanitizePoseFilename(fileName);
+        if (!poseKey) return null;
+        try {
+          const { data: blob, error: dlErr } = await supabase.storage
+            .from(bucket)
+            .download(`${cleanFolder}/${fileName}`);
+          if (dlErr || !blob) return null;
+          const buf = await blobToBuffer(blob);
+          if (!buf || buf.length < 32) return null;
+          const asset: GeneratedSpriteAsset = {
+            name: poseKey,
+            width: 220,
+            height: 180,
+            bottomY: 168,
+            dataUrl: `data:image/png;base64,${buf.toString('base64')}`,
+            sheet: inferSheetKindFromPoseName(poseKey),
+          };
+          return asset;
+        } catch {
+          return null;
+        }
+      })
+    );
+    for (const item of downloaded) {
+      if (item) assets.push(item);
+    }
+  }
+
+  return assets;
+}
+
+export interface StoredOrderSpritesForZip {
+  pet1: GeneratedSpriteAsset[];
+  pet2: GeneratedSpriteAsset[];
+  extras: GeneratedSpriteAsset[];
+  meta: PwaStoredMeta | null;
+}
+
+/**
+ * Downloads persisted HD PNG sprites from Supabase Storage so /api/pipeline/package
+ * ALWAYS packs the real 16-bit sprites even after a page reload, tab close, or cross-device download.
+ * Never throws: returns empty arrays on failure so caller can handle fallback cleanly.
+ */
+export async function downloadOrderSpritesForZip(
+  orderId: string,
+  isDuo: boolean,
+  deps: { supabaseClient?: SupabaseClient } = {}
+): Promise<StoredOrderSpritesForZip> {
+  const safeOrderId = sanitizeOrderIdForStorage(orderId);
+  if (!safeOrderId) {
+    return { pet1: [], pet2: [], extras: [], meta: null };
+  }
+
+  try {
+    const supabase = deps.supabaseClient || getSupabaseAdmin();
+    const candidates: Array<{ bucket: string; prefix: string }> = [
+      { bucket: PWA_SPRITES_BUCKET, prefix: `${safeOrderId}` },
+      { bucket: PWA_FALLBACK_BUCKET, prefix: `pwa-sprites/${safeOrderId}` },
+    ];
+
+    for (const { bucket, prefix } of candidates) {
+      let pet1: GeneratedSpriteAsset[] = [];
+      let pet2: GeneratedSpriteAsset[] = [];
+      let extras: GeneratedSpriteAsset[] = [];
+
+      if (isDuo) {
+        const [p1, p2, ex] = await Promise.all([
+          downloadSpriteFolderAsAssets(supabase, bucket, `${prefix}/sprites/pet1`),
+          downloadSpriteFolderAsAssets(supabase, bucket, `${prefix}/sprites/pet2`),
+          downloadSpriteFolderAsAssets(supabase, bucket, `${prefix}/sprites/extras`),
+        ]);
+        pet1 = p1;
+        pet2 = p2;
+        extras = ex;
+        if (pet1.length === 0) {
+          pet1 = await downloadSpriteFolderAsAssets(supabase, bucket, `${prefix}/sprites`);
+        }
+      } else {
+        pet1 = await downloadSpriteFolderAsAssets(supabase, bucket, `${prefix}/sprites`);
+        if (pet1.length === 0) {
+          pet1 = await downloadSpriteFolderAsAssets(supabase, bucket, `${prefix}/sprites/pet1`);
+        }
+      }
+
+      if (pet1.length > 0 || pet2.length > 0) {
+        let meta: PwaStoredMeta | null = null;
+        try {
+          const { data: metaBlob } = await supabase.storage
+            .from(bucket)
+            .download(`${prefix}/pwa-meta.json`);
+          if (metaBlob) {
+            const text =
+              typeof (metaBlob as { text?: () => Promise<string> }).text === 'function'
+                ? await (metaBlob as { text: () => Promise<string> }).text()
+                : (await blobToBuffer(metaBlob))?.toString('utf8') || '';
+            const parsed = JSON.parse(text);
+            if (parsed && typeof parsed === 'object') {
+              meta = parsed as PwaStoredMeta;
+            }
+          }
+        } catch {
+          // Optional metadata file
+        }
+        return { pet1, pet2, extras, meta };
+      }
+    }
+  } catch (err) {
+    console.warn('downloadOrderSpritesForZip warning (non-fatal):', err);
+  }
+
+  return { pet1: [], pet2: [], extras: [], meta: null };
 }
 
 export async function loadOrderPwaPayload(

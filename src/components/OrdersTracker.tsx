@@ -168,8 +168,96 @@ export function OrdersTracker({
   const [isPlayingCycle, setIsPlayingCycle] = useState<boolean>(false);
   const [activeCycleId, setActiveCycleId] = useState<string>('walk');
   const [cycleFrameIdx, setCycleFrameIdx] = useState<number>(0);
+  const [hydratedSpritesByOrder, setHydratedSpritesByOrder] = useState<
+    Record<string, { pet1: GeneratedSpriteAsset[]; pet2?: GeneratedSpriteAsset[] }>
+  >({});
 
   const activeOrder = orders.find((o) => o.id === activeOrderId) || orders[0] || null;
+
+  // Hydrate HD sprite previews from Supabase Storage (/api/pwa/pet) after page reloads when local RAM cache is empty
+  useEffect(() => {
+    if (
+      !activeOrder ||
+      !activeOrder.pwaToken ||
+      !isOrderPaymentApproved(activeOrder) ||
+      (activeOrder.generatedSprites?.pet1?.length ?? 0) > 0 ||
+      hydratedSpritesByOrder[activeOrder.id]
+    ) {
+      return;
+    }
+
+    let cancelled = false;
+    const orderId = activeOrder.id;
+    const pwaToken = activeOrder.pwaToken;
+
+    const mapSpritesRecord = (
+      spritesMap: Record<string, string> | undefined
+    ): GeneratedSpriteAsset[] => {
+      if (!spritesMap || typeof spritesMap !== 'object') return [];
+      return Object.entries(spritesMap)
+        .filter(([, url]) => typeof url === 'string' && url.length > 0)
+        .map(([name, url]) => {
+          const sheet: GeneratedSpriteAsset['sheet'] = /^walk[1-4]$/i.test(name)
+            ? 'base_walk_a'
+            : /^walk[5-8]$/i.test(name)
+              ? 'base_walk_b'
+              : /^run[1-4]$/i.test(name)
+                ? 'base_run_a'
+                : /^run[5-8]$/i.test(name) || name === 'sprint'
+                  ? 'base_run_b'
+                  : /^(custom|hiss|bite|scratch|flip|spin)/i.test(name)
+                    ? 'tertiary'
+                    : /^(sleep|stretch|jump|fall|grab|crouch|stalk)/i.test(name)
+                      ? 'secondary'
+                      : 'primary';
+          return {
+            name,
+            width: 220,
+            height: 180,
+            bottomY: 168,
+            dataUrl: url,
+            sheet,
+          };
+        });
+    };
+
+    void (async () => {
+      try {
+        const res = await fetch(`/api/pwa/pet?token=${encodeURIComponent(pwaToken)}`);
+        if (!res.ok || cancelled) return;
+        const payload = (await res.json()) as {
+          status?: string;
+          pets?: Array<{ id?: string; sprites?: Record<string, string> }>;
+        };
+        if (cancelled || payload?.status !== 'ready' || !Array.isArray(payload.pets)) return;
+        const pet1Entry = payload.pets.find((p) => p.id === 'pet1') || payload.pets[0];
+        const pet2Entry = payload.pets.find((p) => p.id === 'pet2');
+        const pet1 = mapSpritesRecord(pet1Entry?.sprites);
+        const pet2 = mapSpritesRecord(pet2Entry?.sprites);
+        if (pet1.length === 0) return;
+        setHydratedSpritesByOrder((prev) => ({
+          ...prev,
+          [orderId]: {
+            pet1,
+            ...(pet2.length > 0 ? { pet2 } : {}),
+          },
+        }));
+      } catch {
+        // Non-fatal: fallback preview remains visible if offline
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    activeOrder?.id,
+    activeOrder?.pwaToken,
+    activeOrder?.status,
+    activeOrder?.paymentStatus,
+    activeOrder?.generatedSprites?.pet1?.length,
+    hydratedSpritesByOrder,
+  ]);
 
   // Immediate check + 4-second polling while payment is strictly pending (stops immediately on approved/cancelled)
   useEffect(() => {
@@ -243,13 +331,23 @@ export function OrdersTracker({
     }, 3000);
   };
 
-  const activeHdSprites: GeneratedSpriteAsset[] = useMemo(() => {
-    if (!activeOrder?.generatedSprites) return [];
-    if (activePetTab === 'pet2' && activeOrder.generatedSprites.pet2?.length) {
-      return activeOrder.generatedSprites.pet2;
+  const effectiveGeneratedSprites = useMemo(() => {
+    if (activeOrder?.generatedSprites?.pet1?.length) {
+      return activeOrder.generatedSprites;
     }
-    return activeOrder.generatedSprites.pet1 || [];
-  }, [activeOrder, activePetTab]);
+    if (activeOrder?.id && hydratedSpritesByOrder[activeOrder.id]) {
+      return hydratedSpritesByOrder[activeOrder.id];
+    }
+    return undefined;
+  }, [activeOrder, hydratedSpritesByOrder]);
+
+  const activeHdSprites: GeneratedSpriteAsset[] = useMemo(() => {
+    if (!effectiveGeneratedSprites) return [];
+    if (activePetTab === 'pet2' && effectiveGeneratedSprites.pet2?.length) {
+      return effectiveGeneratedSprites.pet2;
+    }
+    return effectiveGeneratedSprites.pet1 || [];
+  }, [effectiveGeneratedSprites, activePetTab]);
 
   const activeRawSheets: RawSpriteSheetPreview[] = useMemo(() => {
     if (!activeOrder?.rawSheets) return [];
@@ -428,7 +526,7 @@ export function OrdersTracker({
   const palette1 =
     activeOrder?.palette || (pet1 ? DEFAULT_PALETTES[pet1.animalType] : DEFAULT_PALETTES.gato);
   const hasHdSprites = activeHdSprites.length > 0;
-  const hasPet2Hd = Boolean(activeOrder?.generatedSprites?.pet2?.length);
+  const hasPet2Hd = Boolean(effectiveGeneratedSprites?.pet2?.length);
 
   return (
     <section className="max-w-6xl mx-auto px-6 py-10 space-y-8">
@@ -1302,7 +1400,7 @@ export function OrdersTracker({
                   }
                   partnerSprites={
                     activePetTab === 'pet1' && hasPet2Hd
-                      ? activeOrder.generatedSprites?.pet2
+                      ? effectiveGeneratedSprites?.pet2
                       : undefined
                   }
                 />

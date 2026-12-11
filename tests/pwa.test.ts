@@ -1,6 +1,12 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import JSZip from 'jszip';
+import { PNG } from 'pngjs';
 import type { SupabaseClient } from '@supabase/supabase-js';
+import {
+  buildOrderZipBuffer,
+  hydrateOrderSpritesFromStorageIfNeeded,
+} from '../api/_lib/handlers/pipelinePackage.js';
 import { processGetPwaManifest } from '../api/_lib/handlers/pwaManifest.js';
 import { processGetPwaPet } from '../api/_lib/handlers/pwaPet.js';
 import {
@@ -8,6 +14,7 @@ import {
   DEMO_PWA_FLYER_TOKEN,
   buildDynamicPwaManifest,
   buildManifestShortName,
+  downloadOrderSpritesForZip,
 } from '../api/_lib/pwaData.js';
 import { buildDefaultSpeciesProfile } from '../api/_lib/defaults.js';
 import {
@@ -568,4 +575,130 @@ test('extractPwaTokenFromLocation matches /pwa/:token and ignores store routes',
   assert.equal(extractPwaTokenFromLocation('/', `#/pwa/${DEMO_PWA_DUO_TOKEN}`), DEMO_PWA_DUO_TOKEN);
   assert.equal(extractPwaTokenFromLocation('/', ''), null);
   assert.equal(extractPwaTokenFromLocation('/mostardafofinho', ''), null);
+});
+
+function makeSolidTestPng(width: number, height: number, r: number, g: number, b: number): Buffer {
+  const png = new PNG({ width, height });
+  for (let i = 0; i < png.data.length; i += 4) {
+    png.data[i] = r;
+    png.data[i + 1] = g;
+    png.data[i + 2] = b;
+    png.data[i + 3] = 255;
+  }
+  return PNG.sync.write(png);
+}
+
+test('ZIP packager hydrates real HD sprites from Supabase Storage when client order has no generatedSprites (post-reload)', async () => {
+  const hdIdlePng = makeSolidTestPng(220, 180, 18, 18, 22);
+  const hdWalk1Png = makeSolidTestPng(220, 180, 30, 180, 90);
+  const hdJumpPng = makeSolidTestPng(220, 180, 240, 120, 40);
+  const hdPet2Png = makeSolidTestPng(220, 180, 220, 160, 60);
+  const hdTumblePng = makeSolidTestPng(220, 180, 140, 90, 220);
+
+  const blobMap: Record<string, Buffer> = {
+    'pet-sprites/ord-lula-3223/sprites/idle1.png': hdIdlePng,
+    'pet-sprites/ord-lula-3223/sprites/walk1.png': hdWalk1Png,
+    'pet-sprites/ord-lula-3223/sprites/jump.png': hdJumpPng,
+    'pet-sprites/ord-duo-777/sprites/pet1/idle1.png': hdIdlePng,
+    'pet-sprites/ord-duo-777/sprites/pet2/idle1.png': hdPet2Png,
+    'pet-sprites/ord-duo-777/sprites/extras/tumble1.png': hdTumblePng,
+  };
+
+  const mockStorageClient = {
+    storage: {
+      from: (bucket: string) => ({
+        list: async (folder: string) => {
+          const prefix = `${bucket}/${folder}/`;
+          const names = Object.keys(blobMap)
+            .filter((k) => k.startsWith(prefix))
+            .map((k) => k.slice(prefix.length))
+            .filter((n) => !n.includes('/'));
+          return { data: names.map((name) => ({ name })), error: null };
+        },
+        download: async (path: string) => {
+          const buf = blobMap[`${bucket}/${path}`];
+          if (!buf) return { data: null, error: { message: 'not found' } };
+          return {
+            data: {
+              arrayBuffer: async () =>
+                buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength),
+            },
+            error: null,
+          };
+        },
+      }),
+    },
+  } as unknown as SupabaseClient;
+
+  // 1) Single-pet order downloaded after page reload (generatedSprites === undefined)
+  const storedSingle = await downloadOrderSpritesForZip('ord-lula-3223', false, {
+    supabaseClient: mockStorageClient,
+  });
+  assert.equal(storedSingle.pet1.length, 3);
+
+  const singleResult = await hydrateOrderSpritesFromStorageIfNeeded(
+    {
+      id: 'ord-lula-3223',
+      orderNumber: 'PP-2026-3223',
+      packageType: 'individual',
+      pets: [
+        {
+          name: 'Lula',
+          animalType: 'gato',
+          size: 'medio',
+          personality: 'eletrico',
+          accessories: [],
+          customDescription: '',
+        },
+      ],
+    },
+    'ord-lula-3223',
+    { supabaseClient: mockStorageClient }
+  );
+
+  assert.equal(singleResult.spriteSource, 'hd-storage');
+  assert.equal(singleResult.order.generatedSprites?.pet1?.length, 3);
+
+  const zipBuf = await buildOrderZipBuffer(singleResult.order);
+  const zip = await JSZip.loadAsync(zipBuf);
+  const packedWalk1 = await zip.file('sprites/pet1/walk1.png')?.async('nodebuffer');
+  assert.ok(packedWalk1, 'sprites/pet1/walk1.png must exist in ZIP');
+  const parsedWalk1 = PNG.sync.read(packedWalk1);
+  assert.equal(parsedWalk1.width, 220, 'ZIP must contain the real 220x180 HD PNG, not 128x96 fallback');
+  assert.equal(parsedWalk1.height, 180);
+
+  // 2) Duo order downloaded after reload restores pet1, pet2, AND extras/tumble1.png
+  const duoResult = await hydrateOrderSpritesFromStorageIfNeeded(
+    {
+      id: 'ord-duo-777',
+      orderNumber: 'PP-2026-0777',
+      packageType: 'duo',
+      pets: [
+        {
+          name: 'Mostarda',
+          animalType: 'gato',
+          size: 'medio',
+          personality: 'carinhoso',
+          accessories: [],
+          customDescription: '',
+        },
+        {
+          name: 'Lily',
+          animalType: 'gato',
+          size: 'medio',
+          personality: 'eletrico',
+          accessories: [],
+          customDescription: '',
+        },
+      ],
+    },
+    'ord-duo-777',
+    { supabaseClient: mockStorageClient }
+  );
+
+  assert.equal(duoResult.spriteSource, 'hd-storage');
+  const duoZip = await JSZip.loadAsync(await buildOrderZipBuffer(duoResult.order));
+  assert.ok(duoZip.file('sprites/pet1/idle1.png'));
+  assert.ok(duoZip.file('sprites/pet2/idle1.png'));
+  assert.ok(duoZip.file('sprites/extras/tumble1.png'));
 });
