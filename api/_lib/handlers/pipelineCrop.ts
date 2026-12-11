@@ -24,6 +24,11 @@ import {
   type DuoPairKey,
   type TemplateArchetypeId,
 } from '../poseTemplates.js';
+import {
+  detectGrayMannequinCells,
+  measurePngDataUrlColorMetrics,
+  type SpriteCellColorMetric,
+} from '../templateColorCheck.js';
 import { getSheetGridSpec } from '../spritePrompts.js';
 import type {
   ApiRequest,
@@ -101,6 +106,7 @@ export default async function pipelineCropHandler(req: ApiRequest, res: ApiRespo
       templateCols,
       templateRows,
       templatePoses,
+      anchorSaturation,
     } = parsedBody as {
       orderId?: string;
       accessToken?: string;
@@ -119,6 +125,7 @@ export default async function pipelineCropHandler(req: ApiRequest, res: ApiRespo
       templateCols?: number;
       templateRows?: number;
       templatePoses?: string[];
+      anchorSaturation?: number;
     };
 
     if (!sheet || !VALID_SHEETS.has(sheet)) {
@@ -251,6 +258,36 @@ export default async function pipelineCropHandler(req: ApiRequest, res: ApiRespo
       await markOrderStatusReady(auth.order.id);
     }
 
+    // Post-crop anti-mannequin color validation for template-reskinned sheets (zero impact on spriteProcessor.ts)
+    let resolvedAnchorSaturation: number | undefined =
+      typeof anchorSaturation === 'number' && Number.isFinite(anchorSaturation)
+        ? anchorSaturation
+        : undefined;
+    let grayMannequinPoses: string[] = [];
+
+    if (isTemplateSheetKind(sheet) && sheet !== 'tumble' && processed.sprites.length > 0) {
+      const cellMetrics: SpriteCellColorMetric[] = [];
+      for (const sprite of processed.sprites) {
+        const metric = measurePngDataUrlColorMetrics(sprite.dataUrl);
+        if (metric) {
+          cellMetrics.push({ name: sprite.name, ...metric });
+        }
+      }
+      if (sheet === 'base_core_a') {
+        const idleMetric = cellMetrics.find((c) => c.name === 'idle1') || cellMetrics[0];
+        if (idleMetric) {
+          resolvedAnchorSaturation = idleMetric.meanSaturation;
+        }
+      }
+      if (typeof resolvedAnchorSaturation === 'number' && cellMetrics.length >= 2) {
+        const detection = detectGrayMannequinCells({
+          anchorSaturation: resolvedAnchorSaturation,
+          cells: cellMetrics,
+        });
+        grayMannequinPoses = detection.suspectPoses;
+      }
+    }
+
     res.status(200).json({
       sheet,
       expectedCount: grid.poses.length,
@@ -262,6 +299,10 @@ export default async function pipelineCropHandler(req: ApiRequest, res: ApiRespo
       neutralAnchorMimeType: processed.neutralAnchor?.mimeType,
       neutralAnchorWidth: processed.neutralAnchor?.width,
       neutralAnchorHeight: processed.neutralAnchor?.height,
+      ...(typeof resolvedAnchorSaturation === 'number'
+        ? { anchorSaturation: resolvedAnchorSaturation }
+        : {}),
+      ...(grayMannequinPoses.length > 0 ? { grayMannequinPoses } : {}),
       ...(pwaToken ? { pwaToken } : {}),
     });
   } catch (error) {

@@ -169,6 +169,7 @@ export default async function pipelineGenerateSheetHandler(req: ApiRequest, res:
       templateCols,
       templateRows,
       templatePoses,
+      recolorRetryPoses,
       secondaryPet,
       secondaryPalette,
       secondaryCharacterSheet,
@@ -200,6 +201,7 @@ export default async function pipelineGenerateSheetHandler(req: ApiRequest, res:
       templateCols?: number;
       templateRows?: number;
       templatePoses?: string[];
+      recolorRetryPoses?: string[];
       secondaryPet?: BackendPetInput;
       secondaryPalette?: Partial<PetPalette>;
       secondaryCharacterSheet?: string;
@@ -532,6 +534,7 @@ export default async function pipelineGenerateSheetHandler(req: ApiRequest, res:
         speciesProfile: safeSpeciesProfile,
         selectedAccessory: effectiveSelectedAccessory,
         hasAnchorSprite,
+        recolorRetryPoses: Array.isArray(recolorRetryPoses) ? recolorRetryPoses : undefined,
       });
     } else {
       // Safe Textual Fallback (for archetypes whose template files have not been uploaded yet,

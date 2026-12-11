@@ -46,6 +46,8 @@ export interface CroppedSheetApiResponse {
   neutralAnchorMimeType?: string;
   neutralAnchorWidth?: number;
   neutralAnchorHeight?: number;
+  anchorSaturation?: number;
+  grayMannequinPoses?: string[];
   pwaToken?: string | null;
   error?: string;
 }
@@ -82,6 +84,7 @@ export interface PetPipelineSheetCache {
   compressedPreviewAnchor?: CompressedAnchorImage;
   compressedAnchor?: CompressedAnchorImage;
   primaryColorStats?: SheetColorStats;
+  anchorSaturation?: number;
   croppedSprites: Partial<Record<SpriteSheetKind, GeneratedSpriteAsset[]>>;
   rawPreviews: Partial<Record<SpriteSheetKind, RawSpriteSheetPreview>>;
   primaryMetrics?: SpritePipelineMetrics;

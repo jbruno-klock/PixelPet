@@ -22,9 +22,14 @@ import {
   resolveClientTemplateArchetype,
 } from '../src/lib/templateLoader.js';
 import {
+  CRITICAL_FULL_SHEET_RECOLOR_RULE,
   buildDuoTumbleReskinPrompt,
   buildTemplateReskinPrompt,
 } from '../api/_lib/spritePrompts.js';
+import {
+  detectGrayMannequinCells,
+  measurePngDataUrlColorMetrics,
+} from '../api/_lib/templateColorCheck.js';
 import { DEFAULT_PALETTES, buildDefaultSpeciesProfile } from '../api/_lib/defaults.js';
 import { buildOrderZipBuffer } from '../api/_lib/handlers/pipelinePackage.js';
 import { buildWindowsEnginePs1 } from '../api/_lib/windowsEngine.js';
@@ -363,13 +368,125 @@ test('Block 5: Windows C# 5.0 engine supports 8-frame walk/run, tap1..4, all 4 p
   }
 });
 
-test('Vercel ESM isolation: api/_lib/poseTemplates.ts has zero /src imports and .js extensions on relative imports', () => {
-  const filePath = path.resolve(process.cwd(), 'api', '_lib', 'poseTemplates.ts');
-  const content = fs.readFileSync(filePath, 'utf8');
-  assert.equal(/from\s+['"][^'"]*\/src\//.test(content), false, 'Must not import from /src inside /api');
-  const relImports = [...content.matchAll(/from\s+['"](\.[^'"]+)['"]/g)].map((m) => m[1]);
-  assert.ok(relImports.length > 0);
-  for (const imp of relImports) {
-    assert.ok(imp.endsWith('.js'), `Relative import "${imp}" in api/_lib/poseTemplates.ts must end with .js`);
+test('Anti-mannequin guard: CRITICAL FULL-SHEET RECOLOR RULE in reskin prompts + targeted retry + post-crop PNG color detection', () => {
+  const catProfile = buildDefaultSpeciesProfile('gato', 'Gato');
+  const dorminhocoSpec = getPersonalityTemplateSheetSpec('quadruped_cat', 'dorminhoco')!;
+  const walkSpec = getArchetypeTemplateSheets('quadruped_cat', 'dorminhoco').find(
+    (s) => s.sheetKey === 'base_walk'
+  )!;
+
+  // 1. Exact CRITICAL FULL-SHEET RECOLOR RULE present on BOTH base sheets and personality sheets
+  const basePrompt = buildTemplateReskinPrompt({
+    pet: { name: 'Mostarda', animalType: 'gato', personality: 'dorminhoco', accessories: [] },
+    characterSheet: 'Gato laranja tigrado.',
+    palette: DEFAULT_PALETTES.gato,
+    templateSpec: walkSpec,
+    speciesProfile: catProfile,
+    hasAnchorSprite: true,
+  });
+  const persPrompt = buildTemplateReskinPrompt({
+    pet: { name: 'Mostarda', animalType: 'gato', personality: 'dorminhoco', accessories: [] },
+    characterSheet: 'Gato laranja tigrado.',
+    palette: DEFAULT_PALETTES.gato,
+    templateSpec: dorminhocoSpec,
+    speciesProfile: catProfile,
+    hasAnchorSprite: true,
+  });
+  assert.ok(basePrompt.includes(CRITICAL_FULL_SHEET_RECOLOR_RULE));
+  assert.ok(persPrompt.includes(CRITICAL_FULL_SHEET_RECOLOR_RULE));
+  assert.ok(
+    persPrompt.includes(
+      'CRITICAL FULL-SHEET RECOLOR RULE: You MUST replace the light-gray mannequin fur in EVERY SINGLE CELL of the grid (especially top-left cell #1 as well as all other cells). ZERO cells may remain light-gray like IMAGE 1. Double-check that every single pose in the sheet has the exact same coat colors, spots/stripes, and markings as IMAGE 2 / IMAGE 3.'
+    )
+  );
+
+  // 2. Targeted retry prompt reinforces the exact suspect pose ('yawn') against idle1 anchor
+  const retryPrompt = buildTemplateReskinPrompt({
+    pet: { name: 'Mostarda', animalType: 'gato', personality: 'dorminhoco', accessories: [] },
+    characterSheet: 'Gato laranja tigrado.',
+    palette: DEFAULT_PALETTES.gato,
+    templateSpec: dorminhocoSpec,
+    speciesProfile: catProfile,
+    hasAnchorSprite: true,
+    recolorRetryPoses: ['yawn'],
+  });
+  assert.ok(retryPrompt.includes('MANDATORY RECOLOR CORRECTION FOR POSE(S) [yawn]'));
+  assert.ok(retryPrompt.includes('idle1 anchor sprite (IMAGE 3)'));
+
+  // 3. Real PNG pixel measurement + detection on exact reported "dorminhoco" case (yawn gray, 3 siblings orange)
+  const orangePng = makeValidPngDataUrl(228, 138, 56); // Orange tabby fur (high saturation > 0.18)
+  const lightGrayMannequinPng = makeValidPngDataUrl(196, 196, 198); // Light-gray mannequin (sat ~0.01, brightness ~0.78)
+  const darkShadowPng = makeValidPngDataUrl(38, 38, 40); // Dark black/charcoal silhouette (brightness ~0.16)
+
+  const idleOrangeMetrics = measurePngDataUrlColorMetrics(orangePng)!;
+  const yawnGrayMetrics = measurePngDataUrlColorMetrics(lightGrayMannequinPng)!;
+  const darkMetrics = measurePngDataUrlColorMetrics(darkShadowPng)!;
+
+  assert.ok(idleOrangeMetrics.meanSaturation > 0.18, 'Orange pet anchor must exceed 0.18 saturation');
+  assert.ok(yawnGrayMetrics.meanSaturation < 0.08, 'Light-gray mannequin must be below 0.08 saturation');
+  assert.ok(
+    yawnGrayMetrics.meanBrightness >= 0.42 && yawnGrayMetrics.meanBrightness <= 0.92,
+    'Light-gray mannequin brightness must fall in mannequin range'
+  );
+
+  // Case A: Colored orange pet + 1 gray mannequin cell ('yawn') + 3 colored siblings -> flags ['yawn']
+  const detected = detectGrayMannequinCells({
+    anchorSaturation: idleOrangeMetrics.meanSaturation,
+    cells: [
+      { name: 'yawn', ...yawnGrayMetrics },
+      { name: 'loaf', ...idleOrangeMetrics },
+      { name: 'drowsy_sit', ...idleOrangeMetrics },
+      { name: 'deep_sleep', ...idleOrangeMetrics },
+    ],
+  });
+  assert.equal(detected.anchorIsColored, true);
+  assert.deepEqual(detected.suspectPoses, ['yawn']);
+  assert.equal(detected.coloredSiblingCount, 3);
+
+  // Case B: All 4 cells colored properly -> zero retry
+  const cleanSheet = detectGrayMannequinCells({
+    anchorSaturation: idleOrangeMetrics.meanSaturation,
+    cells: [
+      { name: 'yawn', ...idleOrangeMetrics },
+      { name: 'loaf', ...idleOrangeMetrics },
+      { name: 'drowsy_sit', ...idleOrangeMetrics },
+      { name: 'deep_sleep', ...idleOrangeMetrics },
+    ],
+  });
+  assert.deepEqual(cleanSheet.suspectPoses, []);
+
+  // Case C: Naturally gray/white pet (idle1 saturation <= 0.18) -> NEVER triggers false retry
+  const naturallyGrayPet = detectGrayMannequinCells({
+    anchorSaturation: yawnGrayMetrics.meanSaturation,
+    cells: [
+      { name: 'yawn', ...yawnGrayMetrics },
+      { name: 'loaf', ...idleOrangeMetrics },
+    ],
+  });
+  assert.equal(naturallyGrayPet.anchorIsColored, false);
+  assert.deepEqual(naturallyGrayPet.suspectPoses, []);
+
+  // Case D: Dark silhouette cell (not light-gray mannequin) -> NOT flagged as mannequin
+  const darkCellCheck = detectGrayMannequinCells({
+    anchorSaturation: idleOrangeMetrics.meanSaturation,
+    cells: [
+      { name: 'yawn', ...darkMetrics },
+      { name: 'loaf', ...idleOrangeMetrics },
+      { name: 'drowsy_sit', ...idleOrangeMetrics },
+      { name: 'deep_sleep', ...idleOrangeMetrics },
+    ],
+  });
+  assert.deepEqual(darkCellCheck.suspectPoses, []);
+});
+
+test('Vercel ESM isolation: api/_lib/poseTemplates.ts and templateColorCheck.ts have zero /src imports and .js extensions on relative imports', () => {
+  for (const fname of ['poseTemplates.ts', 'templateColorCheck.ts']) {
+    const filePath = path.resolve(process.cwd(), 'api', '_lib', fname);
+    const content = fs.readFileSync(filePath, 'utf8');
+    assert.equal(/from\s+['"][^'"]*\/src\//.test(content), false, `Must not import from /src inside api/_lib/${fname}`);
+    const relImports = [...content.matchAll(/from\s+['"](\.[^'"]+)['"]/g)].map((m) => m[1]);
+    for (const imp of relImports) {
+      assert.ok(imp.endsWith('.js'), `Relative import "${imp}" in api/_lib/${fname} must end with .js`);
+    }
   }
 });

@@ -612,11 +612,16 @@ function PixelPetApp() {
         templateCols?: number;
         templateRows?: number;
         templatePoses?: string[];
+        recolorRetryPoses?: string[];
+        forceRegenerate?: boolean;
+        skipCacheWrite?: boolean;
         sheetCache: PetPipelineSheetCache;
       }): Promise<GeneratedRawSheetAsset> => {
-        const cached = params.sheetCache.rawSheets[params.sheet];
-        if (cached?.rawSheetBase64) {
-          return cached;
+        if (!params.forceRegenerate) {
+          const cached = params.sheetCache.rawSheets[params.sheet];
+          if (cached?.rawSheetBase64) {
+            return cached;
+          }
         }
 
         const response = await fetchPipelineJsonWithAutoRetry<GenerateSheetApiResponse>({
@@ -663,6 +668,9 @@ function PixelPetApp() {
                   templateCols: params.templateCols,
                   templateRows: params.templateRows,
                   templatePoses: params.templatePoses,
+                  ...(params.recolorRetryPoses && params.recolorRetryPoses.length > 0
+                    ? { recolorRetryPoses: params.recolorRetryPoses }
+                    : {}),
                 }
               : {}),
           },
@@ -690,7 +698,9 @@ function PixelPetApp() {
           rawSheetBase64: response.rawSheetBase64,
           rawSheetMimeType: response.rawSheetMimeType || 'image/png',
         };
-        params.sheetCache.rawSheets[params.sheet] = asset;
+        if (!params.skipCacheWrite) {
+          params.sheetCache.rawSheets[params.sheet] = asset;
+        }
         return asset;
       };
 
@@ -709,12 +719,22 @@ function PixelPetApp() {
         templateCols?: number;
         templateRows?: number;
         templatePoses?: string[];
+        anchorSaturation?: number;
+        forceRecrop?: boolean;
+        skipCacheWrite?: boolean;
+        onColorValidation?: (info: {
+          anchorSaturation?: number;
+          grayMannequinPoses: string[];
+          rawPreview?: RawSpriteSheetPreview;
+        }) => void;
         isFinalSheet?: boolean;
         sheetCache: PetPipelineSheetCache;
       }): Promise<GeneratedSpriteAsset[]> => {
-        const cachedSprites = params.sheetCache.croppedSprites[params.sheet];
-        if (cachedSprites && cachedSprites.length > 0) {
-          return cachedSprites;
+        if (!params.forceRecrop) {
+          const cachedSprites = params.sheetCache.croppedSprites[params.sheet];
+          if (cachedSprites && cachedSprites.length > 0) {
+            return cachedSprites;
+          }
         }
 
         const isAnchorOrigin = params.sheet === 'primary' || params.sheet === 'base_core_a';
@@ -742,6 +762,9 @@ function PixelPetApp() {
                   templatePoses: params.templatePoses,
                 }
               : {}),
+            ...(typeof params.anchorSaturation === 'number'
+              ? { anchorSaturation: params.anchorSaturation }
+              : {}),
           },
           fallbackError: `Falha ao recortar ${sheetNumberLabel(params.sheet)} de ${params.petLabel}.`,
           maxAutoRetries: PIPELINE_AUTO_RETRY_MAX,
@@ -764,29 +787,42 @@ function PixelPetApp() {
           patchLocal({ pwaToken: cropRes.pwaToken });
         }
 
-        params.sheetCache.croppedSprites[params.sheet] = cropRes.sprites;
-        if (isAnchorOrigin) {
-          if (cropRes.metrics) {
-            params.sheetCache.primaryMetrics = cropRes.metrics;
-          }
-          if (cropRes.colorStats) {
-            params.sheetCache.primaryColorStats = cropRes.colorStats;
-          }
-          if (cropRes.neutralAnchorBase64) {
-            const neutralMime = cropRes.neutralAnchorMimeType || 'image/jpeg';
-            params.sheetCache.compressedAnchor = {
-              base64: cropRes.neutralAnchorBase64,
-              mimeType: neutralMime,
-              dataUrl: `data:${neutralMime};base64,${cropRes.neutralAnchorBase64}`,
-              width: cropRes.neutralAnchorWidth || ANCHOR_MAX_WIDTH,
-              height: cropRes.neutralAnchorHeight || 0,
-            };
-          }
-        }
         const preview = buildPreviewFromCrop(params.sheet, params.rawAsset.model, cropRes);
-        if (preview) {
-          params.sheetCache.rawPreviews[params.sheet] = preview;
+        if (!params.skipCacheWrite) {
+          params.sheetCache.croppedSprites[params.sheet] = cropRes.sprites;
+          if (isAnchorOrigin) {
+            if (cropRes.metrics) {
+              params.sheetCache.primaryMetrics = cropRes.metrics;
+            }
+            if (cropRes.colorStats) {
+              params.sheetCache.primaryColorStats = cropRes.colorStats;
+            }
+            if (typeof cropRes.anchorSaturation === 'number') {
+              params.sheetCache.anchorSaturation = cropRes.anchorSaturation;
+            }
+            if (cropRes.neutralAnchorBase64) {
+              const neutralMime = cropRes.neutralAnchorMimeType || 'image/jpeg';
+              params.sheetCache.compressedAnchor = {
+                base64: cropRes.neutralAnchorBase64,
+                mimeType: neutralMime,
+                dataUrl: `data:${neutralMime};base64,${cropRes.neutralAnchorBase64}`,
+                width: cropRes.neutralAnchorWidth || ANCHOR_MAX_WIDTH,
+                height: cropRes.neutralAnchorHeight || 0,
+              };
+            }
+          }
+          if (preview) {
+            params.sheetCache.rawPreviews[params.sheet] = preview;
+          }
         }
+
+        params.onColorValidation?.({
+          anchorSaturation: cropRes.anchorSaturation,
+          grayMannequinPoses: Array.isArray(cropRes.grayMannequinPoses)
+            ? cropRes.grayMannequinPoses
+            : [],
+          rawPreview: preview || undefined,
+        });
 
         return cropRes.sprites;
       };
@@ -964,7 +1000,8 @@ function PixelPetApp() {
               pipelineStatusMessage: `Recortando ${spec.labelPt} de ${petLabel}...`,
             });
 
-            const croppedSprites = await cropSingleSheet({
+            let detectedGrayPoses: string[] = [];
+            let croppedSprites = await cropSingleSheet({
               sheet: spec.sheet,
               petIndex: params.petIndex,
               pet: params.pet,
@@ -975,14 +1012,102 @@ function PixelPetApp() {
               referenceColorStats: isFirstTemplateSheet
                 ? undefined
                 : params.sheetCache.primaryColorStats,
+              anchorSaturation: isFirstTemplateSheet
+                ? undefined
+                : params.sheetCache.anchorSaturation,
               templateArchetype,
               templateCols: spec.cols,
               templateRows: spec.rows,
               templatePoses: spec.poses,
               isFinalSheet: params.isLastPetInOrder && isLastTemplateSheet && !isDuoOrder,
+              onColorValidation: ({ grayMannequinPoses }) => {
+                detectedGrayPoses = grayMannequinPoses;
+              },
               sheetCache: params.sheetCache,
             });
             syncCroppedProgress();
+
+            // Trava anti-manequim: se o pet for colorido (idle1 > 0.18) e alguma célula ficou cinza lisa
+            // enquanto as irmãs vieram coloridas, dispara no máximo 1 retry seguro apenas para essa folha.
+            if (detectedGrayPoses.length > 0) {
+              try {
+                patchLocal({
+                  status: 'cleaning',
+                  pipelineStatusMessage: `Ajustando cor da pose ${detectedGrayPoses.join(', ')} em ${spec.labelPt} de ${petLabel} (retry 1/1)...`,
+                });
+                const retryRaw = await generateSingleSheet({
+                  sheet: spec.sheet,
+                  pet: params.pet,
+                  petLabel,
+                  petPhotos: params.petPhotos,
+                  characterSheet: params.characterSheet,
+                  palette: params.palette,
+                  visualTraits: params.visualTraits,
+                  speciesProfile: params.speciesProfile,
+                  anchorBase64: isFirstTemplateSheet ? undefined : cleanAnchorBase64,
+                  anchorMimeType: isFirstTemplateSheet ? undefined : cleanAnchorMime,
+                  previewAnchorBase64: isFirstTemplateSheet ? previewAnchorRef?.base64 : undefined,
+                  previewAnchorMimeType: isFirstTemplateSheet ? previewAnchorRef?.mimeType : undefined,
+                  templateBase64: asset.base64,
+                  templateMimeType: asset.mimeType,
+                  templateArchetype,
+                  templateCols: spec.cols,
+                  templateRows: spec.rows,
+                  templatePoses: spec.poses,
+                  recolorRetryPoses: detectedGrayPoses,
+                  forceRegenerate: true,
+                  skipCacheWrite: true,
+                  sheetCache: params.sheetCache,
+                });
+
+                let retryGrayPoses: string[] = [];
+                let retryAnchorSat: number | undefined;
+                let retryPreview: RawSpriteSheetPreview | undefined;
+                const retrySprites = await cropSingleSheet({
+                  sheet: spec.sheet,
+                  petIndex: params.petIndex,
+                  pet: params.pet,
+                  petLabel,
+                  palette: params.palette,
+                  speciesProfile: params.speciesProfile,
+                  rawAsset: retryRaw,
+                  referenceColorStats: isFirstTemplateSheet
+                    ? undefined
+                    : params.sheetCache.primaryColorStats,
+                  anchorSaturation: isFirstTemplateSheet
+                    ? undefined
+                    : params.sheetCache.anchorSaturation,
+                  templateArchetype,
+                  templateCols: spec.cols,
+                  templateRows: spec.rows,
+                  templatePoses: spec.poses,
+                  isFinalSheet: params.isLastPetInOrder && isLastTemplateSheet && !isDuoOrder,
+                  forceRecrop: true,
+                  skipCacheWrite: true,
+                  onColorValidation: ({ anchorSaturation, grayMannequinPoses, rawPreview }) => {
+                    retryGrayPoses = grayMannequinPoses;
+                    retryAnchorSat = anchorSaturation;
+                    retryPreview = rawPreview;
+                  },
+                  sheetCache: params.sheetCache,
+                });
+
+                if (retrySprites.length > 0 && retryGrayPoses.length < detectedGrayPoses.length) {
+                  params.sheetCache.rawSheets[spec.sheet] = retryRaw;
+                  params.sheetCache.croppedSprites[spec.sheet] = retrySprites;
+                  if (retryPreview) {
+                    params.sheetCache.rawPreviews[spec.sheet] = retryPreview;
+                  }
+                  if (isFirstTemplateSheet && typeof retryAnchorSat === 'number') {
+                    params.sheetCache.anchorSaturation = retryAnchorSat;
+                  }
+                  croppedSprites = retrySprites;
+                  syncCroppedProgress();
+                }
+              } catch {
+                // Fallback seguro: mantém o resultado original da folha se o retry falhar
+              }
+            }
 
             if (isFirstTemplateSheet) {
               const idleSprite =

@@ -1293,6 +1293,9 @@ export function buildTertiarySheetPrompt(params: {
   return buildAnchoredSheetPrompt(params);
 }
 
+export const CRITICAL_FULL_SHEET_RECOLOR_RULE =
+  'CRITICAL FULL-SHEET RECOLOR RULE: You MUST replace the light-gray mannequin fur in EVERY SINGLE CELL of the grid (especially top-left cell #1 as well as all other cells). ZERO cells may remain light-gray like IMAGE 1. Double-check that every single pose in the sheet has the exact same coat colors, spots/stripes, and markings as IMAGE 2 / IMAGE 3.';
+
 /**
  * Block 3: Faithful Template-Driven Reskin Prompt.
  * IMAGE 1 = Pose & Grid Master Template (PNG or JPEG)
@@ -1308,6 +1311,7 @@ export function buildTemplateReskinPrompt(params: {
   speciesProfile?: SpeciesProfile;
   selectedAccessory?: string;
   hasAnchorSprite?: boolean;
+  recolorRetryPoses?: string[];
 }): string {
   const {
     pet,
@@ -1317,6 +1321,7 @@ export function buildTemplateReskinPrompt(params: {
     visualTraits,
     selectedAccessory,
     hasAnchorSprite = false,
+    recolorRetryPoses,
   } = params;
   const profile =
     params.speciesProfile ||
@@ -1352,6 +1357,17 @@ export function buildTemplateReskinPrompt(params: {
     ? `\n- WINGED SPECIES RULE: ${WINGED_SPECIES_MANDATORY_RULE}`
     : '';
 
+  const cleanRetryPoses = Array.isArray(recolorRetryPoses)
+    ? recolorRetryPoses
+        .map((p) => String(p || '').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 32))
+        .filter(Boolean)
+        .slice(0, 8)
+    : [];
+  const retryRecolorWarning =
+    cleanRetryPoses.length > 0
+      ? `\n7. MANDATORY RECOLOR CORRECTION FOR POSE(S) [${cleanRetryPoses.join(', ')}]: On the previous attempt, the cell(s) "${cleanRetryPoses.join(', ')}" mistakenly kept the light-gray mannequin fur from IMAGE 1. You MUST fully recolor "${cleanRetryPoses.join(', ')}" (and EVERY other cell in the grid) with the EXACT same fur/coat colors, markings, and shading as the idle1 anchor sprite (IMAGE 3) and customer photo (IMAGE 2).`
+      : '';
+
   const cellOrderList = templateSpec.poses
     .map((pose, idx) => {
       const r = Math.floor(idx / templateSpec.cols) + 1;
@@ -1364,12 +1380,14 @@ export function buildTemplateReskinPrompt(params: {
 IMAGE 1 is the MASTER POSE & GRID TEMPLATE (${templateSpec.cols} columns x ${templateSpec.rows} rows = ${templateSpec.poses.length} cells).
 IMAGE 2 is the CUSTOMER'S REAL PET PHOTO.${anchorImageLine}
 
+${CRITICAL_FULL_SHEET_RECOLOR_RULE}
+
 RULES:
 1. Preserve 100% of the exact grid layout, cell spacing, margins, facing direction, body orientation, spine curve, head angle, leg/paw/wing/tail positions, and frame-to-frame animation rhythm of IMAGE 1. Do NOT invent new poses, do NOT flip directions, do NOT move sprites out of their cells.
 2. Replace the generic template character with the EXACT real pet from IMAGE 2 (exact breed, fur/coat/feather/scale colors, spots, stripes, ear shape, face, eye color, tail markings) — completely ignoring the sitting/lying posture of IMAGE 2.${anchorRuleLine}
 4. Render in crisp 16-bit HD pixel art (SNES/GBA style, clean 1px dark closed outline, 3-to-4 tone cel shading) on a 100% flat solid uniform ${CHROMA_BG_HEX} pure magenta chroma background.
 5. NO grid lines, NO boxes, NO borders, NO frames, NO drop shadows, NO ground lines, NO text or labels.
-6. ACCESSORY LOCK (ALL ${templateSpec.poses.length} CELLS): ${accessoryDirective}${wingedRuleLine}
+6. ACCESSORY LOCK (ALL ${templateSpec.poses.length} CELLS): ${accessoryDirective}${retryRecolorWarning}${wingedRuleLine}
 
 PET IDENTITY & PALETTE REFERENCE:
 - Name: ${pet.name} | Species: ${profile.speciesLabel}
