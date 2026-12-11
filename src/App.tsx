@@ -2774,11 +2774,13 @@ function PixelPetApp() {
         </div>
       </footer>
 
-      {/* Synced Live Interactive Floating Pet */}
-      <LiveDesktopPet
-        selectedPetId={selectedDemoPetId}
-        onSelectPet={setSelectedDemoPetId}
-      />
+      {/* Synced Live Interactive Floating Pet (hidden on Orders view so it never covers status/error/download UI) */}
+      {view !== 'orders' && (
+        <LiveDesktopPet
+          selectedPetId={selectedDemoPetId}
+          onSelectPet={setSelectedDemoPetId}
+        />
+      )}
     </div>
   );
 }

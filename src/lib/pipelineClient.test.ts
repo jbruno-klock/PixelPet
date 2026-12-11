@@ -12,6 +12,7 @@ import {
   compressPhotosForAnalysis,
   computeConstrainedDimensions,
   fetchPipelineJsonWithAutoRetry,
+  formatFriendlyPipelineError,
   isRetryableSheetStatus,
   prioritizeNextCleanAnchorSheet,
   resolveOrderPetsForPipeline,
@@ -370,5 +371,26 @@ test('Safe anchor lock never propagates unpainted idle1, prioritizes base_tap/ba
     {},
     'When cleanAnchor is null, never inject a poisoned anchor into unrelated sheets'
   );
+});
+
+test('formatFriendlyPipelineError turns raw HTTP 429 / JSON / Gemini errors into friendly Portuguese copy', () => {
+  const raw429 =
+    'Etapa "Gerando folha 6 de 8 (base_run_a)": [Geração da folha base_run_a] HTTP 429: (modelos tentados: gemini-2.5-flash-image). Detalhes: [{"error":{"code":429,"message":"Your project is temporarily rate-limited to prevent exceeding its monthly spending cap.","status":"RESOURCE_EXHAUSTED"}}]';
+  const friendly429 = formatFriendlyPipelineError(raw429);
+  assert.ok(friendly429.includes('alta demanda'));
+  assert.ok(friendly429.includes('Tentar novamente'));
+  assert.equal(friendly429.includes('RESOURCE_EXHAUSTED'), false);
+  assert.equal(friendly429.includes('gemini-2.5-flash-image'), false);
+  assert.equal(friendly429.includes('spending cap'), false);
+
+  const friendlyTimeout = formatFriendlyPipelineError('AbortError: timeout exceeded on sheet');
+  assert.ok(friendlyTimeout.includes('demorou'));
+
+  const friendlyNet = formatFriendlyPipelineError('TypeError: Failed to fetch');
+  assert.ok(friendlyNet.includes('conexão'));
+
+  const friendlyRawJson = formatFriendlyPipelineError('HTTP 500 {"error":{"status":"INTERNAL"}}');
+  assert.equal(friendlyRawJson.includes('INTERNAL'), false);
+  assert.ok(friendlyRawJson.includes('Tentar novamente'));
 });
 

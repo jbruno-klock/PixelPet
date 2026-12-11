@@ -21,6 +21,7 @@ import {
   triggerDuoActivity,
   triggerPetCustomAction,
   triggerPetFlyLoop,
+  triggerPetQuickAction,
   type PwaPetData,
 } from '../src/pwa/PetPwaEngine.js';
 import { extractPwaTokenFromLocation } from '../src/pwa/usePwaInstall.js';
@@ -474,6 +475,92 @@ test('PetPwaEngine supports aquatic zero-gravity bubbles, crawler speedMultiplie
   stepPetPwaSimulation(catSim, 0.05, () => 0.7);
   assert.equal(cat.state, 'idle');
   assert.equal(cat.needBreather, false);
+
+  // Full 8-frame walk1..walk8 & run1..run8 stride progression + graceful jump arc (never flips to fall at apex, even with active toys)
+  const fullCatSim = createPetPwaSimulation({
+    pets: [
+      {
+        id: 'pet1',
+        name: 'Mostarda',
+        personality: 'carinhoso',
+        speciesProfile: buildDefaultSpeciesProfile('gato', 'Gato'),
+        customActions: [],
+        sprites: {
+          idle1: '/idle1.png',
+          jump: '/jump.png',
+          fall1: '/fall1.png',
+          fall2: '/fall2.png',
+          walk1: '/walk1.png',
+          walk2: '/walk2.png',
+          walk3: '/walk3.png',
+          walk4: '/walk4.png',
+          walk5: '/walk5.png',
+          walk6: '/walk6.png',
+          walk7: '/walk7.png',
+          walk8: '/walk8.png',
+          run1: '/run1.png',
+          run2: '/run2.png',
+          run3: '/run3.png',
+          run4: '/run4.png',
+          run5: '/run5.png',
+          run6: '/run6.png',
+          run7: '/run7.png',
+          run8: '/run8.png',
+        },
+      },
+    ],
+    planType: '1_pet',
+    selectedAddons: ['ball', 'butterfly'],
+    width: 420,
+    height: 800,
+  });
+  const fullCat = fullCatSim.pets[0];
+  assert.equal(fullCat.walkFrames.length, 8);
+  assert.equal(fullCat.runFrames.length, 8);
+
+  fullCat.state = 'walk';
+  fullCat.vx = 90;
+  fullCat.stateDuration = 10;
+  const seenWalk = new Set<string>();
+  for (let i = 0; i < 40; i++) {
+    stepPetPwaSimulation(fullCatSim, 0.05, () => 0.5);
+    if (fullCat.state === 'walk') seenWalk.add(selectPetSpritePoseKey(fullCat));
+  }
+  assert.ok(seenWalk.has('walk5') && seenWalk.has('walk8'), `Expected 8-frame walk cycle to reach walk5..walk8, got ${Array.from(seenWalk).join(',')}`);
+
+  fullCat.state = 'run';
+  fullCat.vx = 150;
+  fullCat.stateDuration = 10;
+  const seenRun = new Set<string>();
+  for (let i = 0; i < 35; i++) {
+    stepPetPwaSimulation(fullCatSim, 0.05, () => 0.5);
+    if (fullCat.state === 'run') seenRun.add(selectPetSpritePoseKey(fullCat));
+  }
+  assert.ok(seenRun.has('run4') && seenRun.has('run8'), `Expected 8-frame run cycle to reach run4..run8, got ${Array.from(seenRun).join(',')}`);
+
+  // Jump with active ball toy must NOT be cancelled mid-air and must stay 'jump' (not panic 'fall') through descent
+  togglePwaToy(fullCatSim, 'ball');
+  assert.equal(fullCatSim.ball.active, true);
+  fullCat.y = fullCatSim.groundY;
+  fullCat.state = 'idle';
+  triggerPetQuickAction(fullCatSim, 0, 'jump');
+  assert.equal(fullCat.state, 'jump');
+  let reachedAirborne = false;
+  let sawDescendingJumpPose = false;
+  let sawFallDuringJump = false;
+  for (let i = 0; i < 40; i++) {
+    stepPetPwaSimulation(fullCatSim, 0.04, () => 0.5);
+    if (fullCat.y < fullCatSim.groundY - 20) reachedAirborne = true;
+    if (fullCat.state === 'fall') sawFallDuringJump = true;
+    if (fullCat.state === 'jump' && fullCat.vy > 40) {
+      assert.equal(selectPetSpritePoseKey(fullCat), 'jump');
+      sawDescendingJumpPose = true;
+    }
+    if (reachedAirborne && fullCat.y >= fullCatSim.groundY) break;
+  }
+  assert.equal(reachedAirborne, true, 'Jump must lift off the ground even when a toy is active');
+  assert.equal(sawDescendingJumpPose, true, 'Jump descent must hold jump sprite');
+  assert.equal(sawFallDuringJump, false, 'Normal jump must never flip into panic fall1/fall2');
 });
 
 test('extractPwaTokenFromLocation matches /pwa/:token and ignores store routes', () => {

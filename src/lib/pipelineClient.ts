@@ -777,3 +777,69 @@ export function resolveTemplateSheetAnchorForChaining(params: {
   };
 }
 
+/**
+ * Translates raw pipeline / Gemini / HTTP errors into a calm, friendly Portuguese message
+ * suitable for both desktop and mobile customers (never exposing raw JSON, HTTP codes, or model names).
+ */
+export function formatFriendlyPipelineError(rawError?: string | null): string {
+  const text = String(rawError || '').trim();
+  if (!text) {
+    return 'Ocorreu uma instabilidade temporária ao gerar seu pet. Clique em "Tentar novamente" para continuar de onde parou, sem perder o progresso.';
+  }
+
+  const lower = text.toLowerCase();
+
+  if (
+    lower.includes('429') ||
+    lower.includes('resource_exhausted') ||
+    lower.includes('spending cap') ||
+    lower.includes('rate-limited') ||
+    lower.includes('rate limit') ||
+    lower.includes('sobrecarga') ||
+    lower.includes('503') ||
+    lower.includes('504') ||
+    lower.includes('overloaded') ||
+    lower.includes('quota')
+  ) {
+    return 'Nossa fábrica de sprites está com alta demanda neste momento. Aguarde alguns instantes e clique em "Tentar novamente". As etapas já concluídas continuam salvas.';
+  }
+
+  if (
+    lower.includes('timeout') ||
+    lower.includes('tempo limite') ||
+    lower.includes('demorou') ||
+    lower.includes('aborterror') ||
+    lower.includes('aborted')
+  ) {
+    return 'Esta etapa demorou um pouco mais que o normal para responder. Clique em "Tentar novamente" para retomar de onde parou.';
+  }
+
+  if (
+    lower.includes('failed to fetch') ||
+    lower.includes('networkerror') ||
+    lower.includes('err_network') ||
+    lower.includes('offline') ||
+    lower.includes('conexão')
+  ) {
+    return 'A conexão oscilou durante a produção. Confira sua internet e clique em "Tentar novamente" para continuar de onde parou.';
+  }
+
+  if (
+    lower.includes('pagamento') ||
+    lower.includes('não aprovado') ||
+    lower.includes('pendente')
+  ) {
+    return 'Ainda estamos aguardando a confirmação do pagamento para liberar a produção do seu pet.';
+  }
+
+  // Never leak raw JSON payloads, HTTP codes, stack traces, or internal model identifiers
+  if (
+    /\{\s*"error"|\bhttp\s*\d{3}\b|gemini-|base_[a-z_]+|status["']?\s*:|stack/i.test(text)
+  ) {
+    return 'Ocorreu uma instabilidade temporária na fábrica de sprites. Clique em "Tentar novamente" para continuar de onde parou, sem perder as etapas já concluídas.';
+  }
+
+  return text;
+}
+
+

@@ -26,6 +26,7 @@ import { QrCodeImage } from './QrCodeImage';
 import { PwaInstallGuideModal } from '../pwa/PwaInstallGuideModal';
 import { DEFAULT_PALETTES, SECONDARY_DUO_PALETTE } from '../lib/defaults';
 import { extractApiErrorMessage } from '../lib/httpResponse';
+import { formatFriendlyPipelineError } from '../lib/pipelineClient';
 import { formatBRL } from '../lib/pricing';
 import { getSupabaseSessionAccessToken } from '../lib/supabaseAdminService';
 import type { SpritePoseName } from '../lib/pixelRenderer';
@@ -958,14 +959,14 @@ export function OrdersTracker({
                       {activeOrder.status === 'error' && (
                         <div
                           role="alert"
-                          className="p-4 rounded-xl bg-red-50 border border-red-200 flex flex-wrap items-center justify-between gap-3"
+                          className="p-4 rounded-xl bg-red-50 border border-red-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
                         >
                           <div className="min-w-0 flex-1">
                             <p className="text-sm font-semibold text-red-900">
-                              A geração encontrou um erro na fábrica de sprites
+                              Ops! Tivemos uma pequena pausa na criação do seu pet
                             </p>
-                            <p className="text-xs text-red-800 mt-0.5 break-words">
-                              {activeOrder.errorMessage || 'Tente novamente para continuar de onde parou.'}
+                            <p className="text-xs text-red-800 mt-1 leading-relaxed">
+                              {formatFriendlyPipelineError(activeOrder.errorMessage)}
                             </p>
                           </div>
                           {onRetryOrder && (
@@ -973,7 +974,7 @@ export function OrdersTracker({
                               type="button"
                               disabled={isGeneratingActive}
                               onClick={() => void onRetryOrder(activeOrder)}
-                              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-red-700 hover:bg-red-800 rounded-lg disabled:opacity-60 shrink-0 cursor-pointer"
+                              className="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 px-4 py-2.5 sm:py-2 text-xs font-semibold text-white bg-red-700 hover:bg-red-800 rounded-lg disabled:opacity-60 shrink-0 cursor-pointer"
                             >
                               <RefreshCw className="w-3.5 h-3.5" />
                               Tentar novamente
@@ -985,20 +986,20 @@ export function OrdersTracker({
                       {isInterruptedStall && onRetryOrder && (
                         <div
                           role="status"
-                          className="p-4 rounded-xl bg-amber-50 border border-amber-200 flex flex-wrap items-center justify-between gap-3"
+                          className="p-4 rounded-xl bg-amber-50 border border-amber-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
                         >
                           <div className="min-w-0 flex-1">
                             <p className="text-sm font-semibold text-amber-900">
                               Geração pausada ou interrompida
                             </p>
-                            <p className="text-xs text-amber-800 mt-0.5">
+                            <p className="text-xs text-amber-800 mt-1 leading-relaxed">
                               Clique abaixo para retomar a geração sem perder as etapas já concluídas.
                             </p>
                           </div>
                           <button
                             type="button"
                             onClick={() => void onRetryOrder(activeOrder)}
-                            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-[#E06D4D] hover:bg-[#CC5B3C] rounded-lg shrink-0 cursor-pointer"
+                            className="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 px-4 py-2.5 sm:py-2 text-xs font-semibold text-white bg-[#E06D4D] hover:bg-[#CC5B3C] rounded-lg shrink-0 cursor-pointer"
                           >
                             <RefreshCw className="w-3.5 h-3.5" />
                             Tentar novamente
@@ -1011,7 +1012,7 @@ export function OrdersTracker({
                         <div className="flex items-center justify-between gap-3 text-xs text-[#63564D] mb-2">
                           <span>
                             {activeOrder.status === 'error'
-                              ? 'Geração interrompida — clique em "Tentar novamente" para continuar.'
+                              ? 'Geração pausada. Clique em "Tentar novamente" para continuar de onde parou.'
                               : activeOrder.pipelineStatusMessage || 'Progresso da Fábrica Automática HD'}
                           </span>
                           <span className="font-mono tabular-nums font-semibold text-[#2A211C] shrink-0">

@@ -84,6 +84,12 @@ export interface PwaPetActor {
   activeHappyPose: 'happy1' | 'happy2' | 'happy3';
   activeIdlePose: 'idle1' | 'idle2';
   needBreather: boolean;
+  walkFrames: string[];
+  runFrames: string[];
+  strideAccum: number;
+  walkFrameIdx: number;
+  runFrameIdx: number;
+  jumpCooldown: number;
 }
 
 export interface PwaBallToy {
@@ -235,6 +241,45 @@ function clamp(v: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, v));
 }
 
+function detectOrderedFrames(
+  sprites: Record<string, string>,
+  prefix: 'walk' | 'run',
+  maxFrames = 8
+): string[] {
+  const found: string[] = [];
+  for (let i = 1; i <= maxFrames; i++) {
+    const key = `${prefix}${i}`;
+    if (sprites[key]) found.push(key);
+  }
+  return found;
+}
+
+function advanceGroundStride(pet: PwaPetActor, movedDx: number, isRun: boolean): void {
+  const dist = Math.abs(movedDx);
+  if (dist < 0.05) return;
+  const frames = isRun ? pet.runFrames : pet.walkFrames;
+  const frameCount = Math.max(1, frames.length);
+  const sizeScale = clamp(pet.sizePx / 128, 0.75, 1.35);
+  // Distance-synced stride matching Windows engine: 8-frame cycles step smoothly every ~13-16px
+  const baseThreshold = isRun
+    ? frameCount >= 6
+      ? 15
+      : 22
+    : frameCount >= 6
+      ? 13
+      : 20;
+  const threshold = baseThreshold * sizeScale;
+  pet.strideAccum += dist;
+  while (pet.strideAccum >= threshold) {
+    pet.strideAccum -= threshold;
+    if (isRun) {
+      pet.runFrameIdx = (pet.runFrameIdx + 1) % frameCount;
+    } else {
+      pet.walkFrameIdx = (pet.walkFrameIdx + 1) % frameCount;
+    }
+  }
+}
+
 function personalitySpeedFactor(personality: PersonalityId): number {
   if (personality === 'eletrico') return 1.14;
   if (personality === 'dorminhoco') return 0.78;
@@ -354,6 +399,12 @@ export function createPetPwaSimulation(params: {
           ? Math.max(safeTop + 120, groundY - 90)
           : groundY;
 
+    const petSprites = petData.sprites || {};
+    const detectedWalk = detectOrderedFrames(petSprites, 'walk', 8);
+    const detectedRun = detectOrderedFrames(petSprites, 'run', 8);
+    const walkFrames = detectedWalk.length > 0 ? detectedWalk : ['walk1'];
+    const runFrames = detectedRun.length > 0 ? detectedRun : walkFrames;
+
     return {
       id: petData.id,
       index: idx,
@@ -361,7 +412,7 @@ export function createPetPwaSimulation(params: {
       personality: petData.personality,
       speciesProfile: petData.speciesProfile,
       customActions: Array.isArray(petData.customActions) ? petData.customActions : [],
-      sprites: petData.sprites || {},
+      sprites: petSprites,
       x,
       y: startY,
       vx: 0,
@@ -392,6 +443,12 @@ export function createPetPwaSimulation(params: {
       activeHappyPose: 'happy1',
       activeIdlePose: 'idle1',
       needBreather: false,
+      walkFrames,
+      runFrames,
+      strideAccum: 0,
+      walkFrameIdx: 0,
+      runFrameIdx: 0,
+      jumpCooldown: 0,
     };
   });
 
@@ -703,10 +760,10 @@ export function triggerPetQuickAction(
     pet.vy = -125;
     pet.vx = pet.facing * 95;
     spawnParticle(sim, pet.x, pet.y - 26, '○', '#6EC6E6', 0, -55, 16);
-  } else {
+  } else if (pet.y >= sim.groundY - 6) {
     pet.state = 'jump';
     pet.stateTimer = 0;
-    pet.stateDuration = 0.9;
+    pet.stateDuration = 0.95;
     pet.vy = pet.speciesProfile.canJumpHigh ? -390 : -280;
     pet.vx = pet.facing * 85;
   }
@@ -1121,6 +1178,9 @@ function stepPetActor(
 
   pet.animTimer += dt;
   pet.stateTimer += dt;
+  if (pet.jumpCooldown > 0) {
+    pet.jumpCooldown = Math.max(0, pet.jumpCooldown - dt);
+  }
 
   // Grabbed by pointer -> position driven directly by movePetGrab
   if (pet.state === 'grab') {
@@ -1252,7 +1312,9 @@ function stepPetActor(
         pet.state = loco === 'aquatic' ? 'swim' : 'walk';
         pet.facing = dx >= 0 ? 1 : -1;
         pet.vx = pet.facing * 86 * speed;
+        const prevX = pet.x;
         pet.x = clamp(pet.x + pet.vx * dt, padX, sim.width - padX);
+        advanceGroundStride(pet, pet.x - prevX, false);
         if (loco !== 'aquatic') {
           pet.y = Math.min(sim.groundY, pet.y + 160 * dt);
         }
@@ -1273,7 +1335,9 @@ function stepPetActor(
     pet.facing = targetDir;
     pet.state = loco === 'flyer' ? 'fly_cruise' : loco === 'aquatic' ? 'swim' : 'run';
     pet.vx = targetDir * (isChaser ? 155 : 138) * speed;
+    const prevChaseX = pet.x;
     pet.x = clamp(pet.x + pet.vx * dt, padX, sim.width - padX);
+    advanceGroundStride(pet, pet.x - prevChaseX, true);
     if (pet.x <= padX + 4 || pet.x >= sim.width - padX - 4) {
       sim.duoActivity.chaserIndex = sim.duoActivity.chaserIndex === 0 ? 1 : 0;
     }
@@ -1290,8 +1354,14 @@ function stepPetActor(
     return;
   }
 
-  // 5. Active toy pursuit (Ball, Mouse, Butterfly) when not sleeping/happy/hiss
-  const busyEmotion = pet.state === 'happy' || pet.state === 'hiss' || pet.state === 'sleep' || pet.state === 'stretch';
+  // 5. Active toy pursuit (Ball, Mouse, Butterfly) when not sleeping/happy/hiss/airborne
+  const busyEmotion =
+    pet.state === 'happy' ||
+    pet.state === 'hiss' ||
+    pet.state === 'sleep' ||
+    pet.state === 'stretch' ||
+    pet.state === 'jump' ||
+    pet.state === 'fall';
   if (!busyEmotion) {
     const toyTarget =
       sim.butterfly.active
@@ -1338,7 +1408,9 @@ function stepPetActor(
         pet.state = loco === 'crawler' ? 'walk' : 'run';
         const chaseVx = (loco === 'crawler' ? 76 : 148) * speed;
         pet.vx = pet.facing * chaseVx;
+        const prevToyX = pet.x;
         pet.x = clamp(pet.x + pet.vx * dt, padX, sim.width - padX);
+        advanceGroundStride(pet, pet.x - prevToyX, pet.state === 'run');
         if (loco === 'hopper') {
           pet.hopPhase += dt * 9;
           pet.y = sim.groundY - Math.abs(Math.sin(pet.hopPhase)) * 22;
@@ -1350,11 +1422,17 @@ function stepPetActor(
           sim.ball.vx = pet.facing * (185 + rng() * 65);
           sim.ball.vy = -240 - rng() * 80;
           spawnParticle(sim, sim.ball.x, sim.ball.y - 12, '★', '#F2B84B', 0, -48, 16);
-        } else if (toyTarget.kind === 'butterfly' && pet.y >= sim.groundY - 2 && loco !== 'crawler') {
+        } else if (
+          toyTarget.kind === 'butterfly' &&
+          pet.y >= sim.groundY - 2 &&
+          pet.jumpCooldown <= 0 &&
+          loco !== 'crawler'
+        ) {
           pet.state = 'jump';
-          pet.vy = pet.speciesProfile.canJumpHigh ? -320 : -220;
+          pet.vy = pet.speciesProfile.canJumpHigh ? -360 : -250;
+          pet.vx = pet.facing * 45;
           pet.stateTimer = 0;
-          pet.stateDuration = 0.75;
+          pet.stateDuration = 0.85;
         }
       }
       return;
@@ -1384,7 +1462,9 @@ function stepPetActor(
       pet.facing = dx >= 0 ? 1 : -1;
       pet.state = loco === 'crawler' ? 'walk' : Math.abs(dx) > 120 ? 'run' : 'walk';
       pet.vx = pet.facing * (pet.state === 'run' ? 150 : 88) * speed;
+      const prevFollowX = pet.x;
       pet.x = clamp(pet.x + pet.vx * dt, padX, sim.width - padX);
+      advanceGroundStride(pet, pet.x - prevFollowX, pet.state === 'run');
       if (loco === 'hopper') {
         pet.hopPhase += dt * 8.5;
         pet.y = sim.groundY - Math.abs(Math.sin(pet.hopPhase)) * 20;
@@ -1539,20 +1619,28 @@ function stepPetActor(
     pet.vy += 860 * dt;
     pet.x = clamp(pet.x + pet.vx * dt, padX, sim.width - padX);
     pet.y += pet.vy * dt;
-    if (pet.vy > 0) pet.state = 'fall';
+    // Keep graceful 'jump' pose through the entire jump arc (never flip upside down into panic 'fall' at apex);
+    // 'fall' is reserved strictly for pets dropped from a user drag.
+    if (pet.state === 'jump') {
+      pet.tiltAngle = clamp((pet.vy / 420) * 0.12 * pet.facing, -0.14, 0.14);
+    } else {
+      pet.tiltAngle = Math.sin(pet.animTimer * 10) * 0.12;
+    }
     if (pet.y >= sim.groundY) {
       pet.y = sim.groundY;
       pet.vy = 0;
       pet.vx = 0;
       pet.tiltAngle = 0;
+      pet.jumpCooldown = 0.85;
       pet.state = 'idle';
       pet.stateTimer = 0;
-      pet.stateDuration = 1.2;
+      pet.stateDuration = 1.4;
     }
     return;
   }
 
   if (pet.state === 'walk' || pet.state === 'run') {
+    const prevWalkX = pet.x;
     pet.x += pet.vx * dt;
     if (pet.x <= padX) {
       pet.x = padX;
@@ -1561,6 +1649,7 @@ function stepPetActor(
       pet.x = sim.width - padX;
       pet.vx = -Math.abs(pet.vx);
     }
+    advanceGroundStride(pet, pet.x - prevWalkX, pet.state === 'run');
     if (Math.abs(pet.vx) > 4) {
       pet.facing = pet.vx >= 0 ? 1 : -1;
     }
@@ -1666,14 +1755,15 @@ export function selectPetSpritePoseKey(pet: PwaPetActor): string {
 
   const t = pet.animTimer;
   const f2 = Math.floor(t * 5) % 2 === 0 ? 1 : 2;
-  const f4 = (Math.floor(t * 7) % 4) + 1;
 
   if (pet.state === 'custom' && pet.activeCustomAction) {
     const base = pet.activeCustomAction.id;
     return pick(`${base}_${f2}`, f2 === 1 ? 'happy1' : 'jump', 'idle1');
   }
   if (pet.state === 'fly_loop' || pet.state === 'fly_takeoff' || pet.state === 'fly_cruise' || pet.state === 'fly_follow' || pet.state === 'fly_land') {
-    return pick(`run${f2}`, `walk${f4}`, 'jump', 'idle1');
+    const flyFrames = pet.runFrames.length > 0 ? pet.runFrames : pet.walkFrames;
+    const flyKey = flyFrames[Math.floor(t * 7) % flyFrames.length] || 'run1';
+    return pick(flyKey, 'run1', 'walk1', 'jump', 'idle1');
   }
   if (pet.state === 'fall') {
     return pick(f2 === 1 ? 'fall1' : 'fall2', 'fall', 'jump', 'idle1');
@@ -1697,10 +1787,16 @@ export function selectPetSpritePoseKey(pet: PwaPetActor): string {
     return pick(f2 === 1 ? 'stretch1' : 'stretch2', 'stretch1', 'idle1');
   }
   if (pet.state === 'run') {
-    return pick(`run${f2}`, `walk${f4}`, 'run1', 'walk1', 'idle1');
+    const runKey = pet.runFrames[pet.runFrameIdx % Math.max(1, pet.runFrames.length)] || 'run1';
+    return pick(runKey, 'run1', 'walk1', 'idle1');
   }
-  if (pet.state === 'walk' || pet.state === 'swim') {
-    return pick(`walk${f4}`, `walk${f2}`, 'walk1', 'idle1');
+  if (pet.state === 'swim') {
+    const swimKey = pet.walkFrames[Math.floor(t * 6) % Math.max(1, pet.walkFrames.length)] || 'walk1';
+    return pick(swimKey, 'walk1', 'idle1');
+  }
+  if (pet.state === 'walk') {
+    const walkKey = pet.walkFrames[pet.walkFrameIdx % Math.max(1, pet.walkFrames.length)] || 'walk1';
+    return pick(walkKey, 'walk1', 'idle1');
   }
   if (pet.activeIdlePose === 'idle2') {
     const blinkFrame = Math.floor(t * 2.0) % 6 === 5 ? 'idle3' : 'idle2';
