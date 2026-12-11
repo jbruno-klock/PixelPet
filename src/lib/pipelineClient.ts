@@ -709,7 +709,8 @@ export function prioritizeNextCleanAnchorSheet<T extends { spec: { sheetKey: str
 /**
  * Resolves IMAGE 3 anchor + reference torso luminance for a template sheet:
  * - `base_walk_b` chains directly from `walk1` of `base_walk_a` (with walk1 torso luminance)
- * - `base_run_b` chains directly from `run1` of `base_run_a` (with run1 torso luminance)
+ * - `base_run_a` prefers `walk1` (already 90° side-profile!) over front-facing `idle1`
+ * - `base_run_b` chains directly from `run1` of `base_run_a` (with run1 torso luminance), falling back to `walk1`
  * - All other sheets (after sheet 0) use the verified safe `cleanAnchor` (never an unpainted idle1!)
  */
 export function resolveTemplateSheetAnchorForChaining(params: {
@@ -729,7 +730,7 @@ export function resolveTemplateSheetAnchorForChaining(params: {
   if (params.isFirstTemplateSheet) {
     return {};
   }
-  if (params.sheetKey === 'base_walk_b' && params.walk1Anchor?.base64) {
+  if ((params.sheetKey === 'base_walk_b' || params.sheetKey === 'base_run_a') && params.walk1Anchor?.base64) {
     return {
       anchorBase64: params.walk1Anchor.base64,
       anchorMimeType: params.walk1Anchor.mimeType,
@@ -743,6 +744,14 @@ export function resolveTemplateSheetAnchorForChaining(params: {
       anchorMimeType: params.run1Anchor.mimeType,
       anchorPoseLabel: 'run1',
       referenceTorsoLuminance: params.run1TorsoLuminance,
+    };
+  }
+  if (params.sheetKey === 'base_run_b' && params.walk1Anchor?.base64) {
+    return {
+      anchorBase64: params.walk1Anchor.base64,
+      anchorMimeType: params.walk1Anchor.mimeType,
+      anchorPoseLabel: 'walk1',
+      referenceTorsoLuminance: params.walk1TorsoLuminance,
     };
   }
   if (params.cleanAnchor?.base64) {

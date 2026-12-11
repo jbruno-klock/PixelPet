@@ -66,11 +66,11 @@ function getBehaviorParams(personality: WindowsPersonalityProfile) {
       };
     case 'eletrico':
       return {
-        speeds: { walk: 3.3, run: 7.8, sprint: 11.8 },
+        speeds: { walk: 2.6, run: 5.8, sprint: 7.8 },
         probabilities: {
-          sleep: 0.08,
-          play: 0.56,
-          zoomies: 0.72,
+          sleep: 0.12,
+          play: 0.48,
+          zoomies: 0.42,
           grumpyOnHover: 0.05,
           affectionHearts: 0.65,
         },
@@ -1824,6 +1824,11 @@ ${speciesProfileInitCode}
         private float butterflyJumpCooldown = 0f;
         private float CrouchCooldown = 0f;
         private float acrobaticCooldown = 0f;
+        private float zoomiesCooldown = 0f;
+        private bool eletricoNeedBreather = false;
+        private string lastAutonomousAction = "";
+        private string activeHappyPose = "happy1";
+        private string activeIdlePose = "idle1";
         private float preyFlipCooldown = 0f;
         private float targetFlipCooldown = 0f;
         private bool butterflySwatRewardPending = false;
@@ -2214,11 +2219,34 @@ ${speciesProfileInitCode}
             RenderFrame(true);
         }
 
+        internal void EnterHappyPose(string preferredPose, float durationSec) {
+            State = "happy";
+            StateTimer = durationSec;
+            if (!string.IsNullOrEmpty(preferredPose) && HasSprite(preferredPose)) {
+                activeHappyPose = preferredPose;
+            } else if (HasSprite("happy1")) {
+                activeHappyPose = "happy1";
+            } else if (HasSprite("happy2")) {
+                activeHappyPose = "happy2";
+            } else {
+                activeHappyPose = "happy3";
+            }
+        }
+
+        internal void EnterIdlePose(float durationSec) {
+            State = "idle";
+            StateTimer = durationSec;
+            if (HasSprite("idle2") && rng.Next(100) < 62) {
+                activeIdlePose = "idle2";
+            } else {
+                activeIdlePose = "idle1";
+            }
+        }
+
         internal void ResetBoredom() {
             boredomTimer = 0f;
             if (State == "screen_tap") {
-                State = "happy";
-                StateTimer = 0.8f;
+                EnterHappyPose("happy3", 0.9f);
             }
         }
 
@@ -2530,8 +2558,7 @@ ${speciesProfileInitCode}
                         TriggerCustomAction(braboTrick);
                         return;
                     }
-                    State = "happy";
-                    StateTimer = 0.85f;
+                    EnterHappyPose((rng.Next(2) == 0) ? "happy1" : "happy2", 1.15f);
                     SpawnFloatingParticle(GetSpeciesSoundHappy(), Color.FromArgb(255, 244, 63, 94), 0.78f);
                 } else {
                     TriggerGrumpyOutburst();
@@ -2557,8 +2584,7 @@ ${speciesProfileInitCode}
                     State = "beg_hug";
                     StateTimer = 2.0f;
                 } else {
-                    State = "happy";
-                    StateTimer = 1.85f;
+                    EnterHappyPose((rng.Next(2) == 0) ? "happy1" : "happy2", 2.0f);
                 }
                 personalityParticleTimer = 0f;
                 SpawnFloatingParticle(GetSpeciesSoundHappy(), Color.FromArgb(255, 244, 63, 94), 0.92f);
@@ -2568,8 +2594,7 @@ ${speciesProfileInitCode}
                 return;
             }
 
-            State = "happy";
-            StateTimer = 1.15f;
+            EnterHappyPose((rng.Next(2) == 0) ? "happy1" : "happy2", 1.55f);
             SpawnFloatingParticle(GetSpeciesSoundHappy(), Color.FromArgb(255, 244, 63, 94), 0.90f);
             SpawnFloatingParticle("\u2665", Color.FromArgb(255, 244, 63, 94), 0.82f);
         }
@@ -2664,11 +2689,12 @@ ${speciesProfileInitCode}
                 TriggerJump();
                 return;
             }
-            Vy = IsHopper() ? -740.0f : -700.0f;
+            Vy = IsHopper() ? -680.0f : -640.0f;
             hopOffsetY = 0f;
             State = (rng.Next(2) == 0) ? "flip" : "spin_jump";
-            StateTimer = 0.88f;
-            acrobaticCooldown = 7.0f + (float)(rng.NextDouble() * 5.0);
+            StateTimer = 1.05f;
+            acrobaticCooldown = 14.0f + (float)(rng.NextDouble() * 6.0);
+            eletricoNeedBreather = true;
             SpawnMoveParticle();
             SpawnFloatingParticle("\u2726", Color.FromArgb(255, 250, 204, 21), 0.75f);
             SpawnFloatingParticle("\u26A1", Color.FromArgb(255, 56, 189, 248), 0.75f);
@@ -2677,7 +2703,9 @@ ${speciesProfileInitCode}
         internal void TriggerZoomies() {
             CancelCustomActionSafe();
             State = "zoomies";
-            StateTimer = 3.0f;
+            StateTimer = 2.6f;
+            zoomiesCooldown = 12.0f + (float)(rng.NextDouble() * 6.0);
+            eletricoNeedBreather = true;
             FacingLeft = (rng.Next(2) == 0);
             SpawnMoveParticle();
             SpawnFloatingParticle(GetSpeciesSoundAction() + " \u26A1", Color.FromArgb(255, 250, 204, 21), 0.90f);
@@ -2726,8 +2754,7 @@ ${speciesProfileInitCode}
                     State = "purr_rub";
                     StateTimer = 2.1f;
                 } else {
-                    State = "happy";
-                    StateTimer = 2.0f;
+                    EnterHappyPose("happy1", 2.0f);
                 }
                 personalityParticleTimer = 0f;
                 SpawnFloatingParticle(GetSpeciesSoundHappy(), Color.FromArgb(255, 244, 63, 94), 0.92f);
@@ -3197,7 +3224,7 @@ ${speciesProfileInitCode}
                 if (X >= wa.Right - petDrawW - 12) { X = wa.Right - petDrawW - 12; FacingLeft = true; SpawnBubbleParticle(); }
                 if (Y < minY) Y = minY;
                 if (Y > maxY) Y = maxY;
-                if (StateTimer <= 0f) { State = "happy"; StateTimer = 0.9f; }
+                if (StateTimer <= 0f) { EnterHappyPose("happy3", 0.9f); }
                 return;
             }
 
@@ -3608,6 +3635,10 @@ ${speciesProfileInitCode}
                 acrobaticCooldown -= dt;
                 if (acrobaticCooldown < 0f) acrobaticCooldown = 0f;
             }
+            if (zoomiesCooldown > 0f) {
+                zoomiesCooldown -= dt;
+                if (zoomiesCooldown < 0f) zoomiesCooldown = 0f;
+            }
             if (preyFlipCooldown > 0f) {
                 preyFlipCooldown -= dt;
                 if (preyFlipCooldown < 0f) preyFlipCooldown = 0f;
@@ -3852,8 +3883,7 @@ ${speciesProfileInitCode}
                         SpawnMoveParticle();
                         if (butterflySwatRewardPending) {
                             butterflySwatRewardPending = false;
-                            State = "happy";
-                            StateTimer = 0.85f;
+                            EnterHappyPose("happy3", 0.95f);
                         } else {
                             State = "walk";
                             StateTimer = 1.4f;
@@ -4014,8 +4044,7 @@ ${speciesProfileInitCode}
             if (StateTimer <= 0f) {
                 hopOffsetY = 0f;
                 strideBobOffsetY = 0f;
-                State = "happy";
-                StateTimer = 0.9f;
+                EnterHappyPose("happy3", 0.9f);
             }
         }
 
@@ -4045,8 +4074,7 @@ ${speciesProfileInitCode}
                     StateTimer = 0.52f;
                     SpawnFloatingParticle(GetSpeciesSoundAngry(), Color.FromArgb(255, 239, 68, 68), 0.68f);
                 } else {
-                    State = "happy";
-                    StateTimer = 0.48f;
+                    EnterHappyPose("happy3", 0.65f);
                     SpawnFloatingParticle(GetSpeciesSoundAction(), Color.FromArgb(255, 37, 99, 235), 0.60f);
                 }
             } else {
@@ -4347,8 +4375,12 @@ ${speciesProfileInitCode}
             } else {
                 StepGroundVelocity(0f, false, dt);
                 UpdateHopCurve(dt, false, false);
-                State = (Profile.Personality == "brabo") ? "hiss" : "happy";
-                StateTimer = 0f;
+                if (Profile.Personality == "brabo") {
+                    State = "hiss";
+                    StateTimer = 0f;
+                } else {
+                    EnterHappyPose("happy3", 0f);
+                }
                 if (Profile.Personality == "carinhoso") {
                     sparkEmitTimer += dt;
                     if (sparkEmitTimer >= 0.9f) {
@@ -4418,28 +4450,63 @@ ${speciesProfileInitCode}
                 else if (roll < 64 && HasSprite("drowsy_sit")) { State = "drowsy_sit"; StateTimer = 3.2f + (float)rng.NextDouble() * 2.0f; personalityParticleTimer = 0f; }
                 else if (roll < 74) { State = "stretch"; StateTimer = 1.6f + (float)rng.NextDouble() * 0.8f; }
                 else if (roll < 90) { State = "walk"; StateTimer = 2.0f + (float)rng.NextDouble() * 1.8f; FacingLeft = (rng.Next(2) == 0); }
-                else { State = "idle"; StateTimer = 1.4f + (float)rng.NextDouble() * 1.2f; }
+                else { EnterIdlePose(2.0f + (float)rng.NextDouble() * 1.4f); }
             } else if (Profile.Personality == "eletrico") {
-                if (autoEvents && roll < 18) { TriggerZoomies(); }
-                else if (roll < 30 && HasSprite("stalk")) { State = "stalk"; StateTimer = 1.3f + (float)rng.NextDouble() * 0.7f; }
-                else if (roll < 56) { State = "run"; StateTimer = 1.6f + (float)rng.NextDouble() * 1.5f; FacingLeft = (rng.Next(2) == 0); }
-                else if (roll < 78) { State = "walk"; StateTimer = 1.6f + (float)rng.NextDouble() * 1.6f; FacingLeft = (rng.Next(2) == 0); }
-                else if (roll < 92 && acrobaticCooldown <= 0f) { TriggerAcrobaticFlip(); }
-                else { State = "idle"; StateTimer = 0.9f + (float)rng.NextDouble() * 0.8f; }
+                // Pausa de respiro obrigatória após zoomies, corrida ou pirueta (evita ritmo frenético)
+                if (eletricoNeedBreather) {
+                    eletricoNeedBreather = false;
+                    lastAutonomousAction = "breather";
+                    if (roll < 35 && HasSprite("stretch1")) {
+                        State = "stretch";
+                        StateTimer = 1.8f + (float)rng.NextDouble() * 0.9f;
+                    } else if (roll < 60 && HasSprite("stalk")) {
+                        State = "stalk";
+                        StateTimer = 1.8f + (float)rng.NextDouble() * 1.0f;
+                    } else {
+                        EnterIdlePose(2.4f + (float)rng.NextDouble() * 1.6f);
+                    }
+                } else if (autoEvents && roll < 10 && zoomiesCooldown <= 0f && lastAutonomousAction != "zoomies") {
+                    lastAutonomousAction = "zoomies";
+                    TriggerZoomies();
+                } else if (roll < 22 && HasSprite("stalk") && lastAutonomousAction != "stalk") {
+                    lastAutonomousAction = "stalk";
+                    State = "stalk";
+                    StateTimer = 1.8f + (float)rng.NextDouble() * 1.0f;
+                } else if (roll < 42 && lastAutonomousAction != "run") {
+                    lastAutonomousAction = "run";
+                    eletricoNeedBreather = true;
+                    State = "run";
+                    StateTimer = 2.2f + (float)rng.NextDouble() * 1.6f;
+                    FacingLeft = (rng.Next(2) == 0);
+                } else if (roll < 70) {
+                    lastAutonomousAction = "walk";
+                    State = "walk";
+                    StateTimer = 2.4f + (float)rng.NextDouble() * 2.0f;
+                    FacingLeft = (rng.Next(2) == 0);
+                } else if (roll < 78 && acrobaticCooldown <= 0f && lastAutonomousAction != "flip") {
+                    lastAutonomousAction = "flip";
+                    TriggerAcrobaticFlip();
+                } else if (roll < 88) {
+                    lastAutonomousAction = "nap";
+                    TriggerNap(3.5f + (float)rng.NextDouble() * 2.0f);
+                } else {
+                    lastAutonomousAction = "idle";
+                    EnterIdlePose(2.2f + (float)rng.NextDouble() * 1.6f);
+                }
             } else if (Profile.Personality == "carinhoso") {
                 if (roll < 34) { State = "walk"; StateTimer = 2.0f + (float)rng.NextDouble() * 2.0f; FacingLeft = (rng.Next(2) == 0); }
                 else if (roll < 46 && (HasSprite("knead1") || HasSprite("knead2"))) { State = "knead"; StateTimer = 2.5f + (float)rng.NextDouble() * 1.0f; personalityParticleTimer = 0f; SpawnFloatingParticle("\u2665", Color.FromArgb(255, 244, 63, 94), 0.95f); }
                 else if (roll < 56 && HasSprite("purr_rub")) { State = "purr_rub"; StateTimer = 2.2f + (float)rng.NextDouble() * 0.9f; personalityParticleTimer = 0f; SpawnFloatingParticle("\u2665", Color.FromArgb(255, 244, 63, 94), 0.95f); }
                 else if (roll < 64 && HasSprite("beg_hug")) { State = "beg_hug"; StateTimer = 2.0f + (float)rng.NextDouble() * 0.8f; personalityParticleTimer = 0f; SpawnFloatingParticle("\u2665", Color.FromArgb(255, 244, 63, 94), 0.95f); }
-                else if (roll < 76) { State = "happy"; StateTimer = 1.8f + (float)rng.NextDouble() * 1.2f; SpawnFloatingParticle(GetSpeciesSoundHappy(), Color.FromArgb(255, 244, 63, 94), 0.95f); }
-                else if (roll < 88) { State = "idle"; StateTimer = 1.4f + (float)rng.NextDouble() * 1.2f; }
+                else if (roll < 76) { EnterHappyPose("happy3", 2.0f + (float)rng.NextDouble() * 1.2f); SpawnFloatingParticle(GetSpeciesSoundHappy(), Color.FromArgb(255, 244, 63, 94), 0.95f); }
+                else if (roll < 88) { EnterIdlePose(2.0f + (float)rng.NextDouble() * 1.4f); }
                 else { TriggerNap(4.0f + (float)rng.NextDouble() * 2.5f); }
             } else {
                 // brabo
                 if (roll < 38) { State = "walk"; StateTimer = 1.8f + (float)rng.NextDouble() * 2.0f; FacingLeft = (rng.Next(2) == 0); }
-                else if (roll < 56) { State = "idle"; StateTimer = 1.4f + (float)rng.NextDouble() * 1.4f; }
+                else if (roll < 56) { EnterIdlePose(2.0f + (float)rng.NextDouble() * 1.4f); }
                 else if (roll < 70) { State = "stretch"; StateTimer = 1.4f + (float)rng.NextDouble() * 0.7f; }
-                else if (roll < 86) { State = "run"; StateTimer = 1.3f + (float)rng.NextDouble() * 1.2f; FacingLeft = (rng.Next(2) == 0); }
+                else if (roll < 86) { State = "run"; StateTimer = 1.6f + (float)rng.NextDouble() * 1.2f; FacingLeft = (rng.Next(2) == 0); }
                 else { TriggerNap(3.8f + (float)rng.NextDouble() * 2.2f); }
             }
         }
@@ -4485,7 +4552,6 @@ ${speciesProfileInitCode}
         }
 
         private string ResolvePoseKey() {
-            int f3 = ((int)(animClock / 0.18f)) % 3 + 1;
             int f2 = ((int)(animClock / 0.28f)) % 2 + 1;
 
             if (State == "custom_action" && activeCustomAction != null) {
@@ -4526,7 +4592,9 @@ ${speciesProfileInitCode}
             if (State == "knead") return (((int)(animClock / 0.34f)) % 2 == 0) ? "knead1" : "knead2";
             if (State == "beg_hug") return "beg_hug";
             if (State == "stretch") return (StateTimer > 0.8f) ? "stretch1" : "stretch2";
-            if (State == "happy") return string.Format("happy{0}", f3);
+            if (State == "happy") {
+                return string.IsNullOrEmpty(activeHappyPose) ? "happy1" : activeHappyPose;
+            }
             if (State == "fall") return string.Format("fall{0}", f2);
             if (State == "grab") return "grab";
             if (State == "crouch") return "crouch";
@@ -4539,7 +4607,11 @@ ${speciesProfileInitCode}
             if (State == "scratch") return (StateTimer > 0.55f) ? "scratch_prep" : "scratch";
             if (State == "screen_tap") return GetCurrentTapFrameKey();
             if (State == "curious") return "curious";
-            return string.Format("idle{0}", f3);
+            if (activeIdlePose == "idle2" && HasSprite("idle3")) {
+                int blinkSlot = ((int)(animClock / 0.45f)) % 6;
+                return (blinkSlot == 5) ? "idle3" : "idle2";
+            }
+            return string.IsNullOrEmpty(activeIdlePose) ? "idle1" : activeIdlePose;
         }
 
         internal void RenderFrame(bool force) {
@@ -5296,8 +5368,7 @@ ${speciesProfileInitCode}
         internal void OnDuoTumbleComplete(PetForm a, PetForm b) {
             if (a == null) return;
             if (b == null || !b.Visible) {
-                a.State = "happy";
-                a.StateTimer = 1.2f;
+                a.EnterHappyPose("happy1", 1.4f);
                 a.Vx = 0f;
                 a.Vy = 0f;
                 return;
@@ -5339,8 +5410,7 @@ ${speciesProfileInitCode}
                 return;
             }
             for (int i = 0; i < pets.Count; i++) {
-                pets[i].State = "happy";
-                pets[i].StateTimer = 1.6f;
+                pets[i].EnterHappyPose("happy1", 1.8f);
                 pets[i].Vx = 0f;
                 pets[i].Vy = 0f;
                 pets[i].TagCooldownSec = 0f;

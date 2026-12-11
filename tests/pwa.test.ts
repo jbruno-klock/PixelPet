@@ -15,6 +15,7 @@ import {
   createPetPwaSimulation,
   handlePetTap,
   resolvePwaUnlockedToys,
+  selectPetSpritePoseKey,
   stepPetPwaSimulation,
   togglePwaToy,
   triggerDuoActivity,
@@ -421,6 +422,58 @@ test('PetPwaEngine supports aquatic zero-gravity bubbles, crawler speedMultiplie
   assert.equal(triggerDuoActivity(duoSim, 'nap'), true);
   stepPetPwaSimulation(duoSim, 0.03, () => 0.5);
   assert.equal(duoSim.duoActivity?.kind, 'nap');
+
+  // Coherent happy/idle poses (no 5Hz strobing between disconnected happy1..3 or front/side idle1..2)
+  const catSim = createPetPwaSimulation({
+    pets: [
+      {
+        id: 'pet1',
+        name: 'Mostarda',
+        personality: 'eletrico',
+        speciesProfile: buildDefaultSpeciesProfile('gato', 'Gato'),
+        customActions: [],
+        sprites: {
+          idle1: '/idle1.png',
+          idle2: '/idle2.png',
+          idle3: '/idle3.png',
+          happy1: '/happy1.png',
+          happy2: '/happy2.png',
+          happy3: '/happy3.png',
+          walk1: '/walk1.png',
+          run1: '/run1.png',
+          stretch1: '/stretch1.png',
+        },
+      },
+    ],
+    planType: '1_pet',
+    selectedAddons: ['ball'],
+    width: 420,
+    height: 800,
+  });
+  const cat = catSim.pets[0];
+  cat.state = 'happy';
+  cat.activeHappyPose = 'happy2';
+  const happySamples = [0.05, 0.25, 0.45, 0.65, 0.85].map((t) => {
+    cat.animTimer = t;
+    return selectPetSpritePoseKey(cat);
+  });
+  assert.deepEqual(happySamples, ['happy2', 'happy2', 'happy2', 'happy2', 'happy2']);
+
+  cat.state = 'idle';
+  cat.activeIdlePose = 'idle2';
+  cat.animTimer = 0.2;
+  assert.equal(selectPetSpritePoseKey(cat), 'idle2');
+  cat.animTimer = 2.6; // Math.floor(2.6 * 2) % 6 === 5 -> soft blink to idle3
+  assert.equal(selectPetSpritePoseKey(cat), 'idle3');
+
+  // Eletrico breather pause after running
+  cat.state = 'run';
+  cat.needBreather = true;
+  cat.stateTimer = 99;
+  cat.stateDuration = 1;
+  stepPetPwaSimulation(catSim, 0.05, () => 0.7);
+  assert.equal(cat.state, 'idle');
+  assert.equal(cat.needBreather, false);
 });
 
 test('extractPwaTokenFromLocation matches /pwa/:token and ignores store routes', () => {

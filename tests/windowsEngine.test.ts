@@ -1139,13 +1139,24 @@ test('Surgical Windows C# 5.0 fixes: facingLockTimer anti-flip-flop, proportiona
     'threshold = 18.0f * sizeRatio;',
     'if (threshold < 10.0f) threshold = 10.0f;',
     'private float acrobaticCooldown = 0f;',
-    'acrobaticCooldown = 7.0f + (float)(rng.NextDouble() * 5.0);',
-    'else if (roll < 92 && acrobaticCooldown <= 0f) { TriggerAcrobaticFlip(); }',
+    'private float zoomiesCooldown = 0f;',
+    'private bool eletricoNeedBreather = false;',
+    'acrobaticCooldown = 14.0f + (float)(rng.NextDouble() * 6.0);',
+    'else if (roll < 78 && acrobaticCooldown <= 0f && lastAutonomousAction != "flip") {',
+    'internal void EnterHappyPose(string preferredPose, float durationSec)',
+    'internal void EnterIdlePose(float durationSec)',
     'Vx += (targetVx - Vx) * Math.Min(1.0f, dt * 8.5f);',
   ]) {
     assert.ok(cs.includes(snippet), `Missing Fix 3 calibrated stride/cooldown snippet: ${snippet}`);
   }
   assert.equal(cs.includes('walk1Aspect * 0.78f'), false, 'Must NOT discard narrow walk3/walk7 frames by aspect ratio');
+  assert.equal(cs.includes('string.Format("happy{0}", f3)'), false, 'Must NOT strobe disconnected happy1..3 poses at 0.18s');
+  assert.equal(cs.includes('string.Format("idle{0}", f3)'), false, 'Must NOT strobe idle1..3 between front and side at 0.18s');
+  assert.equal(
+    cs.includes('activeIdlePose == "idle2" && HasSprite("idle3")'),
+    true,
+    'Must softly blink idle2 <-> idle3 without teleporting to idle1'
+  );
 
   // Fix 4: Fluid Duo tag (3-5 swaps, 1.18x chaser, <110px corner dribble, 0.35f catch, POW!, strict opposite sepDirA/-sepDirA),
   // 2-phase nap_together (>14f walk, 0.90s sleep breath, 10-14s wake via stretch, click/drag cancel on nap_together/tag)

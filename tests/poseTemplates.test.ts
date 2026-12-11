@@ -28,8 +28,10 @@ import {
   CRITICAL_FULL_SHEET_RECOLOR_RULE,
   EXACT_SILHOUETTE_LEG_ANGLE_TRACE_RULE,
   GRAB_DANGLING_SILHOUETTE_RULE,
+  RUN_A_SIDE_ANCHOR_RULE,
   RUN_B_CHAINING_RULE,
   STRICT_COAT_FIDELITY_RULE,
+  STRICT_SIDE_PROFILE_90_RULE,
   WALK_B_CHAINING_RULE,
   buildDuoTumbleReskinPrompt,
   buildTemplateReskinPrompt,
@@ -558,7 +560,7 @@ test('2x2 Walk/Run Locks, Dangling Grab Lock, Anti-Clone IoU Validator, and Narr
   const catSheets = getArchetypeTemplateSheets('quadruped_cat', 'eletrico');
   const byKey = new Map(catSheets.map((s) => [s.sheetKey, s]));
 
-  // 1. All 4 split walk/run sheets inject EXACT SILHOUETTE & LEG-ANGLE TRACE + STRICT COAT FIDELITY
+  // 1. All 4 split walk/run sheets inject STRICT 90-DEGREE SIDE PROFILE + EXACT SILHOUETTE & LEG-ANGLE TRACE + STRICT COAT FIDELITY
   for (const key of ['base_walk_a', 'base_walk_b', 'base_run_a', 'base_run_b'] as const) {
     const prompt = buildTemplateReskinPrompt({
       pet: { name: 'Luna', animalType: 'gato', personality: 'eletrico', accessories: [] },
@@ -567,10 +569,34 @@ test('2x2 Walk/Run Locks, Dangling Grab Lock, Anti-Clone IoU Validator, and Narr
       templateSpec: byKey.get(key)!,
       speciesProfile: catProfile,
       hasAnchorSprite: true,
+      anchorPoseLabel: key === 'base_run_a' || key === 'base_walk_b' ? 'walk1' : key === 'base_run_b' ? 'run1' : 'idle1',
     });
+    assert.ok(prompt.includes(STRICT_SIDE_PROFILE_90_RULE), `${key} missing strict 90-degree side profile rule`);
     assert.ok(prompt.includes(EXACT_SILHOUETTE_LEG_ANGLE_TRACE_RULE), `${key} missing silhouette trace rule`);
     assert.ok(prompt.includes(STRICT_COAT_FIDELITY_RULE), `${key} missing strict coat fidelity rule`);
+    if (key === 'base_run_a') {
+      assert.ok(prompt.includes(RUN_A_SIDE_ANCHOR_RULE), 'base_run_a chained from walk1 must inject RUN_A_SIDE_ANCHOR_RULE');
+    }
   }
+
+  // 1b. Verify quadruped_cat/base_core_b.png grab cell has ZERO leftover hand pixels above the cat's arched back
+  const coreBPath = path.join(process.cwd(), 'public', 'templates', 'quadruped_cat', 'base_core_b.png');
+  const coreBPng = PNG.sync.read(fs.readFileSync(coreBPath));
+  const bgR = coreBPng.data[0];
+  const bgG = coreBPng.data[1];
+  const bgB = coreBPng.data[2];
+  let strayHandPixels = 0;
+  for (let y = 378; y <= 400; y++) {
+    for (let x = 120; x <= 195; x++) {
+      const idx = (y * coreBPng.width + x) * 4;
+      const dist =
+        Math.abs(coreBPng.data[idx] - bgR) +
+        Math.abs(coreBPng.data[idx + 1] - bgG) +
+        Math.abs(coreBPng.data[idx + 2] - bgB);
+      if (dist > 15) strayHandPixels++;
+    }
+  }
+  assert.equal(strayHandPixels, 0, `Expected 0 stray hand pixels above grab back in base_core_b.png, found ${strayHandPixels}`);
 
   // 2. base_core_b injects the dangling grab lock (Cell 4, bottom-left, never upright)
   const coreBPrompt = buildTemplateReskinPrompt({

@@ -81,6 +81,9 @@ export interface PwaPetActor {
   lastTapTimestamp: number;
   dragShakeAccumulator: number;
   lastDragX: number;
+  activeHappyPose: 'happy1' | 'happy2' | 'happy3';
+  activeIdlePose: 'idle1' | 'idle2';
+  needBreather: boolean;
 }
 
 export interface PwaBallToy {
@@ -233,7 +236,7 @@ function clamp(v: number, min: number, max: number): number {
 }
 
 function personalitySpeedFactor(personality: PersonalityId): number {
-  if (personality === 'eletrico') return 1.24;
+  if (personality === 'eletrico') return 1.14;
   if (personality === 'dorminhoco') return 0.78;
   if (personality === 'brabo') return 1.08;
   return 1.0;
@@ -386,6 +389,9 @@ export function createPetPwaSimulation(params: {
       lastTapTimestamp: 0,
       dragShakeAccumulator: 0,
       lastDragX: x,
+      activeHappyPose: 'happy1',
+      activeIdlePose: 'idle1',
+      needBreather: false,
     };
   });
 
@@ -616,8 +622,9 @@ export function triggerPetQuickAction(
 
   if (action === 'pet') {
     pet.state = 'happy';
+    pet.activeHappyPose = Math.random() < 0.5 ? 'happy1' : 'happy2';
     pet.stateTimer = 0;
-    pet.stateDuration = 1.5;
+    pet.stateDuration = 1.8;
     pet.vx = 0;
     pushSpeechBubble(sim, pet.index, pet.speciesProfile.sounds.happy || '♥');
     for (let i = 0; i < 3; i++) {
@@ -970,27 +977,41 @@ function chooseNextAutonomousState(
 
   // Ground archetypes: quadruped, hopper, crawler
   const roll = rng();
-  const sleepChance = pet.personality === 'dorminhoco' ? 0.28 : 0.1;
+  if (pet.personality === 'eletrico' && pet.needBreather) {
+    pet.needBreather = false;
+    pet.state = roll < 0.35 ? 'stretch' : 'idle';
+    if (pet.state === 'idle') {
+      pet.activeIdlePose = rng() < 0.62 ? 'idle2' : 'idle1';
+    }
+    pet.stateDuration = pet.state === 'stretch' ? 1.8 + rng() * 0.8 : 2.2 + rng() * 1.6;
+    pet.vx = 0;
+    return;
+  }
+  const sleepChance = pet.personality === 'dorminhoco' ? 0.28 : pet.personality === 'eletrico' ? 0.12 : 0.1;
   if (roll < sleepChance) {
     pet.state = 'sleep';
     pet.stateDuration = 3.8 + rng() * 2.6;
     pet.vx = 0;
   } else if (roll < sleepChance + 0.12) {
     pet.state = 'stretch';
-    pet.stateDuration = 1.5;
+    pet.stateDuration = 1.6 + rng() * 0.6;
     pet.vx = 0;
   } else if (roll < sleepChance + 0.24 && pet.customActions.length > 0) {
     const pick = pet.customActions[Math.floor(rng() * pet.customActions.length)];
     triggerPetCustomAction(sim, pet.index, pick);
   } else if (roll < 0.78) {
     pet.state = loco === 'crawler' ? 'walk' : rng() < 0.25 ? 'run' : 'walk';
-    pet.stateDuration = 2.0 + rng() * 2.2;
+    if (pet.personality === 'eletrico' && pet.state === 'run') {
+      pet.needBreather = true;
+    }
+    pet.stateDuration = 2.2 + rng() * 2.2;
     pet.targetX = clamp(56 + rng() * (sim.width - 112), 56, sim.width - 56);
-    const baseSpeed = pet.state === 'run' ? 148 : 84;
+    const baseSpeed = pet.state === 'run' ? 142 : 84;
     pet.vx = (pet.targetX >= pet.x ? 1 : -1) * baseSpeed * speed;
   } else {
     pet.state = 'idle';
-    pet.stateDuration = 1.6 + rng() * 1.4;
+    pet.activeIdlePose = rng() < 0.62 ? 'idle2' : 'idle1';
+    pet.stateDuration = 2.0 + rng() * 1.6;
     pet.vx = 0;
   }
 }
@@ -1667,7 +1688,7 @@ export function selectPetSpritePoseKey(pet: PwaPetActor): string {
     return pick(f2 === 1 ? 'sleep1' : 'sleep2', 'sleep1', 'idle1');
   }
   if (pet.state === 'happy') {
-    return pick(f2 === 1 ? 'happy1' : 'happy2', 'happy1', 'idle1');
+    return pick(pet.activeHappyPose, 'happy1', 'happy2', 'happy3', 'idle1');
   }
   if (pet.state === 'hiss') {
     return pick('hiss', 'angry', 'jump', 'idle1');
@@ -1681,7 +1702,11 @@ export function selectPetSpritePoseKey(pet: PwaPetActor): string {
   if (pet.state === 'walk' || pet.state === 'swim') {
     return pick(`walk${f4}`, `walk${f2}`, 'walk1', 'idle1');
   }
-  return pick(Math.floor(t * 2.2) % 2 === 0 ? 'idle1' : 'idle2', 'idle1');
+  if (pet.activeIdlePose === 'idle2') {
+    const blinkFrame = Math.floor(t * 2.0) % 6 === 5 ? 'idle3' : 'idle2';
+    return pick(blinkFrame, 'idle2', 'idle1');
+  }
+  return pick('idle1', 'idle2');
 }
 
 // ============================================================================

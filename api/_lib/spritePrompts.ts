@@ -1305,14 +1305,20 @@ export const WALK_B_CHAINING_RULE =
 export const RUN_B_CHAINING_RULE =
   'Match 100% the exact side-profile coat darkness, fur shade, and markings of IMAGE 3 (`run1`) — NEVER leave the torso gray!';
 
+export const RUN_A_SIDE_ANCHOR_RULE =
+  'Match 100% the exact 90-degree side-profile head shape, 1-eye profile view, coat darkness, fur shade, and markings of IMAGE 3 (`walk1`) across all 4 run cells — NEVER turn the head toward the camera!';
+
+export const STRICT_SIDE_PROFILE_90_RULE =
+  'STRICT 90-DEGREE SIDE PROFILE LOCK (EVERY CELL): Every single cell MUST stay in pure 90-degree horizontal side profile facing RIGHT (nose pointing right, ONLY ONE EYE visible on the side of the head). NEVER turn the head toward the camera, NEVER draw a front-facing or 3/4 face with 2 eyes, and NEVER copy the frontal head angle of IMAGE 2 or IMAGE 3 (`idle1`) — use IMAGE 2/3 strictly for fur colors, markings, and shading ONLY.';
+
 export const EXACT_SILHOUETTE_LEG_ANGLE_TRACE_RULE =
   'EXACT SILHOUETTE & LEG-ANGLE TRACE: Copy the EXACT leg bends, lifted bent front paws, crossed legs under the belly, and spine tilt of EVERY SINGLE ONE of the 4 cells in IMAGE 1 pixel-for-pixel. Each of the 4 cells has a DIFFERENT leg posture — NEVER homogenize or clone the 4 poses!';
 
 export const STRICT_COAT_FIDELITY_RULE =
-  'STRICT COAT FIDELITY: Match the EXACT fur pattern of IMAGE 2 and IMAGE 3 (`idle1`). If the pet has a solid/cream/colorpoint coat (like a Siamese or solid black/white cat), keep the torso 100% SOLID with ZERO invented stripes or spots!';
+  'STRICT COAT FIDELITY: Match the EXACT fur pattern and colors of IMAGE 2 and IMAGE 3 (color & markings ONLY — NEVER copy a front-facing head angle from `idle1`!). If the pet has a solid/cream/colorpoint coat (like a Siamese or solid black/white cat), keep the torso 100% SOLID with ZERO invented stripes or spots!';
 
 export const GRAB_DANGLING_SILHOUETTE_RULE =
-  'Cell 4 (`grab`, bottom-left): MUST keep the exact arched-back dangling silhouette from IMAGE 1 — pet suspended in mid-air by the scruff with all 4 legs hanging loosely downward. NEVER draw it standing upright on hind legs!';
+  'Cell 4 (`grab`, bottom-left): MUST keep the exact arched-back dangling silhouette from IMAGE 1 — pet suspended in mid-air by the scruff with all 4 legs hanging loosely downward, with ZERO hand, fingers, wrist, or cuff drawn above the back. NEVER draw it standing upright on hind legs!';
 
 /**
  * Block 3: Faithful Template-Driven Reskin Prompt.
@@ -1385,14 +1391,6 @@ export function buildTemplateReskinPrompt(params: {
     .replace(/[^a-zA-Z0-9_-]/g, '')
     .slice(0, 32) || 'idle1';
 
-  const anchorImageLine = hasAnchorSprite
-    ? `\nIMAGE 3 is the APPROVED 16-BIT PIXEL ART ANCHOR SPRITE (\`${resolvedAnchorLabel}\`) of this exact pet on neutral ${NEUTRAL_ANCHOR_HEX} background.`
-    : '';
-
-  const anchorRuleLine = hasAnchorSprite
-    ? `\n3. Match IMAGE 3's exact 16-bit pixel art style, palette RGB colors, coat darkness, 1px dark outline, head-to-body ratio, and markings 100% identically across every cell.`
-    : '';
-
   const isLocomotionTemplate =
     templateSpec.sheetKey === 'base_walk_a' ||
     templateSpec.sheetKey === 'base_walk_b' ||
@@ -1400,6 +1398,16 @@ export function buildTemplateReskinPrompt(params: {
     templateSpec.sheetKey === 'base_run_b' ||
     templateSpec.sheetKey === 'base_walk' ||
     templateSpec.sheetKey === 'base_run';
+
+  const anchorImageLine = hasAnchorSprite
+    ? `\nIMAGE 3 is the APPROVED 16-BIT PIXEL ART ANCHOR SPRITE (\`${resolvedAnchorLabel}\`) of this exact pet on neutral ${NEUTRAL_ANCHOR_HEX} background.`
+    : '';
+
+  const anchorRuleLine = hasAnchorSprite
+    ? isLocomotionTemplate
+      ? `\n3. Match IMAGE 3's exact 16-bit pixel art style, palette RGB colors, coat darkness, 1px dark outline, head-to-body ratio, and markings 100% identically across every cell — FOR COLORS & MARKINGS ONLY, strictly keeping IMAGE 1's pure 90-degree side-profile head angle (only 1 eye visible, NEVER turning the face toward the camera).`
+      : `\n3. Match IMAGE 3's exact 16-bit pixel art style, palette RGB colors, coat darkness, 1px dark outline, head-to-body ratio, and markings 100% identically across every cell.`
+    : '';
 
   const sheetSpecificRules: string[] = [];
   if (templateSpec.sheetKey === 'base_core_a') {
@@ -1410,11 +1418,15 @@ export function buildTemplateReskinPrompt(params: {
     );
   }
   if (isLocomotionTemplate) {
+    sheetSpecificRules.push(STRICT_SIDE_PROFILE_90_RULE);
     sheetSpecificRules.push(EXACT_SILHOUETTE_LEG_ANGLE_TRACE_RULE);
     sheetSpecificRules.push(STRICT_COAT_FIDELITY_RULE);
   }
   if (templateSpec.sheetKey === 'base_walk_b' && hasAnchorSprite) {
     sheetSpecificRules.push(`HALF-CYCLE COLOR CONTINUITY (walk5..walk8): ${WALK_B_CHAINING_RULE}`);
+  }
+  if (templateSpec.sheetKey === 'base_run_a' && hasAnchorSprite && resolvedAnchorLabel === 'walk1') {
+    sheetSpecificRules.push(`SIDE-PROFILE CONTINUITY (run1..run4 from walk1): ${RUN_A_SIDE_ANCHOR_RULE}`);
   }
   if (templateSpec.sheetKey === 'base_run_b' && hasAnchorSprite) {
     sheetSpecificRules.push(`HALF-CYCLE COLOR CONTINUITY (run5..run8): ${RUN_B_CHAINING_RULE}`);

@@ -324,6 +324,25 @@ test('Safe anchor lock never propagates unpainted idle1, prioritizes base_tap/ba
 
   assert.deepEqual(
     resolveTemplateSheetAnchorForChaining({
+      sheetKey: 'base_run_a',
+      isFirstTemplateSheet: false,
+      cleanAnchor,
+      walk1Anchor,
+      walk1TorsoLuminance: 74,
+      run1Anchor,
+      run1TorsoLuminance: 68,
+    }),
+    {
+      anchorBase64: 'WALK1_NEUTRAL',
+      anchorMimeType: 'image/jpeg',
+      anchorPoseLabel: 'walk1',
+      referenceTorsoLuminance: 74,
+    },
+    'base_run_a must prefer side-profile walk1Anchor over front-facing idle1 cleanAnchor'
+  );
+
+  assert.deepEqual(
+    resolveTemplateSheetAnchorForChaining({
       sheetKey: 'base_run_b',
       isFirstTemplateSheet: false,
       cleanAnchor,
