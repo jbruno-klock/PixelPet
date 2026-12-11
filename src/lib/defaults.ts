@@ -12,7 +12,7 @@ export const DEFAULT_STORE_CONFIG: StoreConfig = {
   announcementEnabled: true,
   announcementText: 'Lançamento: use o cupom PIXEL15 no checkout para 15% de desconto.',
   supportEmail: 'suporte@pixelpetstudio.com.br',
-  supportWhatsapp: '+55 11 99999-0000',
+  supportWhatsapp: '+55 48 99991-7906',
   footerNote:
     'Compatível com Windows 10 e Windows 11. Execução nativa leve em C#/.NET, sem Electron ou dependências externas.',
   pricing: {
