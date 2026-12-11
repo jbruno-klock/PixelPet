@@ -20,7 +20,11 @@ export type TemplateBaseSheetKey =
   | 'base_core_b'
   | 'base_tap'
   | 'base_walk'
-  | 'base_run';
+  | 'base_walk_a'
+  | 'base_walk_b'
+  | 'base_run'
+  | 'base_run_a'
+  | 'base_run_b';
 
 export type TemplatePersonalitySlug =
   | 'carinhoso'
@@ -156,12 +160,94 @@ export function resolveClientDuoPairKey(
   return null;
 }
 
+export function getClientLegacyLocomotionFallbackSpec(
+  archetype: TemplateArchetypeId,
+  kind: 'base_walk' | 'base_run'
+): ClientTemplateSheetSpec {
+  const baseDir = `/templates/${archetype}`;
+  const is8Frame = archetype === 'quadruped_cat' || archetype === 'quadruped_dog';
+  if (kind === 'base_walk') {
+    return {
+      sheet: 'base_walk',
+      sheetKey: 'base_walk',
+      publicBasePath: `${baseDir}/base_walk`,
+      labelPt: is8Frame ? 'Folha Caminhada (4x2)' : 'Folha Caminhada (2x2)',
+      cols: is8Frame ? 4 : 2,
+      rows: 2,
+      aspectRatio: is8Frame ? '16:9' : '4:3',
+      poses: is8Frame
+        ? ['walk1', 'walk2', 'walk3', 'walk4', 'walk5', 'walk6', 'walk7', 'walk8']
+        : ['walk1', 'walk2', 'walk3', 'walk4'],
+    };
+  }
+  return {
+    sheet: 'base_run',
+    sheetKey: 'base_run',
+    publicBasePath: `${baseDir}/base_run`,
+    labelPt: is8Frame ? 'Folha Corrida (4x2)' : 'Folha Corrida (2x2)',
+    cols: is8Frame ? 4 : 2,
+    rows: 2,
+    aspectRatio: is8Frame ? '16:9' : '4:3',
+    poses: is8Frame
+      ? ['run1', 'run2', 'run3', 'run4', 'run5', 'run6', 'run7', 'run8']
+      : ['run1', 'run2', 'run3', 'run4'],
+  };
+}
+
 export function getClientArchetypeTemplateSheets(
   archetype: TemplateArchetypeId,
   personality?: PersonalityId | string
 ): ClientTemplateSheetSpec[] {
   const baseDir = `/templates/${archetype}`;
-  const is8Frame = archetype === 'quadruped_cat' || archetype === 'quadruped_dog';
+  const usesSplit2x2 = archetype === 'quadruped_cat';
+  const locomotionSheets: ClientTemplateSheetSpec[] = usesSplit2x2
+    ? [
+        {
+          sheet: 'base_walk_a',
+          sheetKey: 'base_walk_a',
+          publicBasePath: `${baseDir}/base_walk_a`,
+          labelPt: 'Folha Caminhada A (2x2)',
+          cols: 2,
+          rows: 2,
+          aspectRatio: '4:3',
+          poses: ['walk1', 'walk2', 'walk3', 'walk4'],
+        },
+        {
+          sheet: 'base_walk_b',
+          sheetKey: 'base_walk_b',
+          publicBasePath: `${baseDir}/base_walk_b`,
+          labelPt: 'Folha Caminhada B (2x2)',
+          cols: 2,
+          rows: 2,
+          aspectRatio: '4:3',
+          poses: ['walk5', 'walk6', 'walk7', 'walk8'],
+        },
+        {
+          sheet: 'base_run_a',
+          sheetKey: 'base_run_a',
+          publicBasePath: `${baseDir}/base_run_a`,
+          labelPt: 'Folha Corrida A (2x2)',
+          cols: 2,
+          rows: 2,
+          aspectRatio: '4:3',
+          poses: ['run1', 'run2', 'run3', 'run4'],
+        },
+        {
+          sheet: 'base_run_b',
+          sheetKey: 'base_run_b',
+          publicBasePath: `${baseDir}/base_run_b`,
+          labelPt: 'Folha Corrida B (2x2)',
+          cols: 2,
+          rows: 2,
+          aspectRatio: '4:3',
+          poses: ['run5', 'run6', 'run7', 'run8'],
+        },
+      ]
+    : [
+        getClientLegacyLocomotionFallbackSpec(archetype, 'base_walk'),
+        getClientLegacyLocomotionFallbackSpec(archetype, 'base_run'),
+      ];
+
   const sheets: ClientTemplateSheetSpec[] = [
     {
       sheet: 'base_core_a',
@@ -203,30 +289,7 @@ export function getClientArchetypeTemplateSheets(
       aspectRatio: '4:3',
       poses: ['tap1', 'tap2', 'tap3', 'tap4'],
     },
-    {
-      sheet: 'base_walk',
-      sheetKey: 'base_walk',
-      publicBasePath: `${baseDir}/base_walk`,
-      labelPt: is8Frame ? 'Folha Caminhada (4x2)' : 'Folha Caminhada (2x2)',
-      cols: is8Frame ? 4 : 2,
-      rows: 2,
-      aspectRatio: is8Frame ? '16:9' : '4:3',
-      poses: is8Frame
-        ? ['walk1', 'walk2', 'walk3', 'walk4', 'walk5', 'walk6', 'walk7', 'walk8']
-        : ['walk1', 'walk2', 'walk3', 'walk4'],
-    },
-    {
-      sheet: 'base_run',
-      sheetKey: 'base_run',
-      publicBasePath: `${baseDir}/base_run`,
-      labelPt: is8Frame ? 'Folha Corrida (4x2)' : 'Folha Corrida (2x2)',
-      cols: is8Frame ? 4 : 2,
-      rows: 2,
-      aspectRatio: is8Frame ? '16:9' : '4:3',
-      poses: is8Frame
-        ? ['run1', 'run2', 'run3', 'run4', 'run5', 'run6', 'run7', 'run8']
-        : ['run1', 'run2', 'run3', 'run4'],
-    },
+    ...locomotionSheets,
   ];
 
   const normPers = String(personality || '')

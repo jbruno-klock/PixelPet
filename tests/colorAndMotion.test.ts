@@ -355,9 +355,12 @@ test('Windows C# 5.0 engine uses smooth Vx inertia, dynamic WalkFrames, 18px/24p
   );
   assert.ok(
     script.includes('strideAccum += absMove;') &&
-      script.includes('float effectiveStepScale = scaleFactor * GetEffectiveSpeciesScale();') &&
-      script.includes('float threshold = (isRunning ? 24.0f : 18.0f) * effectiveStepScale;'),
-    'Must synchronize walk/run cycle with real float distance (~18px walk / ~24px run scaled by speciesScale)'
+      script.includes('float sizeRatio = (float)PetW / 188.0f;') &&
+      script.includes('threshold = 11.5f * sizeRatio;') &&
+      script.includes('threshold = 17.5f * sizeRatio;') &&
+      script.includes('threshold = 18.0f * sizeRatio;') &&
+      script.includes('threshold = 26.0f * sizeRatio;'),
+    'Must synchronize walk/run cycle with real float distance calibrated proportionally to PetW/188f (Mostarda v7/v10)'
   );
   assert.ok(
     script.includes('strideBobOffsetY = (float)Math.Sin(stridePhase) * 1.5f;'),

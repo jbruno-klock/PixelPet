@@ -1823,6 +1823,7 @@ ${speciesProfileInitCode}
         private int runCycleIdx;
         private float butterflyJumpCooldown = 0f;
         private float CrouchCooldown = 0f;
+        private float acrobaticCooldown = 0f;
         private float preyFlipCooldown = 0f;
         private float targetFlipCooldown = 0f;
         private bool butterflySwatRewardPending = false;
@@ -1929,23 +1930,11 @@ ${speciesProfileInitCode}
             string fullFolder = Path.Combine(baseDir, profile.SpriteFolder.Replace('/', Path.DirectorySeparatorChar));
             rawSprites = SpriteBankHelper.LoadFolder(fullFolder);
 
-            // Monta WalkFrames dinamicamente com os quadros walk1..walk8 realmente presentes (nunca preenche lacuna com idle1)
-            // Para quadruped e crawler, descarta walk2..walk8 que venham altos/estreitos como pose sentada (aspect < walk1Aspect * 0.78f)
+            // Monta WalkFrames dinamicamente com todos os quadros walk1..walk8 presentes (sem filtrar por aspect ratio quadros legítimos como walk3/walk7)
             List<string> loadedWalkFrames = new List<string>();
             string[] walkCandidates = new string[] { "walk1", "walk2", "walk3", "walk4", "walk5", "walk6", "walk7", "walk8" };
-            bool checkWalkAspect = (IsQuadruped() || IsCrawler());
-            float walk1Aspect = 0f;
-            if (checkWalkAspect && rawSprites.ContainsKey("walk1")) {
-                walk1Aspect = SpriteBankHelper.MeasureOpaqueAspectRatio(rawSprites["walk1"]);
-            }
             for (int wi = 0; wi < walkCandidates.Length; wi++) {
                 if (rawSprites.ContainsKey(walkCandidates[wi])) {
-                    if (checkWalkAspect && wi > 0 && walk1Aspect > 0.01f) {
-                        float aspect = SpriteBankHelper.MeasureOpaqueAspectRatio(rawSprites[walkCandidates[wi]]);
-                        if (aspect < walk1Aspect * 0.78f) {
-                            continue;
-                        }
-                    }
                     loadedWalkFrames.Add(walkCandidates[wi]);
                 }
             }
@@ -2679,6 +2668,7 @@ ${speciesProfileInitCode}
             hopOffsetY = 0f;
             State = (rng.Next(2) == 0) ? "flip" : "spin_jump";
             StateTimer = 0.88f;
+            acrobaticCooldown = 7.0f + (float)(rng.NextDouble() * 5.0);
             SpawnMoveParticle();
             SpawnFloatingParticle("\u2726", Color.FromArgb(255, 250, 204, 21), 0.75f);
             SpawnFloatingParticle("\u26A1", Color.FromArgb(255, 56, 189, 248), 0.75f);
@@ -2861,22 +2851,40 @@ ${speciesProfileInitCode}
             float absMove = Math.Abs(movedPx);
             if (absMove < 0.005f) return;
             strideAccum += absMove;
-            // Sincronia real com distância percorrida: ~18px andando e ~24px correndo (proporcional à escala da espécie e P/M/G)
-            float effectiveStepScale = scaleFactor * GetEffectiveSpeciesScale();
-            float threshold = (isRunning ? 24.0f : 18.0f) * effectiveStepScale;
-            if (threshold < 10.0f) threshold = 10.0f;
+            int walkLen = (WalkFrames != null && WalkFrames.Length > 0) ? WalkFrames.Length : 4;
+            int runLen = (RunFrames != null && RunFrames.Length > 0) ? RunFrames.Length : 4;
+            // Calibração Mostarda v7/v10 proporcional ao PetW real:
+            // >=6 quadros: walk 11.5f * (PetW/188f) (min 6f) | run 17.5f * (PetW/188f) (min 9f)
+            // 4 quadros:   walk 18.0f * (PetW/188f) (min 10f) | run 26.0f * (PetW/188f) (min 12f)
+            float sizeRatio = (float)PetW / 188.0f;
+            float threshold;
+            if (isRunning) {
+                if (runLen >= 6) {
+                    threshold = 17.5f * sizeRatio;
+                    if (threshold < 9.0f) threshold = 9.0f;
+                } else {
+                    threshold = 26.0f * sizeRatio;
+                    if (threshold < 12.0f) threshold = 12.0f;
+                }
+            } else {
+                if (walkLen >= 6) {
+                    threshold = 11.5f * sizeRatio;
+                    if (threshold < 6.0f) threshold = 6.0f;
+                } else {
+                    threshold = 18.0f * sizeRatio;
+                    if (threshold < 10.0f) threshold = 10.0f;
+                }
+            }
             bool isQuadrupedGallop = (IsQuadruped() && Y >= GroundY - 2.0f &&
                 (State == "run" || State == "sprint" || State == "tag"));
             while (strideAccum >= threshold) {
                 strideAccum -= threshold;
                 if (isRunning) {
-                    int runLen = (RunFrames != null && RunFrames.Length > 0) ? RunFrames.Length : 4;
                     runCycleIdx = (runCycleIdx + 1) % runLen;
-                    if (isQuadrupedGallop && (runCycleIdx == 0 || runCycleIdx == 2)) {
+                    if (isQuadrupedGallop && (runCycleIdx == 0 || runCycleIdx == 2 || runCycleIdx == 4 || runCycleIdx == 6)) {
                         SpawnDustPuff();
                     }
                 } else {
-                    int walkLen = (WalkFrames != null && WalkFrames.Length > 0) ? WalkFrames.Length : 4;
                     walkCycleIdx = (walkCycleIdx + 1) % walkLen;
                 }
             }
@@ -3595,6 +3603,10 @@ ${speciesProfileInitCode}
             if (CrouchCooldown > 0f) {
                 CrouchCooldown -= dt;
                 if (CrouchCooldown < 0f) CrouchCooldown = 0f;
+            }
+            if (acrobaticCooldown > 0f) {
+                acrobaticCooldown -= dt;
+                if (acrobaticCooldown < 0f) acrobaticCooldown = 0f;
             }
             if (preyFlipCooldown > 0f) {
                 preyFlipCooldown -= dt;
@@ -4412,7 +4424,7 @@ ${speciesProfileInitCode}
                 else if (roll < 30 && HasSprite("stalk")) { State = "stalk"; StateTimer = 1.3f + (float)rng.NextDouble() * 0.7f; }
                 else if (roll < 56) { State = "run"; StateTimer = 1.6f + (float)rng.NextDouble() * 1.5f; FacingLeft = (rng.Next(2) == 0); }
                 else if (roll < 78) { State = "walk"; StateTimer = 1.6f + (float)rng.NextDouble() * 1.6f; FacingLeft = (rng.Next(2) == 0); }
-                else if (roll < 92) { TriggerAcrobaticFlip(); }
+                else if (roll < 92 && acrobaticCooldown <= 0f) { TriggerAcrobaticFlip(); }
                 else { State = "idle"; StateTimer = 0.9f + (float)rng.NextDouble() * 0.8f; }
             } else if (Profile.Personality == "carinhoso") {
                 if (roll < 34) { State = "walk"; StateTimer = 2.0f + (float)rng.NextDouble() * 2.0f; FacingLeft = (rng.Next(2) == 0); }

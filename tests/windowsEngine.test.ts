@@ -1125,17 +1125,27 @@ test('Surgical Windows C# 5.0 fixes: facingLockTimer anti-flip-flop, proportiona
     assert.ok(cs.includes(snippet), `Missing Fix 2 speciesScale snippet: ${snippet}`);
   }
 
-  // Fix 3: walk1..walk8 & run1..run8 dynamic loading + distance-synced 18/24px threshold (min 10f) + smooth 8.5f Vx
+  // Fix 3: walk1..walk8 & run1..run8 unfiltered loading + Mostarda v7/v10 calibrated stride thresholds + eletrico acrobaticCooldown
   for (const snippet of [
     'string[] walkCandidates = new string[] { "walk1", "walk2", "walk3", "walk4", "walk5", "walk6", "walk7", "walk8" };',
     'string[] runCandidates = new string[] { "run1", "run2", "run3", "run4", "run5", "run6", "run7", "run8" };',
-    'float effectiveStepScale = scaleFactor * GetEffectiveSpeciesScale();',
-    'float threshold = (isRunning ? 24.0f : 18.0f) * effectiveStepScale;',
+    'float sizeRatio = (float)PetW / 188.0f;',
+    'threshold = 17.5f * sizeRatio;',
+    'if (threshold < 9.0f) threshold = 9.0f;',
+    'threshold = 26.0f * sizeRatio;',
+    'if (threshold < 12.0f) threshold = 12.0f;',
+    'threshold = 11.5f * sizeRatio;',
+    'if (threshold < 6.0f) threshold = 6.0f;',
+    'threshold = 18.0f * sizeRatio;',
     'if (threshold < 10.0f) threshold = 10.0f;',
+    'private float acrobaticCooldown = 0f;',
+    'acrobaticCooldown = 7.0f + (float)(rng.NextDouble() * 5.0);',
+    'else if (roll < 92 && acrobaticCooldown <= 0f) { TriggerAcrobaticFlip(); }',
     'Vx += (targetVx - Vx) * Math.Min(1.0f, dt * 8.5f);',
   ]) {
-    assert.ok(cs.includes(snippet), `Missing Fix 3 distance-stride/Vx snippet: ${snippet}`);
+    assert.ok(cs.includes(snippet), `Missing Fix 3 calibrated stride/cooldown snippet: ${snippet}`);
   }
+  assert.equal(cs.includes('walk1Aspect * 0.78f'), false, 'Must NOT discard narrow walk3/walk7 frames by aspect ratio');
 
   // Fix 4: Fluid Duo tag (3-5 swaps, 1.18x chaser, <110px corner dribble, 0.35f catch, POW!, strict opposite sepDirA/-sepDirA),
   // 2-phase nap_together (>14f walk, 0.90s sleep breath, 10-14s wake via stretch, click/drag cancel on nap_together/tag)

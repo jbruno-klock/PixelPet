@@ -155,3 +155,178 @@ export function detectGrayMannequinCells(params: {
     coloredSiblingCount: coloredSiblings.length,
   };
 }
+
+export const WALK_RUN_CLONE_SIMILARITY_THRESHOLD = 0.93;
+
+interface NormalizedAlphaMask {
+  width: number;
+  height: number;
+  centerX: number;
+  bottomY: number;
+  opaqueOffsets: Set<number>;
+}
+
+function decodePngDataUrlToBuffer(dataUrl: string): Buffer | null {
+  if (typeof dataUrl !== 'string') return null;
+  const match = /^data:image\/png;base64,([A-Za-z0-9+/=]+)$/.exec(dataUrl.trim());
+  if (!match) return null;
+  try {
+    return Buffer.from(match[1], 'base64');
+  } catch {
+    return null;
+  }
+}
+
+function extractNormalizedAlphaMask(pngBuffer: Buffer): NormalizedAlphaMask | null {
+  try {
+    const png = PNG.sync.read(pngBuffer);
+    const { width, height, data } = png;
+    let minX = width;
+    let maxX = -1;
+    let minY = height;
+    let maxY = -1;
+
+    for (let y = 0; y < height; y++) {
+      for (let x = 0; x < width; x++) {
+        if (data[((y * width + x) << 2) + 3] >= 128) {
+          if (x < minX) minX = x;
+          if (x > maxX) maxX = x;
+          if (y < minY) minY = y;
+          if (y > maxY) maxY = y;
+        }
+      }
+    }
+
+    if (maxX < minX || maxY < minY) {
+      return null;
+    }
+
+    const centerX = Math.round((minX + maxX) / 2);
+    const bottomY = maxY;
+    const opaqueOffsets = new Set<number>();
+    // Pack normalized (dx, dy) into a single integer key with generous offset
+    const STRIDE = 4096;
+    const HALF = 2048;
+
+    for (let y = minY; y <= maxY; y++) {
+      const dy = y - bottomY + HALF;
+      for (let x = minX; x <= maxX; x++) {
+        if (data[((y * width + x) << 2) + 3] >= 128) {
+          const dx = x - centerX + HALF;
+          opaqueOffsets.add(dy * STRIDE + dx);
+        }
+      }
+    }
+
+    return { width, height, centerX, bottomY, opaqueOffsets };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Computes silhouette similarity (IoU = 1 - XOR/Union) between two cropped PNG sprites
+ * after normalizing both alpha masks by their horizontal center and bottom base.
+ */
+export function computeNormalizedAlphaMaskIoU(
+  pngBufferA: Buffer,
+  pngBufferB: Buffer
+): number | null {
+  const maskA = extractNormalizedAlphaMask(pngBufferA);
+  const maskB = extractNormalizedAlphaMask(pngBufferB);
+  if (!maskA || !maskB || maskA.opaqueOffsets.size === 0 || maskB.opaqueOffsets.size === 0) {
+    return null;
+  }
+
+  let intersection = 0;
+  const smaller =
+    maskA.opaqueOffsets.size <= maskB.opaqueOffsets.size
+      ? maskA.opaqueOffsets
+      : maskB.opaqueOffsets;
+  const larger =
+    smaller === maskA.opaqueOffsets ? maskB.opaqueOffsets : maskA.opaqueOffsets;
+
+  for (const key of smaller) {
+    if (larger.has(key)) {
+      intersection++;
+    }
+  }
+
+  const union = maskA.opaqueOffsets.size + maskB.opaqueOffsets.size - intersection;
+  if (union <= 0) return 0;
+  return Number((intersection / union).toFixed(4));
+}
+
+export interface WalkRunCloneDetectionResult {
+  isCloned: boolean;
+  checkedPoses: string[];
+  minPairSimilarity: number;
+  avgSimilarity: number;
+}
+
+/**
+ * Post-crop anti-clone silhouette validator for walk/run sheets:
+ * Compares the normalized center/base alpha-mask IoU of the first 3 frames
+ * (e.g. walk1, walk2, walk3). If all 3 frames have pairwise similarity > 0.93,
+ * flags the sheet as stiff/cloned so the orchestrator can trigger max 1 auto-retry.
+ */
+export function detectClonedWalkRunFrames(
+  sprites: Array<{ name: string; dataUrl: string }>,
+  threshold = WALK_RUN_CLONE_SIMILARITY_THRESHOLD
+): WalkRunCloneDetectionResult {
+  const empty: WalkRunCloneDetectionResult = {
+    isCloned: false,
+    checkedPoses: [],
+    minPairSimilarity: 0,
+    avgSimilarity: 0,
+  };
+  if (!Array.isArray(sprites) || sprites.length < 3) {
+    return empty;
+  }
+
+  const byName = new Map(sprites.map((s) => [s.name.toLowerCase(), s]));
+  const preferredTriples = [
+    ['walk1', 'walk2', 'walk3'],
+    ['walk5', 'walk6', 'walk7'],
+    ['run1', 'run2', 'run3'],
+    ['run5', 'run6', 'run7'],
+  ];
+
+  let chosen: Array<{ name: string; dataUrl: string }> | null = null;
+  for (const triple of preferredTriples) {
+    const found = triple
+      .map((name) => byName.get(name))
+      .filter((item): item is { name: string; dataUrl: string } => Boolean(item));
+    if (found.length === 3) {
+      chosen = found;
+      break;
+    }
+  }
+
+  if (!chosen) {
+    chosen = sprites.slice(0, 3);
+  }
+
+  const bufs = chosen.map((s) => decodePngDataUrlToBuffer(s.dataUrl));
+  if (bufs.some((b) => !b)) {
+    return empty;
+  }
+
+  const sim12 = computeNormalizedAlphaMaskIoU(bufs[0]!, bufs[1]!);
+  const sim23 = computeNormalizedAlphaMaskIoU(bufs[1]!, bufs[2]!);
+  const sim13 = computeNormalizedAlphaMaskIoU(bufs[0]!, bufs[2]!);
+  if (sim12 === null || sim23 === null || sim13 === null) {
+    return empty;
+  }
+
+  const minPairSimilarity = Number(Math.min(sim12, sim23, sim13).toFixed(4));
+  const avgSimilarity = Number(((sim12 + sim23 + sim13) / 3).toFixed(4));
+  const isCloned = sim12 > threshold && sim23 > threshold && sim13 > threshold;
+
+  return {
+    isCloned,
+    checkedPoses: chosen.map((s) => s.name),
+    minPairSimilarity,
+    avgSimilarity,
+  };
+}

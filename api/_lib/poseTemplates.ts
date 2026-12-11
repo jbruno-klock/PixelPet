@@ -20,7 +20,11 @@ export type TemplateBaseSheetKey =
   | 'base_core_b'
   | 'base_tap'
   | 'base_walk'
-  | 'base_run';
+  | 'base_walk_a'
+  | 'base_walk_b'
+  | 'base_run'
+  | 'base_run_a'
+  | 'base_run_b';
 
 export type TemplatePersonalitySlug =
   | 'carinhoso'
@@ -172,6 +176,10 @@ export function uses8FrameLocomotionTemplates(archetype: TemplateArchetypeId): b
   return archetype === 'quadruped_cat' || archetype === 'quadruped_dog';
 }
 
+export function usesSplit2x2LocomotionTemplates(archetype: TemplateArchetypeId): boolean {
+  return archetype === 'quadruped_cat';
+}
+
 export function getBaseTemplateSheetSpec(
   archetype: TemplateArchetypeId,
   sheetKey: TemplateBaseSheetKey
@@ -225,6 +233,54 @@ export function getBaseTemplateSheetSpec(
         rows: 2,
         aspectRatio: '4:3',
         poses: ['tap1', 'tap2', 'tap3', 'tap4'],
+      };
+    case 'base_walk_a':
+      return {
+        sheet: 'base_walk_a',
+        sheetKey: 'base_walk_a',
+        fileStem: 'base_walk_a',
+        publicBasePath: `${baseDir}/base_walk_a`,
+        labelPt: 'Folha Caminhada A 2x2 (walk1..walk4)',
+        cols: 2,
+        rows: 2,
+        aspectRatio: '4:3',
+        poses: ['walk1', 'walk2', 'walk3', 'walk4'],
+      };
+    case 'base_walk_b':
+      return {
+        sheet: 'base_walk_b',
+        sheetKey: 'base_walk_b',
+        fileStem: 'base_walk_b',
+        publicBasePath: `${baseDir}/base_walk_b`,
+        labelPt: 'Folha Caminhada B 2x2 (walk5..walk8)',
+        cols: 2,
+        rows: 2,
+        aspectRatio: '4:3',
+        poses: ['walk5', 'walk6', 'walk7', 'walk8'],
+      };
+    case 'base_run_a':
+      return {
+        sheet: 'base_run_a',
+        sheetKey: 'base_run_a',
+        fileStem: 'base_run_a',
+        publicBasePath: `${baseDir}/base_run_a`,
+        labelPt: 'Folha Corrida A 2x2 (run1..run4)',
+        cols: 2,
+        rows: 2,
+        aspectRatio: '4:3',
+        poses: ['run1', 'run2', 'run3', 'run4'],
+      };
+    case 'base_run_b':
+      return {
+        sheet: 'base_run_b',
+        sheetKey: 'base_run_b',
+        fileStem: 'base_run_b',
+        publicBasePath: `${baseDir}/base_run_b`,
+        labelPt: 'Folha Corrida B 2x2 (run5..run8)',
+        cols: 2,
+        rows: 2,
+        aspectRatio: '4:3',
+        poses: ['run5', 'run6', 'run7', 'run8'],
       };
     case 'base_walk':
       return {
@@ -294,8 +350,17 @@ export function getArchetypeTemplateSheets(
     getBaseTemplateSheetSpec(archetype, 'base_core_a'),
     getBaseTemplateSheetSpec(archetype, 'base_core_b'),
     getBaseTemplateSheetSpec(archetype, 'base_tap'),
-    getBaseTemplateSheetSpec(archetype, 'base_walk'),
-    getBaseTemplateSheetSpec(archetype, 'base_run'),
+    ...(usesSplit2x2LocomotionTemplates(archetype)
+      ? [
+          getBaseTemplateSheetSpec(archetype, 'base_walk_a'),
+          getBaseTemplateSheetSpec(archetype, 'base_walk_b'),
+          getBaseTemplateSheetSpec(archetype, 'base_run_a'),
+          getBaseTemplateSheetSpec(archetype, 'base_run_b'),
+        ]
+      : [
+          getBaseTemplateSheetSpec(archetype, 'base_walk'),
+          getBaseTemplateSheetSpec(archetype, 'base_run'),
+        ]),
   ];
   const personalitySheet = getPersonalityTemplateSheetSpec(archetype, personality);
   if (personalitySheet) {
@@ -350,7 +415,11 @@ export function isTemplateSheetKind(sheet: SpriteSheetKind): boolean {
     sheet === 'base_core_b' ||
     sheet === 'base_tap' ||
     sheet === 'base_walk' ||
+    sheet === 'base_walk_a' ||
+    sheet === 'base_walk_b' ||
     sheet === 'base_run' ||
+    sheet === 'base_run_a' ||
+    sheet === 'base_run_b' ||
     sheet === 'personality' ||
     sheet === 'tumble'
   );
@@ -367,7 +436,11 @@ export function getTemplateSheetSpecByKey(params: {
     case 'base_core_b':
     case 'base_tap':
     case 'base_walk':
+    case 'base_walk_a':
+    case 'base_walk_b':
     case 'base_run':
+    case 'base_run_a':
+    case 'base_run_b':
       return getBaseTemplateSheetSpec(params.archetype, params.sheet);
     case 'personality':
       return getPersonalityTemplateSheetSpec(params.archetype, params.personality);

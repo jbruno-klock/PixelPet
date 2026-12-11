@@ -18,18 +18,26 @@ import {
 import {
   fetchTemplateImageWithFallback,
   getClientArchetypeTemplateSheets,
+  getClientLegacyLocomotionFallbackSpec,
   resolveClientDuoPairKey,
   resolveClientTemplateArchetype,
 } from '../src/lib/templateLoader.js';
 import {
   CRITICAL_FULL_SHEET_RECOLOR_RULE,
+  EXACT_SILHOUETTE_LEG_ANGLE_TRACE_RULE,
+  GRAB_DANGLING_SILHOUETTE_RULE,
+  STRICT_COAT_FIDELITY_RULE,
   buildDuoTumbleReskinPrompt,
   buildTemplateReskinPrompt,
 } from '../api/_lib/spritePrompts.js';
 import {
+  WALK_RUN_CLONE_SIMILARITY_THRESHOLD,
+  computeNormalizedAlphaMaskIoU,
+  detectClonedWalkRunFrames,
   detectGrayMannequinCells,
   measurePngDataUrlColorMetrics,
 } from '../api/_lib/templateColorCheck.js';
+import { sliceAndProcessSpriteSheet } from '../api/_lib/spriteProcessor.js';
 import { DEFAULT_PALETTES, buildDefaultSpeciesProfile } from '../api/_lib/defaults.js';
 import { buildOrderZipBuffer } from '../api/_lib/handlers/pipelinePackage.js';
 import { buildWindowsEnginePs1 } from '../api/_lib/windowsEngine.js';
@@ -92,42 +100,76 @@ test('Block 2a: universal archetype resolver maps all 8 species identically on b
   }
 });
 
-test('Block 2b: manifest defines exact base grids (4x2 walk/run for cat/dog, 2x2 for others) and 4 personality packs (none for personalizado)', () => {
+test('Block 2b: manifest defines 4 split 2x2 walk/run sheets for quadruped_cat (4:3), 4x2 for quadruped_dog, 2x2 for others, and 4 personality packs', () => {
   assert.deepEqual(TEMPLATE_EXTENSIONS_ORDER, ['.png', '.jpg', '.jpeg']);
 
-  // Cat & Dog: 4x2 walk1..walk8 & run1..run8
-  for (const arch of ['quadruped_cat', 'quadruped_dog'] as const) {
-    const sheets = getArchetypeTemplateSheets(arch, 'carinhoso');
-    const clientSheets = getClientArchetypeTemplateSheets(arch, 'carinhoso');
-    assert.equal(sheets.length, 6);
-    assert.equal(clientSheets.length, 6);
+  // quadruped_cat: 4 split 2x2 sheets at native 4:3 (base_walk_a/b + base_run_a/b) => 8 sheets with personality
+  const catSheets = getArchetypeTemplateSheets('quadruped_cat', 'carinhoso');
+  const catClientSheets = getClientArchetypeTemplateSheets('quadruped_cat', 'carinhoso');
+  assert.equal(catSheets.length, 8);
+  assert.equal(catClientSheets.length, 8);
+  assert.equal(catSheets[0].sheetKey, 'base_core_a', 'base_core_a MUST be strictly first so idle1 anchor is extracted first');
 
-    const byKey = new Map(sheets.map((s) => [s.sheetKey, s]));
-    assert.equal(byKey.get('base_core_a')?.cols, 3);
-    assert.equal(byKey.get('base_core_a')?.rows, 3);
-    assert.equal(byKey.get('base_core_a')?.poses.length, 9);
+  const catByKey = new Map(catSheets.map((s) => [s.sheetKey, s]));
+  assert.equal(catByKey.get('base_core_a')?.cols, 3);
+  assert.equal(catByKey.get('base_core_a')?.rows, 3);
+  assert.equal(catByKey.get('base_core_a')?.poses.length, 9);
 
-    assert.equal(byKey.get('base_core_b')?.cols, 3);
-    assert.equal(byKey.get('base_core_b')?.rows, 2);
-    assert.equal(byKey.get('base_core_b')?.poses.length, 6);
+  assert.equal(catByKey.get('base_core_b')?.cols, 3);
+  assert.equal(catByKey.get('base_core_b')?.rows, 2);
+  assert.equal(catByKey.get('base_core_b')?.poses.length, 6);
 
-    assert.equal(byKey.get('base_tap')?.cols, 2);
-    assert.equal(byKey.get('base_tap')?.rows, 2);
-    assert.deepEqual(byKey.get('base_tap')?.poses, ['tap1', 'tap2', 'tap3', 'tap4']);
+  assert.equal(catByKey.get('base_tap')?.cols, 2);
+  assert.equal(catByKey.get('base_tap')?.rows, 2);
+  assert.deepEqual(catByKey.get('base_tap')?.poses, ['tap1', 'tap2', 'tap3', 'tap4']);
 
-    assert.equal(byKey.get('base_walk')?.cols, 4);
-    assert.equal(byKey.get('base_walk')?.rows, 2);
-    assert.equal(byKey.get('base_walk')?.poses.length, 8);
-    assert.equal(byKey.get('base_walk')?.poses[7], 'walk8');
+  assert.equal(catByKey.get('base_walk_a')?.cols, 2);
+  assert.equal(catByKey.get('base_walk_a')?.rows, 2);
+  assert.equal(catByKey.get('base_walk_a')?.aspectRatio, '4:3');
+  assert.deepEqual(catByKey.get('base_walk_a')?.poses, ['walk1', 'walk2', 'walk3', 'walk4']);
+  assert.equal(catByKey.get('base_walk_a')?.publicBasePath, '/templates/quadruped_cat/base_walk_a');
 
-    assert.equal(byKey.get('base_run')?.cols, 4);
-    assert.equal(byKey.get('base_run')?.rows, 2);
-    assert.equal(byKey.get('base_run')?.poses.length, 8);
-    assert.equal(byKey.get('base_run')?.poses[7], 'run8');
+  assert.equal(catByKey.get('base_walk_b')?.cols, 2);
+  assert.equal(catByKey.get('base_walk_b')?.rows, 2);
+  assert.equal(catByKey.get('base_walk_b')?.aspectRatio, '4:3');
+  assert.deepEqual(catByKey.get('base_walk_b')?.poses, ['walk5', 'walk6', 'walk7', 'walk8']);
+  assert.equal(catByKey.get('base_walk_b')?.publicBasePath, '/templates/quadruped_cat/base_walk_b');
 
-    assert.equal(byKey.get('personality')?.publicBasePath, `/templates/${arch}/personalities/carinhoso`);
-    assert.deepEqual(byKey.get('personality')?.poses, ['purr_rub', 'knead1', 'knead2', 'beg_hug']);
-  }
+  assert.equal(catByKey.get('base_run_a')?.cols, 2);
+  assert.equal(catByKey.get('base_run_a')?.rows, 2);
+  assert.equal(catByKey.get('base_run_a')?.aspectRatio, '4:3');
+  assert.deepEqual(catByKey.get('base_run_a')?.poses, ['run1', 'run2', 'run3', 'run4']);
+  assert.equal(catByKey.get('base_run_a')?.publicBasePath, '/templates/quadruped_cat/base_run_a');
+
+  assert.equal(catByKey.get('base_run_b')?.cols, 2);
+  assert.equal(catByKey.get('base_run_b')?.rows, 2);
+  assert.equal(catByKey.get('base_run_b')?.aspectRatio, '4:3');
+  assert.deepEqual(catByKey.get('base_run_b')?.poses, ['run5', 'run6', 'run7', 'run8']);
+  assert.equal(catByKey.get('base_run_b')?.publicBasePath, '/templates/quadruped_cat/base_run_b');
+
+  assert.equal(catByKey.get('personality')?.publicBasePath, '/templates/quadruped_cat/personalities/carinhoso');
+  assert.deepEqual(catByKey.get('personality')?.poses, ['purr_rub', 'knead1', 'knead2', 'beg_hug']);
+
+  // Client legacy fallback spec for quadruped_cat still resolves single-file base_walk / base_run when split PNGs are absent
+  const legacyCatWalk = getClientLegacyLocomotionFallbackSpec('quadruped_cat', 'base_walk');
+  assert.equal(legacyCatWalk.cols, 4);
+  assert.equal(legacyCatWalk.rows, 2);
+  assert.equal(legacyCatWalk.publicBasePath, '/templates/quadruped_cat/base_walk');
+
+  // quadruped_dog: keeps single-file 4x2 walk1..walk8 & run1..run8 => 6 sheets
+  const dogSheets = getArchetypeTemplateSheets('quadruped_dog', 'carinhoso');
+  const dogClientSheets = getClientArchetypeTemplateSheets('quadruped_dog', 'carinhoso');
+  assert.equal(dogSheets.length, 6);
+  assert.equal(dogClientSheets.length, 6);
+  const dogByKey = new Map(dogSheets.map((s) => [s.sheetKey, s]));
+  assert.equal(dogByKey.get('base_walk')?.cols, 4);
+  assert.equal(dogByKey.get('base_walk')?.rows, 2);
+  assert.equal(dogByKey.get('base_walk')?.poses.length, 8);
+  assert.equal(dogByKey.get('base_walk')?.poses[7], 'walk8');
+  assert.equal(dogByKey.get('base_run')?.cols, 4);
+  assert.equal(dogByKey.get('base_run')?.rows, 2);
+  assert.equal(dogByKey.get('base_run')?.poses.length, 8);
+  assert.equal(dogByKey.get('base_run')?.poses[7], 'run8');
 
   // Non-cat/dog archetypes: 2x2 walk1..walk4 & run1..run4
   for (const arch of ['flyer_insect', 'flyer_bird', 'hopper_rabbit', 'crawler_snake', 'crawler_turtle', 'aquatic_fish'] as const) {
@@ -152,10 +194,10 @@ test('Block 2b: manifest defines exact base grids (4x2 walk/run for cat/dog, 2x2
     '/templates/quadruped_cat/personalities/dorminhoco'
   );
 
-  // 'personalizado' MUST NOT load a fixed personality template sheet
+  // 'personalizado' MUST NOT load a fixed personality template sheet (7 base sheets for quadruped_cat)
   assert.equal(getPersonalityTemplateSheetSpec('quadruped_cat', 'personalizado'), null);
-  assert.equal(getArchetypeTemplateSheets('quadruped_cat', 'personalizado').length, 5);
-  assert.equal(getClientArchetypeTemplateSheets('quadruped_cat', 'personalizado').length, 5);
+  assert.equal(getArchetypeTemplateSheets('quadruped_cat', 'personalizado').length, 7);
+  assert.equal(getClientArchetypeTemplateSheets('quadruped_cat', 'personalizado').length, 7);
 });
 
 test('Block 2c: fetchTemplateImageWithFallback tries .png -> .jpg -> .jpeg, rejects SPA text/html 200 fallbacks, and validates magic bytes', async () => {
@@ -227,10 +269,10 @@ test('Block 3 & 4a: Duo pair resolver and faithful Template / Duo Tumble Reskin 
   assert.equal(tumbleSpec.publicBasePath, '/templates/duo/cat_cat/tumble');
   assert.deepEqual(tumbleSpec.poses, ['tumble1', 'tumble2', 'tumble3', 'tumble4']);
 
-  // Block 3: Template reskin prompt (with IMAGE 3 anchor)
+  // Block 3: Template reskin prompt (with IMAGE 3 anchor) on 2x2 base_walk_a
   const catProfile = buildDefaultSpeciesProfile('gato', 'Gato');
   const walkSpec = getArchetypeTemplateSheets('quadruped_cat', 'carinhoso').find(
-    (s) => s.sheetKey === 'base_walk'
+    (s) => s.sheetKey === 'base_walk_a'
   )!;
   const reskinPrompt = buildTemplateReskinPrompt({
     pet: {
@@ -240,19 +282,21 @@ test('Block 3 & 4a: Duo pair resolver and faithful Template / Duo Tumble Reskin 
       accessories: ['coleira'],
       selectedAccessory: 'coleira',
     },
-    characterSheet: 'Gata tricolor fofa',
+    characterSheet: 'Gata siamesa de pelagem creme lisa sem listras',
     palette: DEFAULT_PALETTES.gato,
     templateSpec: walkSpec,
     speciesProfile: catProfile,
     hasAnchorSprite: true,
   });
-  assert.ok(reskinPrompt.includes('IMAGE 1 is the MASTER POSE & GRID TEMPLATE (4 columns x 2 rows = 8 cells)'));
+  assert.ok(reskinPrompt.includes('IMAGE 1 is the MASTER POSE & GRID TEMPLATE (2 columns x 2 rows = 4 cells)'));
   assert.ok(reskinPrompt.includes('IMAGE 2 is the CUSTOMER\'S REAL PET PHOTO'));
   assert.ok(reskinPrompt.includes('IMAGE 3 is the APPROVED 16-BIT PIXEL ART ANCHOR SPRITE'));
   assert.ok(reskinPrompt.includes('#E6E6E6'));
   assert.ok(reskinPrompt.includes('#FF00FF'));
   assert.ok(reskinPrompt.includes('ACCESSORY LOCK'));
-  assert.ok(reskinPrompt.includes('Row 2, Col 4 = walk8'));
+  assert.ok(reskinPrompt.includes('Row 2, Col 2 = walk4'));
+  assert.ok(reskinPrompt.includes(EXACT_SILHOUETTE_LEG_ANGLE_TRACE_RULE));
+  assert.ok(reskinPrompt.includes(STRICT_COAT_FIDELITY_RULE));
 
   // Block 4: Duo tumble reskin prompt (two distinct gray mannequins)
   const tumblePrompt = buildDuoTumbleReskinPrompt({
@@ -372,7 +416,7 @@ test('Anti-mannequin guard: CRITICAL FULL-SHEET RECOLOR RULE in reskin prompts +
   const catProfile = buildDefaultSpeciesProfile('gato', 'Gato');
   const dorminhocoSpec = getPersonalityTemplateSheetSpec('quadruped_cat', 'dorminhoco')!;
   const walkSpec = getArchetypeTemplateSheets('quadruped_cat', 'dorminhoco').find(
-    (s) => s.sheetKey === 'base_walk'
+    (s) => s.sheetKey === 'base_walk_a'
   )!;
 
   // 1. Exact CRITICAL FULL-SHEET RECOLOR RULE present on BOTH base sheets and personality sheets
@@ -477,6 +521,144 @@ test('Anti-mannequin guard: CRITICAL FULL-SHEET RECOLOR RULE in reskin prompts +
     ],
   });
   assert.deepEqual(darkCellCheck.suspectPoses, []);
+});
+
+test('2x2 Walk/Run Locks, Dangling Grab Lock, Anti-Clone IoU Validator, and Narrow-Frame Cropper Preservation', () => {
+  const catProfile = buildDefaultSpeciesProfile('gato', 'Gato');
+  const catSheets = getArchetypeTemplateSheets('quadruped_cat', 'eletrico');
+  const byKey = new Map(catSheets.map((s) => [s.sheetKey, s]));
+
+  // 1. All 4 split walk/run sheets inject EXACT SILHOUETTE & LEG-ANGLE TRACE + STRICT COAT FIDELITY
+  for (const key of ['base_walk_a', 'base_walk_b', 'base_run_a', 'base_run_b'] as const) {
+    const prompt = buildTemplateReskinPrompt({
+      pet: { name: 'Luna', animalType: 'gato', personality: 'eletrico', accessories: [] },
+      characterSheet: 'Gata siamesa creme com orelhas e pontas chocolate.',
+      palette: DEFAULT_PALETTES.gato,
+      templateSpec: byKey.get(key)!,
+      speciesProfile: catProfile,
+      hasAnchorSprite: true,
+    });
+    assert.ok(prompt.includes(EXACT_SILHOUETTE_LEG_ANGLE_TRACE_RULE), `${key} missing silhouette trace rule`);
+    assert.ok(prompt.includes(STRICT_COAT_FIDELITY_RULE), `${key} missing strict coat fidelity rule`);
+  }
+
+  // 2. base_core_b injects the dangling grab lock (Cell 4, bottom-left, never upright)
+  const coreBPrompt = buildTemplateReskinPrompt({
+    pet: { name: 'Luna', animalType: 'gato', personality: 'eletrico', accessories: [] },
+    characterSheet: 'Gata siamesa.',
+    palette: DEFAULT_PALETTES.gato,
+    templateSpec: byKey.get('base_core_b')!,
+    speciesProfile: catProfile,
+    hasAnchorSprite: true,
+  });
+  assert.ok(coreBPrompt.includes(GRAB_DANGLING_SILHOUETTE_RULE), 'base_core_b missing GRAB_DANGLING_SILHOUETTE_RULE');
+  assert.ok(coreBPrompt.includes('Cell 4 (`grab`, bottom-left)'), 'base_core_b must lock Cell 4 grab pose');
+
+  // 3. cloneRetry reinforces bent lifted front paw on walk2 and crossed legs under belly on walk3
+  const cloneRetryPrompt = buildTemplateReskinPrompt({
+    pet: { name: 'Luna', animalType: 'gato', personality: 'eletrico', accessories: [] },
+    characterSheet: 'Gata siamesa.',
+    palette: DEFAULT_PALETTES.gato,
+    templateSpec: byKey.get('base_walk_a')!,
+    speciesProfile: catProfile,
+    hasAnchorSprite: true,
+    cloneRetry: true,
+  });
+  assert.ok(cloneRetryPrompt.includes('MANDATORY ANTI-CLONE CORRECTION'));
+  assert.ok(cloneRetryPrompt.includes('walk2 MUST clearly show the front paw lifted and bent forward off the ground'));
+  assert.ok(cloneRetryPrompt.includes('walk3 MUST clearly show the legs crossed tightly underneath the belly'));
+
+  // 4. Anti-clone normalized alpha-mask IoU validator (> 0.93 triggers; genuinely distinct silhouettes pass)
+  assert.equal(WALK_RUN_CLONE_SIMILARITY_THRESHOLD, 0.93);
+
+  function makeSilhouettePng(rects: Array<[number, number, number, number]>): { buf: Buffer; dataUrl: string } {
+    const png = new PNG({ width: 64, height: 64 });
+    for (const [x0, y0, w, h] of rects) {
+      for (let y = y0; y < y0 + h; y++) {
+        for (let x = x0; x < x0 + w; x++) {
+          if (x < 0 || x >= 64 || y < 0 || y >= 64) continue;
+          const idx = (y * 64 + x) << 2;
+          png.data[idx] = 220;
+          png.data[idx + 1] = 140;
+          png.data[idx + 2] = 60;
+          png.data[idx + 3] = 255;
+        }
+      }
+    }
+    const buf = PNG.sync.write(png);
+    return { buf, dataUrl: `data:image/png;base64,${buf.toString('base64')}` };
+  }
+
+  // Cloned stiff cat (same silhouette, slightly shifted horizontally in canvas -> normalized IoU = 1.0 > 0.93)
+  const stiffA = makeSilhouettePng([[16, 20, 30, 18], [18, 38, 6, 16], [38, 38, 6, 16]]);
+  const stiffB = makeSilhouettePng([[19, 20, 30, 18], [21, 38, 6, 16], [41, 38, 6, 16]]);
+  const stiffC = makeSilhouettePng([[15, 20, 30, 18], [17, 38, 6, 16], [37, 38, 6, 16]]);
+
+  assert.equal(computeNormalizedAlphaMaskIoU(stiffA.buf, stiffB.buf), 1);
+  const clonedCheck = detectClonedWalkRunFrames([
+    { name: 'walk1', dataUrl: stiffA.dataUrl },
+    { name: 'walk2', dataUrl: stiffB.dataUrl },
+    { name: 'walk3', dataUrl: stiffC.dataUrl },
+    { name: 'walk4', dataUrl: stiffA.dataUrl },
+  ]);
+  assert.equal(clonedCheck.isCloned, true);
+  assert.ok(clonedCheck.minPairSimilarity > 0.93);
+
+  // Genuine varied 3-phase walk: wide stride -> lifted bent front paw -> narrow passing under belly
+  const walk1 = makeSilhouettePng([[14, 22, 34, 16], [10, 38, 7, 18], [44, 38, 7, 18]]);
+  const walk2 = makeSilhouettePng([[16, 20, 32, 16], [42, 30, 12, 8], [18, 36, 7, 20]]);
+  const walk3 = makeSilhouettePng([[20, 22, 24, 16], [28, 38, 8, 18]]);
+
+  const variedCheck = detectClonedWalkRunFrames([
+    { name: 'walk1', dataUrl: walk1.dataUrl },
+    { name: 'walk2', dataUrl: walk2.dataUrl },
+    { name: 'walk3', dataUrl: walk3.dataUrl },
+    { name: 'walk4', dataUrl: walk1.dataUrl },
+  ]);
+  assert.equal(variedCheck.isCloned, false);
+  assert.ok(variedCheck.minPairSimilarity < 0.93);
+
+  // 5. Cropper preserves narrower passing frames (walk3 / run4) without discarding or overwriting them
+  const sheetPng = new PNG({ width: 240, height: 180 });
+  // Fill pure #FF00FF magenta background
+  for (let i = 0; i < 240 * 180; i++) {
+    sheetPng.data[i * 4] = 255;
+    sheetPng.data[i * 4 + 1] = 0;
+    sheetPng.data[i * 4 + 2] = 255;
+    sheetPng.data[i * 4 + 3] = 255;
+  }
+  const paintRect = (x0: number, y0: number, w: number, h: number, r: number, g: number, b: number) => {
+    for (let y = y0; y < y0 + h; y++) {
+      for (let x = x0; x < x0 + w; x++) {
+        const idx = (y * 240 + x) << 2;
+        sheetPng.data[idx] = r;
+        sheetPng.data[idx + 1] = g;
+        sheetPng.data[idx + 2] = b;
+        sheetPng.data[idx + 3] = 255;
+      }
+    }
+  };
+  // Cell 1 (walk1): wide (68x48)
+  paintRect(24, 24, 68, 48, 220, 140, 60);
+  // Cell 2 (walk2): medium (60x48)
+  paintRect(148, 24, 60, 48, 220, 140, 60);
+  // Cell 3 (walk3): intentionally NARROW passing silhouette (32x52, < 50% width of walk1)
+  paintRect(44, 112, 32, 52, 220, 140, 60);
+  // Cell 4 (walk4): wide (66x48)
+  paintRect(146, 116, 66, 48, 220, 140, 60);
+
+  const slicedResult = sliceAndProcessSpriteSheet({
+    imageBuffer: PNG.sync.write(sheetPng),
+    cols: 2,
+    rows: 2,
+    poseNames: ['walk1', 'walk2', 'walk3', 'walk4'],
+    sheet: 'base_walk_a',
+  });
+  const sliced = slicedResult.sprites;
+  assert.equal(sliced.length, 4);
+  const slicedWalk3 = sliced.find((s) => s.name === 'walk3')!;
+  assert.ok(slicedWalk3, 'walk3 must be preserved by cropper');
+  assert.ok(slicedWalk3.dataUrl !== sliced[0].dataUrl, 'narrow walk3 must NOT be overwritten with walk1');
 });
 
 test('Vercel ESM isolation: api/_lib/poseTemplates.ts and templateColorCheck.ts have zero /src imports and .js extensions on relative imports', () => {

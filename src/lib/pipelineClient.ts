@@ -48,6 +48,8 @@ export interface CroppedSheetApiResponse {
   neutralAnchorHeight?: number;
   anchorSaturation?: number;
   grayMannequinPoses?: string[];
+  clonedLocomotionDetected?: boolean;
+  locomotionSimilarity?: number;
   pwaToken?: string | null;
   error?: string;
 }

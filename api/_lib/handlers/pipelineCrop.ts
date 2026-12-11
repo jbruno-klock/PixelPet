@@ -25,6 +25,7 @@ import {
   type TemplateArchetypeId,
 } from '../poseTemplates.js';
 import {
+  detectClonedWalkRunFrames,
   detectGrayMannequinCells,
   measurePngDataUrlColorMetrics,
   type SpriteCellColorMetric,
@@ -50,7 +51,11 @@ const VALID_SHEETS = new Set<SpriteSheetKind>([
   'base_core_b',
   'base_tap',
   'base_walk',
+  'base_walk_a',
+  'base_walk_b',
   'base_run',
+  'base_run_a',
+  'base_run_b',
   'personality',
   'tumble',
 ]);
@@ -63,7 +68,11 @@ function getCropStageLabel(sheet: SpriteSheetKind): string {
   if (sheet === 'base_core_a') return 'Recorte por detecção de ilhas — Molde Base A (3x3)';
   if (sheet === 'base_core_b') return 'Recorte por detecção de ilhas — Molde Base B (3x2)';
   if (sheet === 'base_tap') return 'Recorte por detecção de ilhas — Molde Interação (2x2)';
+  if (sheet === 'base_walk_a') return 'Recorte por detecção de ilhas — Molde Caminhada A (2x2)';
+  if (sheet === 'base_walk_b') return 'Recorte por detecção de ilhas — Molde Caminhada B (2x2)';
   if (sheet === 'base_walk') return 'Recorte por detecção de ilhas — Molde Caminhada';
+  if (sheet === 'base_run_a') return 'Recorte por detecção de ilhas — Molde Corrida A (2x2)';
+  if (sheet === 'base_run_b') return 'Recorte por detecção de ilhas — Molde Corrida B (2x2)';
   if (sheet === 'base_run') return 'Recorte por detecção de ilhas — Molde Corrida';
   if (sheet === 'personality') return 'Recorte por detecção de ilhas — Molde Personalidade (2x2)';
   if (sheet === 'tumble') return 'Recorte por detecção de ilhas — Molde Dupla Tumble (2x2)';
@@ -288,6 +297,22 @@ export default async function pipelineCropHandler(req: ApiRequest, res: ApiRespo
       }
     }
 
+    // Post-crop anti-clone silhouette validation for walk/run template sheets
+    let clonedLocomotionDetected = false;
+    let locomotionSimilarity: number | undefined;
+    const isLocomotionTemplateSheet =
+      sheet === 'base_walk_a' ||
+      sheet === 'base_walk_b' ||
+      sheet === 'base_run_a' ||
+      sheet === 'base_run_b' ||
+      sheet === 'base_walk' ||
+      sheet === 'base_run';
+    if (isLocomotionTemplateSheet && processed.sprites.length >= 3) {
+      const cloneCheck = detectClonedWalkRunFrames(processed.sprites);
+      clonedLocomotionDetected = cloneCheck.isCloned;
+      locomotionSimilarity = cloneCheck.avgSimilarity;
+    }
+
     res.status(200).json({
       sheet,
       expectedCount: grid.poses.length,
@@ -303,6 +328,8 @@ export default async function pipelineCropHandler(req: ApiRequest, res: ApiRespo
         ? { anchorSaturation: resolvedAnchorSaturation }
         : {}),
       ...(grayMannequinPoses.length > 0 ? { grayMannequinPoses } : {}),
+      ...(clonedLocomotionDetected ? { clonedLocomotionDetected: true } : {}),
+      ...(typeof locomotionSimilarity === 'number' ? { locomotionSimilarity } : {}),
       ...(pwaToken ? { pwaToken } : {}),
     });
   } catch (error) {

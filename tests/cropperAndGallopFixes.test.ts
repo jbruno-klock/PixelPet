@@ -433,13 +433,15 @@ test('Fixes 2, 3 & 4 in Windows C# 5.0 engine: grounded quadruped gallop cadence
       )
   );
   assert.ok(script.includes('float gallopOffsetY = (gallopFrame == 1) ? -3.0f : 2.0f;'));
-  assert.ok(script.includes('if (isQuadrupedGallop && (runCycleIdx == 0 || runCycleIdx == 2))'));
+  assert.ok(
+    script.includes('if (isQuadrupedGallop && (runCycleIdx == 0 || runCycleIdx == 2 || runCycleIdx == 4 || runCycleIdx == 6))')
+  );
   assert.ok(script.includes('SpawnDustPuff();'));
 
-  // Fix 3: WalkFrames opaque aspect-ratio sanity filter (< 0.78x of walk1) for quadruped and crawler
+  // Fix 3: WalkFrames loads all walk1..walk8 frames WITHOUT discarding narrower passing frames (walk3/walk7) by aspect ratio
   assert.ok(script.includes('internal static float MeasureOpaqueAspectRatio(Bitmap bmp)'));
-  assert.ok(script.includes('bool checkWalkAspect = (IsQuadruped() || IsCrawler());'));
-  assert.ok(script.includes('if (aspect < walk1Aspect * 0.78f)'));
+  assert.equal(script.includes('if (aspect < walk1Aspect * 0.78f)'), false);
+  assert.ok(script.includes('string[] walkCandidates = new string[] { "walk1", "walk2", "walk3", "walk4", "walk5", "walk6", "walk7", "walk8" };'));
 
   // Fix 4: Independent 2-pet rhythm in PixelBichoController
   assert.ok(script.includes('internal void ApplyIndependentPhaseOffset('));

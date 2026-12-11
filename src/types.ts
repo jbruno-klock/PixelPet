@@ -200,7 +200,11 @@ export type SpriteSheetKind =
   | 'base_core_b'
   | 'base_tap'
   | 'base_walk'
+  | 'base_walk_a'
+  | 'base_walk_b'
   | 'base_run'
+  | 'base_run_a'
+  | 'base_run_b'
   | 'personality'
   | 'tumble';
 

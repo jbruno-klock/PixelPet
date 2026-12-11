@@ -48,6 +48,7 @@ import { loadOrderPreviewAnchors, saveOrderPreviewAnchors } from './lib/previewQ
 import {
   fetchTemplateImageWithFallback,
   getClientArchetypeTemplateSheets,
+  getClientLegacyLocomotionFallbackSpec,
   resolveClientDuoPairKey,
   resolveClientTemplateArchetype,
   type DuoPairKey,
@@ -514,7 +515,11 @@ function PixelPetApp() {
         if (sheet === 'base_core_a') return 'Molde Base A — 3x3 (idle, happy, sleep, stretch1)';
         if (sheet === 'base_core_b') return 'Molde Base B — 3x2 (stretch2, crouch, jump, grab, fall)';
         if (sheet === 'base_tap') return 'Molde Interação Tela — 2x2 (tap1..tap4)';
+        if (sheet === 'base_walk_a') return 'Molde Caminhada A — 2x2 (walk1..walk4)';
+        if (sheet === 'base_walk_b') return 'Molde Caminhada B — 2x2 (walk5..walk8)';
         if (sheet === 'base_walk') return 'Molde Caminhada — reskin fiel';
+        if (sheet === 'base_run_a') return 'Molde Corrida A — 2x2 (run1..run4)';
+        if (sheet === 'base_run_b') return 'Molde Corrida B — 2x2 (run5..run8)';
         if (sheet === 'base_run') return 'Molde Corrida — reskin fiel';
         if (sheet === 'personality') return 'Molde Personalidade — 2x2';
         if (sheet === 'tumble') return 'Molde Dupla Tumble — 2x2 (tumble1..tumble4)';
@@ -529,7 +534,11 @@ function PixelPetApp() {
         if (sheet === 'base_core_a') return 'Molde Base A (3x3)';
         if (sheet === 'base_core_b') return 'Molde Base B (3x2)';
         if (sheet === 'base_tap') return 'Molde Interação (2x2)';
+        if (sheet === 'base_walk_a') return 'Molde Caminhada A (2x2)';
+        if (sheet === 'base_walk_b') return 'Molde Caminhada B (2x2)';
         if (sheet === 'base_walk') return 'Molde Caminhada';
+        if (sheet === 'base_run_a') return 'Molde Corrida A (2x2)';
+        if (sheet === 'base_run_b') return 'Molde Corrida B (2x2)';
         if (sheet === 'base_run') return 'Molde Corrida';
         if (sheet === 'personality') return 'Molde Personalidade (2x2)';
         if (sheet === 'tumble') return 'Molde Dupla Tumble (2x2)';
@@ -565,7 +574,11 @@ function PixelPetApp() {
         'base_core_a',
         'base_core_b',
         'base_tap',
+        'base_walk_a',
+        'base_walk_b',
         'base_walk',
+        'base_run_a',
+        'base_run_b',
         'base_run',
         'personality',
         'primary',
@@ -613,6 +626,7 @@ function PixelPetApp() {
         templateRows?: number;
         templatePoses?: string[];
         recolorRetryPoses?: string[];
+        cloneRetry?: boolean;
         forceRegenerate?: boolean;
         skipCacheWrite?: boolean;
         sheetCache: PetPipelineSheetCache;
@@ -671,6 +685,7 @@ function PixelPetApp() {
                   ...(params.recolorRetryPoses && params.recolorRetryPoses.length > 0
                     ? { recolorRetryPoses: params.recolorRetryPoses }
                     : {}),
+                  ...(params.cloneRetry ? { cloneRetry: true } : {}),
                 }
               : {}),
           },
@@ -725,6 +740,8 @@ function PixelPetApp() {
         onColorValidation?: (info: {
           anchorSaturation?: number;
           grayMannequinPoses: string[];
+          clonedLocomotionDetected: boolean;
+          locomotionSimilarity?: number;
           rawPreview?: RawSpriteSheetPreview;
         }) => void;
         isFinalSheet?: boolean;
@@ -821,6 +838,8 @@ function PixelPetApp() {
           grayMannequinPoses: Array.isArray(cropRes.grayMannequinPoses)
             ? cropRes.grayMannequinPoses
             : [],
+          clonedLocomotionDetected: Boolean(cropRes.clonedLocomotionDetected),
+          locomotionSimilarity: cropRes.locomotionSimilarity,
           rawPreview: preview || undefined,
         });
 
@@ -945,11 +964,44 @@ function PixelPetApp() {
             asset: NonNullable<Awaited<ReturnType<typeof fetchTemplateImageWithFallback>>>;
           }> = [{ spec: baseCoreASpec, asset: baseCoreATemplate }];
 
+          let loadedSplitWalk = false;
+          let loadedSplitRun = false;
+          const expectsSplitWalk = archetypeSheets.some((s) => s.sheetKey === 'base_walk_a');
+          const expectsSplitRun = archetypeSheets.some((s) => s.sheetKey === 'base_run_a');
+
           for (let si = 1; si < archetypeSheets.length; si++) {
             const spec = archetypeSheets[si];
             const loaded = await fetchTemplateImageWithFallback(spec.publicBasePath);
             if (loaded) {
               availableTemplateQueue.push({ spec, asset: loaded });
+              if (spec.sheetKey === 'base_walk_a' || spec.sheetKey === 'base_walk_b') {
+                loadedSplitWalk = true;
+              }
+              if (spec.sheetKey === 'base_run_a' || spec.sheetKey === 'base_run_b') {
+                loadedSplitRun = true;
+              }
+            }
+          }
+
+          // Fallback automático para arquivo único base_walk / base_run se os 2x2 divididos ainda não estiverem na pasta
+          if (expectsSplitWalk && !loadedSplitWalk) {
+            const legacyWalkSpec = getClientLegacyLocomotionFallbackSpec(
+              templateArchetype,
+              'base_walk'
+            );
+            const legacyWalkAsset = await fetchTemplateImageWithFallback(legacyWalkSpec.publicBasePath);
+            if (legacyWalkAsset) {
+              availableTemplateQueue.push({ spec: legacyWalkSpec, asset: legacyWalkAsset });
+            }
+          }
+          if (expectsSplitRun && !loadedSplitRun) {
+            const legacyRunSpec = getClientLegacyLocomotionFallbackSpec(
+              templateArchetype,
+              'base_run'
+            );
+            const legacyRunAsset = await fetchTemplateImageWithFallback(legacyRunSpec.publicBasePath);
+            if (legacyRunAsset) {
+              availableTemplateQueue.push({ spec: legacyRunSpec, asset: legacyRunAsset });
             }
           }
 
@@ -1001,6 +1053,8 @@ function PixelPetApp() {
             });
 
             let detectedGrayPoses: string[] = [];
+            let detectedClonedLocomotion = false;
+            let initialLocomotionSim = 0;
             let croppedSprites = await cropSingleSheet({
               sheet: spec.sheet,
               petIndex: params.petIndex,
@@ -1020,20 +1074,30 @@ function PixelPetApp() {
               templateRows: spec.rows,
               templatePoses: spec.poses,
               isFinalSheet: params.isLastPetInOrder && isLastTemplateSheet && !isDuoOrder,
-              onColorValidation: ({ grayMannequinPoses }) => {
+              onColorValidation: ({
+                grayMannequinPoses,
+                clonedLocomotionDetected,
+                locomotionSimilarity,
+              }) => {
                 detectedGrayPoses = grayMannequinPoses;
+                detectedClonedLocomotion = clonedLocomotionDetected;
+                initialLocomotionSim = locomotionSimilarity ?? 0;
               },
               sheetCache: params.sheetCache,
             });
             syncCroppedProgress();
 
-            // Trava anti-manequim: se o pet for colorido (idle1 > 0.18) e alguma célula ficou cinza lisa
-            // enquanto as irmãs vieram coloridas, dispara no máximo 1 retry seguro apenas para essa folha.
-            if (detectedGrayPoses.length > 0) {
+            // Trava pós-recorte (máx 1 retry seguro por folha):
+            // 1) anti-manequim: pet colorido (idle1 > 0.18) com célula cinza lisa enquanto irmãs vieram coloridas
+            // 2) anti-clone: walk/run com os 3 primeiros quadros com similaridade > 93%
+            if (detectedGrayPoses.length > 0 || detectedClonedLocomotion) {
               try {
+                const retryReasonMsg = detectedClonedLocomotion
+                  ? `Refinando movimento das patas em ${spec.labelPt} de ${petLabel} (retry 1/1)...`
+                  : `Ajustando cor da pose ${detectedGrayPoses.join(', ')} em ${spec.labelPt} de ${petLabel} (retry 1/1)...`;
                 patchLocal({
                   status: 'cleaning',
-                  pipelineStatusMessage: `Ajustando cor da pose ${detectedGrayPoses.join(', ')} em ${spec.labelPt} de ${petLabel} (retry 1/1)...`,
+                  pipelineStatusMessage: retryReasonMsg,
                 });
                 const retryRaw = await generateSingleSheet({
                   sheet: spec.sheet,
@@ -1054,13 +1118,16 @@ function PixelPetApp() {
                   templateCols: spec.cols,
                   templateRows: spec.rows,
                   templatePoses: spec.poses,
-                  recolorRetryPoses: detectedGrayPoses,
+                  recolorRetryPoses: detectedGrayPoses.length > 0 ? detectedGrayPoses : undefined,
+                  cloneRetry: detectedClonedLocomotion,
                   forceRegenerate: true,
                   skipCacheWrite: true,
                   sheetCache: params.sheetCache,
                 });
 
                 let retryGrayPoses: string[] = [];
+                let retryClonedLocomotion = false;
+                let retryLocomotionSim = 1;
                 let retryAnchorSat: number | undefined;
                 let retryPreview: RawSpriteSheetPreview | undefined;
                 const retrySprites = await cropSingleSheet({
@@ -1084,15 +1151,29 @@ function PixelPetApp() {
                   isFinalSheet: params.isLastPetInOrder && isLastTemplateSheet && !isDuoOrder,
                   forceRecrop: true,
                   skipCacheWrite: true,
-                  onColorValidation: ({ anchorSaturation, grayMannequinPoses, rawPreview }) => {
+                  onColorValidation: ({
+                    anchorSaturation,
+                    grayMannequinPoses,
+                    clonedLocomotionDetected,
+                    locomotionSimilarity,
+                    rawPreview,
+                  }) => {
                     retryGrayPoses = grayMannequinPoses;
+                    retryClonedLocomotion = clonedLocomotionDetected;
+                    retryLocomotionSim = locomotionSimilarity ?? 1;
                     retryAnchorSat = anchorSaturation;
                     retryPreview = rawPreview;
                   },
                   sheetCache: params.sheetCache,
                 });
 
-                if (retrySprites.length > 0 && retryGrayPoses.length < detectedGrayPoses.length) {
+                const improvedGray =
+                  detectedGrayPoses.length > 0 && retryGrayPoses.length < detectedGrayPoses.length;
+                const improvedClone =
+                  detectedClonedLocomotion &&
+                  (!retryClonedLocomotion || retryLocomotionSim < initialLocomotionSim);
+
+                if (retrySprites.length > 0 && (improvedGray || improvedClone)) {
                   params.sheetCache.rawSheets[spec.sheet] = retryRaw;
                   params.sheetCache.croppedSprites[spec.sheet] = retrySprites;
                   if (retryPreview) {

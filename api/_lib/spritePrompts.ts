@@ -1296,6 +1296,15 @@ export function buildTertiarySheetPrompt(params: {
 export const CRITICAL_FULL_SHEET_RECOLOR_RULE =
   'CRITICAL FULL-SHEET RECOLOR RULE: You MUST replace the light-gray mannequin fur in EVERY SINGLE CELL of the grid (especially top-left cell #1 as well as all other cells). ZERO cells may remain light-gray like IMAGE 1. Double-check that every single pose in the sheet has the exact same coat colors, spots/stripes, and markings as IMAGE 2 / IMAGE 3.';
 
+export const EXACT_SILHOUETTE_LEG_ANGLE_TRACE_RULE =
+  'EXACT SILHOUETTE & LEG-ANGLE TRACE: Copy the EXACT leg bends, lifted bent front paws, crossed legs under the belly, and spine tilt of EVERY SINGLE ONE of the 4 cells in IMAGE 1 pixel-for-pixel. Each of the 4 cells has a DIFFERENT leg posture — NEVER homogenize or clone the 4 poses!';
+
+export const STRICT_COAT_FIDELITY_RULE =
+  'STRICT COAT FIDELITY: Match the EXACT fur pattern of IMAGE 2 and IMAGE 3 (`idle1`). If the pet has a solid/cream/colorpoint coat (like a Siamese or solid black/white cat), keep the torso 100% SOLID with ZERO invented stripes or spots!';
+
+export const GRAB_DANGLING_SILHOUETTE_RULE =
+  'Cell 4 (`grab`, bottom-left): MUST keep the exact arched-back dangling silhouette from IMAGE 1 — pet suspended in mid-air by the scruff with all 4 legs hanging loosely downward. NEVER draw it standing upright on hind legs!';
+
 /**
  * Block 3: Faithful Template-Driven Reskin Prompt.
  * IMAGE 1 = Pose & Grid Master Template (PNG or JPEG)
@@ -1312,6 +1321,7 @@ export function buildTemplateReskinPrompt(params: {
   selectedAccessory?: string;
   hasAnchorSprite?: boolean;
   recolorRetryPoses?: string[];
+  cloneRetry?: boolean;
 }): string {
   const {
     pet,
@@ -1322,6 +1332,7 @@ export function buildTemplateReskinPrompt(params: {
     selectedAccessory,
     hasAnchorSprite = false,
     recolorRetryPoses,
+    cloneRetry = false,
   } = params;
   const profile =
     params.speciesProfile ||
@@ -1346,12 +1357,31 @@ export function buildTemplateReskinPrompt(params: {
   });
 
   const anchorImageLine = hasAnchorSprite
-    ? `\nIMAGE 3 is the APPROVED 16-BIT PIXEL ART ANCHOR SPRITE of this exact pet on neutral ${NEUTRAL_ANCHOR_HEX} background.`
+    ? `\nIMAGE 3 is the APPROVED 16-BIT PIXEL ART ANCHOR SPRITE (\`idle1\`) of this exact pet on neutral ${NEUTRAL_ANCHOR_HEX} background.`
     : '';
 
   const anchorRuleLine = hasAnchorSprite
     ? `\n3. Match IMAGE 3's exact 16-bit pixel art style, palette RGB colors, 1px dark outline, head-to-body ratio, and markings 100% identically across every cell.`
     : '';
+
+  const isLocomotionTemplate =
+    templateSpec.sheetKey === 'base_walk_a' ||
+    templateSpec.sheetKey === 'base_walk_b' ||
+    templateSpec.sheetKey === 'base_run_a' ||
+    templateSpec.sheetKey === 'base_run_b' ||
+    templateSpec.sheetKey === 'base_walk' ||
+    templateSpec.sheetKey === 'base_run';
+
+  const sheetSpecificRules: string[] = [];
+  if (isLocomotionTemplate) {
+    sheetSpecificRules.push(EXACT_SILHOUETTE_LEG_ANGLE_TRACE_RULE);
+    sheetSpecificRules.push(STRICT_COAT_FIDELITY_RULE);
+  }
+  if (templateSpec.sheetKey === 'base_core_b') {
+    sheetSpecificRules.push(GRAB_DANGLING_SILHOUETTE_RULE);
+  }
+  const sheetSpecificBlock =
+    sheetSpecificRules.length > 0 ? `\n\n${sheetSpecificRules.join('\n')}` : '';
 
   const wingedRuleLine = winged
     ? `\n- WINGED SPECIES RULE: ${WINGED_SPECIES_MANDATORY_RULE}`
@@ -1368,6 +1398,12 @@ export function buildTemplateReskinPrompt(params: {
       ? `\n7. MANDATORY RECOLOR CORRECTION FOR POSE(S) [${cleanRetryPoses.join(', ')}]: On the previous attempt, the cell(s) "${cleanRetryPoses.join(', ')}" mistakenly kept the light-gray mannequin fur from IMAGE 1. You MUST fully recolor "${cleanRetryPoses.join(', ')}" (and EVERY other cell in the grid) with the EXACT same fur/coat colors, markings, and shading as the idle1 anchor sprite (IMAGE 3) and customer photo (IMAGE 2).`
       : '';
 
+  const cloneRetryWarning = cloneRetry
+    ? templateSpec.sheetKey === 'base_walk_a'
+      ? `\n8. MANDATORY ANTI-CLONE CORRECTION: On the previous attempt, walk1, walk2, and walk3 came out nearly identical with stiff legs! You MUST trace IMAGE 1's 4 distinct leg silhouettes strictly: walk2 MUST clearly show the front paw lifted and bent forward off the ground, and walk3 MUST clearly show the legs crossed tightly underneath the belly! Every single one of the 4 cells MUST have a visibly different leg silhouette.`
+      : `\n8. MANDATORY ANTI-CLONE CORRECTION: On the previous attempt, the frames came out nearly identical with stiff legs! You MUST trace IMAGE 1's 4 distinct leg bends, lifted paws, crossed legs under the belly, and spine tilt pixel-for-pixel so every single cell has a clearly different motion silhouette.`
+    : '';
+
   const cellOrderList = templateSpec.poses
     .map((pose, idx) => {
       const r = Math.floor(idx / templateSpec.cols) + 1;
@@ -1380,14 +1416,14 @@ export function buildTemplateReskinPrompt(params: {
 IMAGE 1 is the MASTER POSE & GRID TEMPLATE (${templateSpec.cols} columns x ${templateSpec.rows} rows = ${templateSpec.poses.length} cells).
 IMAGE 2 is the CUSTOMER'S REAL PET PHOTO.${anchorImageLine}
 
-${CRITICAL_FULL_SHEET_RECOLOR_RULE}
+${CRITICAL_FULL_SHEET_RECOLOR_RULE}${sheetSpecificBlock}
 
 RULES:
 1. Preserve 100% of the exact grid layout, cell spacing, margins, facing direction, body orientation, spine curve, head angle, leg/paw/wing/tail positions, and frame-to-frame animation rhythm of IMAGE 1. Do NOT invent new poses, do NOT flip directions, do NOT move sprites out of their cells.
 2. Replace the generic template character with the EXACT real pet from IMAGE 2 (exact breed, fur/coat/feather/scale colors, spots, stripes, ear shape, face, eye color, tail markings) — completely ignoring the sitting/lying posture of IMAGE 2.${anchorRuleLine}
 4. Render in crisp 16-bit HD pixel art (SNES/GBA style, clean 1px dark closed outline, 3-to-4 tone cel shading) on a 100% flat solid uniform ${CHROMA_BG_HEX} pure magenta chroma background.
 5. NO grid lines, NO boxes, NO borders, NO frames, NO drop shadows, NO ground lines, NO text or labels.
-6. ACCESSORY LOCK (ALL ${templateSpec.poses.length} CELLS): ${accessoryDirective}${retryRecolorWarning}${wingedRuleLine}
+6. ACCESSORY LOCK (ALL ${templateSpec.poses.length} CELLS): ${accessoryDirective}${retryRecolorWarning}${cloneRetryWarning}${wingedRuleLine}
 
 PET IDENTITY & PALETTE REFERENCE:
 - Name: ${pet.name} | Species: ${profile.speciesLabel}

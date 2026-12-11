@@ -51,7 +51,11 @@ const VALID_SHEETS = new Set<SpriteSheetKind>([
   'base_core_b',
   'base_tap',
   'base_walk',
+  'base_walk_a',
+  'base_walk_b',
   'base_run',
+  'base_run_a',
+  'base_run_b',
   'personality',
   'tumble',
 ]);
@@ -109,11 +113,19 @@ function getStageLabel(sheet: SpriteSheetKind): string {
   if (sheet === 'base_tap') {
     return 'Fábrica de Sprites — Molde Interação Tela (2x2)';
   }
-  if (sheet === 'base_walk') {
-    return 'Fábrica de Sprites — Molde Caminhada (reskin fiel)';
+  if (sheet === 'base_walk' || sheet === 'base_walk_a' || sheet === 'base_walk_b') {
+    return sheet === 'base_walk_a'
+      ? 'Fábrica de Sprites — Molde Caminhada A 2x2 (walk1..walk4)'
+      : sheet === 'base_walk_b'
+        ? 'Fábrica de Sprites — Molde Caminhada B 2x2 (walk5..walk8)'
+        : 'Fábrica de Sprites — Molde Caminhada (reskin fiel)';
   }
-  if (sheet === 'base_run') {
-    return 'Fábrica de Sprites — Molde Corrida (reskin fiel)';
+  if (sheet === 'base_run' || sheet === 'base_run_a' || sheet === 'base_run_b') {
+    return sheet === 'base_run_a'
+      ? 'Fábrica de Sprites — Molde Corrida A 2x2 (run1..run4)'
+      : sheet === 'base_run_b'
+        ? 'Fábrica de Sprites — Molde Corrida B 2x2 (run5..run8)'
+        : 'Fábrica de Sprites — Molde Corrida (reskin fiel)';
   }
   if (sheet === 'personality') {
     return 'Fábrica de Sprites — Molde Personalidade (2x2)';
@@ -170,6 +182,7 @@ export default async function pipelineGenerateSheetHandler(req: ApiRequest, res:
       templateRows,
       templatePoses,
       recolorRetryPoses,
+      cloneRetry,
       secondaryPet,
       secondaryPalette,
       secondaryCharacterSheet,
@@ -202,6 +215,7 @@ export default async function pipelineGenerateSheetHandler(req: ApiRequest, res:
       templateRows?: number;
       templatePoses?: string[];
       recolorRetryPoses?: string[];
+      cloneRetry?: boolean;
       secondaryPet?: BackendPetInput;
       secondaryPalette?: Partial<PetPalette>;
       secondaryCharacterSheet?: string;
@@ -525,7 +539,17 @@ export default async function pipelineGenerateSheetHandler(req: ApiRequest, res:
         characterSheet: safeCharacterSheet,
         palette: safePalette,
         templateSpec: {
-          sheetKey: sheet as 'base_core_a' | 'base_core_b' | 'base_tap' | 'base_walk' | 'base_run' | 'personality',
+          sheetKey: sheet as
+            | 'base_core_a'
+            | 'base_core_b'
+            | 'base_tap'
+            | 'base_walk'
+            | 'base_walk_a'
+            | 'base_walk_b'
+            | 'base_run'
+            | 'base_run_a'
+            | 'base_run_b'
+            | 'personality',
           cols: grid.cols,
           rows: grid.rows,
           poses: grid.poses.map((p) => p.name),
@@ -535,6 +559,7 @@ export default async function pipelineGenerateSheetHandler(req: ApiRequest, res:
         selectedAccessory: effectiveSelectedAccessory,
         hasAnchorSprite,
         recolorRetryPoses: Array.isArray(recolorRetryPoses) ? recolorRetryPoses : undefined,
+        cloneRetry: Boolean(cloneRetry),
       });
     } else {
       // Safe Textual Fallback (for archetypes whose template files have not been uploaded yet,
