@@ -59,6 +59,7 @@ export interface CroppedSheetApiResponse {
   halfCycleLuminanceDelta?: number;
   clonedLocomotionDetected?: boolean;
   locomotionSimilarity?: number;
+  clippedPoses?: string[];
   pwaToken?: string | null;
   error?: string;
 }

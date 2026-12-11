@@ -41,10 +41,12 @@ import {
   WALK_RUN_CLONE_SIMILARITY_THRESHOLD,
   compareHalfCycleLuminance,
   computeNormalizedAlphaMaskIoU,
+  detectClippedSpriteFrames,
   detectClonedWalkRunFrames,
   detectGrayMannequinCells,
   detectUnrecoloredMannequinSheet,
   isExpectedDarkOrColoredPet,
+  isExpectedGrayCoat,
   isUnrecoloredMannequin,
   measurePngDataUrlColorMetrics,
 } from '../api/_lib/templateColorCheck.js';
@@ -913,4 +915,93 @@ test('Real-palette anti-mannequin validator (tuxedo/black/colored vs pure white)
   assert.ok(runBPrompt.includes('ANCHOR SPRITE (`run1`)'));
   assert.ok(runBPrompt.includes(RUN_B_CHAINING_RULE));
   assert.ok(runBPrompt.includes('MANDATORY COAT-DARKNESS & TORSO-SHADE CORRECTION'));
+});
+
+test('Mid-gray mannequin detection, white eletrico.png template, and clipped half-sprite detector', () => {
+  // 1) Medium-gray mannequin sprite (~RGB 155,155,155) must be flagged for tuxedo/black pets, but allowed for real gray pets
+  const grayMannequinUrl = makeValidPngDataUrl(156, 156, 158);
+  const grayMetrics = measurePngDataUrlColorMetrics(grayMannequinUrl)!;
+  assert.ok((grayMetrics.flatGrayMannequinRatio ?? 0) > 0.8);
+
+  const tuxedoExpectedGray = isExpectedGrayCoat({
+    characterSheet: 'Gato preto com peito e patinhas brancas.',
+    palette: { primary: '#1A1A1E', secondary: '#FFFFFF' },
+  });
+  assert.equal(tuxedoExpectedGray, false);
+  assert.equal(isUnrecoloredMannequin(grayMetrics, true, tuxedoExpectedGray), true);
+
+  const russianBlueExpectedGray = isExpectedGrayCoat({
+    characterSheet: 'Gato cinza azul russo de pelagem prateada.',
+    palette: { primary: '#8C929C', secondary: '#B0B6C0' },
+  });
+  assert.equal(russianBlueExpectedGray, true);
+  assert.equal(isUnrecoloredMannequin(grayMetrics, true, russianBlueExpectedGray), false);
+
+  // 2) eletrico.png template must be white mannequin interior (lum >= 235), matching brabo.png
+  const eletricoPath = path.resolve(
+    process.cwd(),
+    'public',
+    'templates',
+    'quadruped_cat',
+    'personalities',
+    'eletrico.png'
+  );
+  const eletricoPng = PNG.sync.read(fs.readFileSync(eletricoPath));
+  let whiteBodyPixels = 0;
+  for (let i = 0; i < eletricoPng.data.length; i += 4) {
+    const lum =
+      0.299 * eletricoPng.data[i] +
+      0.587 * eletricoPng.data[i + 1] +
+      0.114 * eletricoPng.data[i + 2];
+    if (lum >= 236) whiteBodyPixels++;
+  }
+  assert.ok(
+    whiteBodyPixels >= 10000,
+    `eletrico.png must have whitened mannequin body (>=10000 px with lum>=236), got ${whiteBodyPixels}`
+  );
+
+  // 3) Clipped half-sprite detector: flags a straight vertical cut wall (>= 34% height) and ignores rounded cat silhouettes
+  const makeHalfCutPng = (): string => {
+    const png = new PNG({ width: 200, height: 180 });
+    png.data.fill(0);
+    // Draw a sliced rectangle with a 76px tall flat vertical wall on the left edge (x=60)
+    for (let y = 40; y < 160; y++) {
+      for (let x = 60; x < 160; x++) {
+        // Keep left wall solid for y=60..138 (78px out of 120px = 65%)
+        if (x === 60 && (y < 60 || y >= 138)) continue;
+        const idx = (y * 200 + x) << 2;
+        png.data[idx] = 30;
+        png.data[idx + 1] = 30;
+        png.data[idx + 2] = 34;
+        png.data[idx + 3] = 255;
+      }
+    }
+    return `data:image/png;base64,${PNG.sync.write(png).toString('base64')}`;
+  };
+
+  const makeOvalCatPng = (): string => {
+    const png = new PNG({ width: 200, height: 180 });
+    png.data.fill(0);
+    for (let y = 40; y < 160; y++) {
+      for (let x = 20; x < 180; x++) {
+        const dx = (x - 100) / 76;
+        const dy = (y - 100) / 56;
+        if (dx * dx + dy * dy <= 1) {
+          const idx = (y * 200 + x) << 2;
+          png.data[idx] = 30;
+          png.data[idx + 1] = 30;
+          png.data[idx + 2] = 34;
+          png.data[idx + 3] = 255;
+        }
+      }
+    }
+    return `data:image/png;base64,${PNG.sync.write(png).toString('base64')}`;
+  };
+
+  const clipRes = detectClippedSpriteFrames([
+    { name: 'walk1', dataUrl: makeOvalCatPng() },
+    { name: 'walk5', dataUrl: makeHalfCutPng() },
+  ]);
+  assert.equal(clipRes.hasClippedFrames, true);
+  assert.deepEqual(clipRes.clippedPoses, ['walk5']);
 });

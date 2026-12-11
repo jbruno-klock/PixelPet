@@ -18,6 +18,15 @@ export const MANNEQUIN_BRIGHT_NEUTRAL_RATIO_FAIL = 0.78;
 export const MANNEQUIN_DARK_FUR_RATIO_FAIL = 0.08;
 export const MANNEQUIN_COLORED_RATIO_FAIL = 0.06;
 
+export const MANNEQUIN_MID_GRAY_MIN_LUM = 130;
+export const MANNEQUIN_MID_GRAY_MAX_LUM = 220;
+export const MANNEQUIN_MID_GRAY_MAX_SAT = 0.09;
+export const MANNEQUIN_MID_GRAY_RATIO_FAIL = 0.72;
+export const MANNEQUIN_MID_GRAY_DARK_FUR_MAX = 0.25;
+
+export const CLIPPED_VERTICAL_EDGE_RATIO_FAIL = 0.34;
+export const CLIPPED_VERTICAL_EDGE_MIN_RUN_PX = 32;
+
 export const HALF_CYCLE_LUMINANCE_MAX_DELTA = 35;
 
 export interface SpriteColorMetrics {
@@ -26,6 +35,8 @@ export interface SpriteColorMetrics {
   opaquePixelCount: number;
   /** Percentage [0..1] of non-outline opaque pixels that are bright neutral white/light-gray (lum > 195 && sat < 0.12) */
   brightNeutralRatio: number;
+  /** Percentage [0..1] of non-outline opaque pixels that are flat medium-gray mannequin tone (130 <= lum <= 220 && sat < 0.09) */
+  flatGrayMannequinRatio?: number;
   /** Percentage [0..1] of non-outline opaque pixels with dark fur luminance (45 <= lum <= 135) */
   darkFurRatio: number;
   /** Percentage [0..1] of non-outline opaque pixels with saturated color (sat > 0.18) */
@@ -75,6 +86,49 @@ const DARK_OR_COLORED_COAT_RE =
 
 const SOLID_PURE_WHITE_RE =
   /(100%\s*branc[oa]|todo\s+branc[oa]|toda\s+branc[oa]|totalmente\s+branc[oa]|inteir[oa]\s+branc[oa]|branc[oa]\s+liso|branc[oa]\s+puro|solid\s+white|all[\s-]?white|pure\s+white|completely\s+white|entirely\s+white)/i;
+
+const EXPECTED_GRAY_COAT_RE =
+  /\b(cinza|cinzent[oa]|prata|pratead[oa]|chumbo|grafite|azul[\s-]?russo|russian\s*blue|british\s*shorthair|gray|grey|silver|ash|slate)\b/i;
+
+/**
+ * Returns true if the customer's pet is genuinely expected to have a gray/silver coat
+ * (so we never falsely flag a real gray cat as an unpainted medium-gray mannequin).
+ */
+export function isExpectedGrayCoat(params: {
+  palette?: Partial<PetPalette>;
+  dominantColors?: string[];
+  characterSheet?: string;
+  description?: string;
+  visualTraits?: string[];
+}): boolean {
+  const combinedText = [
+    params.characterSheet || '',
+    params.description || '',
+    ...(Array.isArray(params.visualTraits) ? params.visualTraits : []),
+  ]
+    .join(' ')
+    .trim();
+
+  if (combinedText && EXPECTED_GRAY_COAT_RE.test(combinedText)) {
+    return true;
+  }
+
+  const coatHexes: string[] = [];
+  if (params.palette?.primary) coatHexes.push(params.palette.primary);
+  if (Array.isArray(params.dominantColors) && params.dominantColors[0]) {
+    coatHexes.push(params.dominantColors[0]);
+  }
+  for (const hex of coatHexes) {
+    const rgb = parseHexToRgb(hex);
+    if (!rgb) continue;
+    const lum = rgbLuminance255(rgb[0], rgb[1], rgb[2]);
+    const sat = rgbSaturation01(rgb[0], rgb[1], rgb[2]);
+    if (lum >= 110 && lum <= 205 && sat < 0.12) {
+      return true;
+    }
+  }
+  return false;
+}
 
 function parseHexToRgb(hex: string): [number, number, number] | null {
   if (typeof hex !== 'string') return null;
@@ -225,6 +279,7 @@ export function measureRgbaSpriteColorMetrics(sprite: SpriteCanvasLike): SpriteC
 
   let mannequinDenomCount = 0;
   let brightNeutralCount = 0;
+  let flatGrayMannequinCount = 0;
   let darkFurCount = 0;
   let coloredCount = 0;
 
@@ -288,6 +343,13 @@ export function measureRgbaSpriteColorMetrics(sprite: SpriteCanvasLike): SpriteC
         ) {
           brightNeutralCount++;
         }
+        if (
+          lum >= MANNEQUIN_MID_GRAY_MIN_LUM &&
+          lum <= MANNEQUIN_MID_GRAY_MAX_LUM &&
+          sat < MANNEQUIN_MID_GRAY_MAX_SAT
+        ) {
+          flatGrayMannequinCount++;
+        }
         if (lum >= MANNEQUIN_DARK_FUR_MIN_LUM && lum <= MANNEQUIN_DARK_FUR_MAX_LUM) {
           darkFurCount++;
         }
@@ -315,6 +377,7 @@ export function measureRgbaSpriteColorMetrics(sprite: SpriteCanvasLike): SpriteC
       meanBrightness: 0,
       opaquePixelCount: 0,
       brightNeutralRatio: 0,
+      flatGrayMannequinRatio: 0,
       darkFurRatio: 0,
       coloredRatio: 0,
       meanLuminance: 0,
@@ -333,6 +396,9 @@ export function measureRgbaSpriteColorMetrics(sprite: SpriteCanvasLike): SpriteC
     mannequinDenomCount >= Math.max(12, Math.floor(allOpaqueCount * 0.15));
   const brightNeutralRatio = hasEnoughNonOutlinePixels
     ? Number((brightNeutralCount / mannequinDenomCount).toFixed(4))
+    : 0;
+  const flatGrayMannequinRatio = hasEnoughNonOutlinePixels
+    ? Number((flatGrayMannequinCount / mannequinDenomCount).toFixed(4))
     : 0;
   const darkFurRatio = hasEnoughNonOutlinePixels
     ? Number((darkFurCount / mannequinDenomCount).toFixed(4))
@@ -354,6 +420,7 @@ export function measureRgbaSpriteColorMetrics(sprite: SpriteCanvasLike): SpriteC
     meanBrightness: Number((valSum / satCount).toFixed(4)),
     opaquePixelCount: allOpaqueCount,
     brightNeutralRatio,
+    flatGrayMannequinRatio,
     darkFurRatio,
     coloredRatio,
     meanLuminance,
@@ -394,7 +461,8 @@ export function measurePngDataUrlColorMetrics(dataUrl: string): SpriteColorMetri
  */
 export function isUnrecoloredMannequin(
   spriteCanvas: Buffer | string | SpriteCanvasLike | SpriteColorMetrics | null | undefined,
-  expectedDarkOrColored: boolean
+  expectedDarkOrColored: boolean,
+  expectedGrayCoat = false
 ): boolean {
   if (!expectedDarkOrColored || !spriteCanvas) {
     return false;
@@ -420,25 +488,33 @@ export function isUnrecoloredMannequin(
     return false;
   }
 
-  return (
+  const isWhiteMannequin =
     metrics.brightNeutralRatio > MANNEQUIN_BRIGHT_NEUTRAL_RATIO_FAIL &&
     metrics.darkFurRatio < MANNEQUIN_DARK_FUR_RATIO_FAIL &&
-    metrics.coloredRatio < MANNEQUIN_COLORED_RATIO_FAIL
-  );
+    metrics.coloredRatio < MANNEQUIN_COLORED_RATIO_FAIL;
+
+  const flatGrayRatio = metrics.flatGrayMannequinRatio ?? 0;
+  const isMidGrayMannequin =
+    !expectedGrayCoat &&
+    flatGrayRatio > MANNEQUIN_MID_GRAY_RATIO_FAIL &&
+    metrics.darkFurRatio < MANNEQUIN_MID_GRAY_DARK_FUR_MAX &&
+    metrics.coloredRatio < MANNEQUIN_COLORED_RATIO_FAIL;
+
+  return isWhiteMannequin || isMidGrayMannequin;
 }
 
 /**
  * Evaluates a cropped template sheet against the real customer palette/description.
  * Checks EVERY individual cell AND (for base_core_a) the sheet-wide average so an entire
- * unpainted 3x3 sheet (e.g. a tuxedo/black cat left blank white) is always caught and never
- * propagated as IMAGE 3.
+ * unpainted sheet (white OR medium-gray mannequin) is always caught and never propagated.
  */
 export function detectUnrecoloredMannequinSheet(params: {
   expectedDarkOrColored: boolean;
+  expectedGrayCoat?: boolean;
   sheet: string;
   cells: SpriteCellColorMetric[];
 }): UnrecoloredMannequinSheetResult {
-  const { expectedDarkOrColored, sheet, cells } = params;
+  const { expectedDarkOrColored, expectedGrayCoat = false, sheet, cells } = params;
   const torsoLuminanceByPose: Record<string, number> = {};
   let torsoLumSum = 0;
   let torsoLumCount = 0;
@@ -482,7 +558,7 @@ export function detectUnrecoloredMannequinSheet(params: {
     sumDark += cell.darkFurRatio;
     sumColored += cell.coloredRatio;
 
-    if (isUnrecoloredMannequin(cell, true)) {
+    if (isUnrecoloredMannequin(cell, true, expectedGrayCoat)) {
       suspectPoses.push(cell.name);
     } else {
       passingPoses.push(cell.name);
@@ -504,7 +580,7 @@ export function detectUnrecoloredMannequinSheet(params: {
 
   const idleCell = cells.find((c) => c.name === 'idle1');
   const idle1PassedMannequinCheck = idleCell
-    ? !isUnrecoloredMannequin(idleCell, true) && !sheetAverageFailed
+    ? !isUnrecoloredMannequin(idleCell, true, expectedGrayCoat) && !sheetAverageFailed
     : passingPoses.length > 0 && !sheetAverageFailed;
 
   const validAnchorPoseName = sheetAverageFailed
@@ -793,5 +869,93 @@ export function detectClonedWalkRunFrames(
     checkedPoses: chosen.map((s) => s.name),
     minPairSimilarity,
     avgSimilarity,
+  };
+}
+
+export interface ClippedSpriteDetectionResult {
+  hasClippedFrames: boolean;
+  clippedPoses: string[];
+  maxEdgeRatio: number;
+}
+
+/**
+ * Detects sprites that were sliced in half by a sheet/grid seam:
+ * checks whether the leftmost (`minX`) or rightmost (`maxX`) column of the opaque
+ * bounding box contains an unnatural straight vertical wall of contiguous opaque pixels
+ * (>= 34% of bbox height and >= 32px tall). Normal curved cat/dog silhouettes stay <= 29%.
+ */
+export function detectClippedSpriteFrames(
+  sprites: Array<{ name: string; dataUrl: string }>,
+  edgeRatioThreshold = CLIPPED_VERTICAL_EDGE_RATIO_FAIL,
+  minRunPx = CLIPPED_VERTICAL_EDGE_MIN_RUN_PX
+): ClippedSpriteDetectionResult {
+  const clippedPoses: string[] = [];
+  let maxEdgeRatio = 0;
+
+  if (!Array.isArray(sprites) || sprites.length === 0) {
+    return { hasClippedFrames: false, clippedPoses: [], maxEdgeRatio: 0 };
+  }
+
+  for (const sprite of sprites) {
+    const buf = decodePngDataUrlToBuffer(sprite.dataUrl);
+    if (!buf) continue;
+    let png: PNG;
+    try {
+      png = PNG.sync.read(buf);
+    } catch {
+      continue;
+    }
+
+    const { width, height, data } = png;
+    let minX = width;
+    let maxX = -1;
+    let minY = height;
+    let maxY = -1;
+
+    for (let y = 0; y < height; y++) {
+      for (let x = 0; x < width; x++) {
+        if (data[((y * width + x) << 2) + 3] > 40) {
+          if (x < minX) minX = x;
+          if (x > maxX) maxX = x;
+          if (y < minY) minY = y;
+          if (y > maxY) maxY = y;
+        }
+      }
+    }
+
+    if (maxX < minX || maxY < minY) continue;
+    const bboxH = maxY - minY + 1;
+    if (bboxH < 48) continue;
+
+    const maxVerticalRun = (col: number): number => {
+      let best = 0;
+      let cur = 0;
+      for (let y = minY; y <= maxY; y++) {
+        if (data[((y * width + col) << 2) + 3] > 40) {
+          cur++;
+          if (cur > best) best = cur;
+        } else {
+          cur = 0;
+        }
+      }
+      return best;
+    };
+
+    const leftRun = maxVerticalRun(minX);
+    const rightRun = maxVerticalRun(maxX);
+    const bestRun = Math.max(leftRun, rightRun);
+    const ratio = Number((bestRun / bboxH).toFixed(4));
+    if (ratio > maxEdgeRatio) {
+      maxEdgeRatio = ratio;
+    }
+    if (bestRun >= minRunPx && ratio >= edgeRatioThreshold) {
+      clippedPoses.push(sprite.name);
+    }
+  }
+
+  return {
+    hasClippedFrames: clippedPoses.length > 0,
+    clippedPoses,
+    maxEdgeRatio,
   };
 }

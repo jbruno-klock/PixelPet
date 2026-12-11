@@ -27,10 +27,12 @@ import {
 import {
   HALF_CYCLE_LUMINANCE_MAX_DELTA,
   compareHalfCycleLuminance,
+  detectClippedSpriteFrames,
   detectClonedWalkRunFrames,
   detectGrayMannequinCells,
   detectUnrecoloredMannequinSheet,
   isExpectedDarkOrColoredPet,
+  isExpectedGrayCoat,
   measurePngDataUrlColorMetrics,
   type SpriteCellColorMetric,
 } from '../templateColorCheck.js';
@@ -260,26 +262,6 @@ export default async function pipelineCropHandler(req: ApiRequest, res: ApiRespo
     const compactPreview = createCompactAnchorJpeg(rawSheetBuffer, 1024);
     const rawSheetDataUrl = `data:${compactPreview.mimeType};base64,${compactPreview.base64}`;
 
-    // Best-effort sprite persistence in Supabase Storage so /pwa/:token and later ZIP downloads always have HD PNGs
-    let pwaToken: string | null = null;
-    if (auth.order?.id && processed.sprites.length > 0) {
-      const persisted = await persistOrderSpritesForPwa({
-        orderId: auth.order.id,
-        planType: planType === '2_pets' || petIndex === 2 || sheet === 'tumble' ? '2_pets' : '1_pet',
-        petIndex: petIndex === 2 ? 2 : 1,
-        isExtras: sheet === 'tumble',
-        sprites: processed.sprites,
-        speciesProfile: sheet === 'tumble' ? undefined : safeSpeciesProfile,
-        customActions: sheet === 'tertiary' ? safeCustomActions : undefined,
-      });
-      pwaToken = persisted.pwaToken;
-    }
-
-    // Mark order status as "pronto" in Supabase once the final sheet crop completes
-    if (isFinalSheet === true && auth.order?.id) {
-      await markOrderStatusReady(auth.order.id);
-    }
-
     // Post-crop anti-mannequin color validation based on the customer's REAL palette / multimodal profile
     // (NEVER relying on generated idle1 to decide whether the pet is dark/colored!)
     let resolvedAnchorSaturation: number | undefined =
@@ -288,6 +270,7 @@ export default async function pipelineCropHandler(req: ApiRequest, res: ApiRespo
         : undefined;
     let grayMannequinPoses: string[] = [];
     let expectedDarkOrColored = false;
+    let expectedGrayCoat = false;
     let mannequinRecolorFailed = false;
     let sheetAverageFailed = false;
     let idle1PassedMannequinCheck = true;
@@ -306,16 +289,19 @@ export default async function pipelineCropHandler(req: ApiRequest, res: ApiRespo
         }
       }
 
-      expectedDarkOrColored = isExpectedDarkOrColoredPet({
+      const coatInfo = {
         palette,
         dominantColors: Array.isArray(dominantColors) ? dominantColors : undefined,
         characterSheet: typeof characterSheet === 'string' ? characterSheet : undefined,
         description: pet.customDescription,
         visualTraits: Array.isArray(visualTraits) ? visualTraits : pet.visualTraits,
-      });
+      };
+      expectedDarkOrColored = isExpectedDarkOrColoredPet(coatInfo);
+      expectedGrayCoat = isExpectedGrayCoat(coatInfo);
 
       const realPaletteCheck = detectUnrecoloredMannequinSheet({
         expectedDarkOrColored,
+        expectedGrayCoat,
         sheet,
         cells: cellMetrics,
       });
@@ -370,7 +356,7 @@ export default async function pipelineCropHandler(req: ApiRequest, res: ApiRespo
       }
     }
 
-    // Post-crop anti-clone silhouette validation for walk/run template sheets
+    // Post-crop anti-clone & clipped-frame validation for template sheets
     let clonedLocomotionDetected = false;
     let locomotionSimilarity: number | undefined;
     const isLocomotionTemplateSheet =
@@ -384,6 +370,45 @@ export default async function pipelineCropHandler(req: ApiRequest, res: ApiRespo
       const cloneCheck = detectClonedWalkRunFrames(processed.sprites);
       clonedLocomotionDetected = cloneCheck.isCloned;
       locomotionSimilarity = cloneCheck.avgSimilarity;
+    }
+
+    const clippedCheck =
+      isTemplateSheetKind(sheet) && sheet !== 'tumble' && processed.sprites.length > 0
+        ? detectClippedSpriteFrames(processed.sprites)
+        : { hasClippedFrames: false, clippedPoses: [], maxEdgeRatio: 0 };
+    const clippedPoses = clippedCheck.clippedPoses;
+
+    // Best-effort sprite persistence in Supabase Storage so /pwa/:token and later ZIP downloads always have HD PNGs.
+    // Guard: never upload sliced-in-half second-half walk/run frames or unrecolored gray/white personality frames.
+    const clippedSet = new Set(clippedPoses);
+    const mannequinSet = new Set(grayMannequinPoses);
+    const spritesToPersist = processed.sprites.filter((s) => {
+      if ((sheet === 'base_walk_b' || sheet === 'base_run_b') && clippedSet.has(s.name)) {
+        return false;
+      }
+      if (sheet === 'personality' && mannequinSet.has(s.name)) {
+        return false;
+      }
+      return true;
+    });
+
+    let pwaToken: string | null = null;
+    if (auth.order?.id && spritesToPersist.length > 0) {
+      const persisted = await persistOrderSpritesForPwa({
+        orderId: auth.order.id,
+        planType: planType === '2_pets' || petIndex === 2 || sheet === 'tumble' ? '2_pets' : '1_pet',
+        petIndex: petIndex === 2 ? 2 : 1,
+        isExtras: sheet === 'tumble',
+        sprites: spritesToPersist,
+        speciesProfile: sheet === 'tumble' ? undefined : safeSpeciesProfile,
+        customActions: sheet === 'tertiary' ? safeCustomActions : undefined,
+      });
+      pwaToken = persisted.pwaToken;
+    }
+
+    // Mark order status as "pronto" in Supabase once the final sheet crop completes
+    if (isFinalSheet === true && auth.order?.id) {
+      await markOrderStatusReady(auth.order.id);
     }
 
     res.status(200).json({
@@ -412,6 +437,7 @@ export default async function pipelineCropHandler(req: ApiRequest, res: ApiRespo
       ...(typeof halfCycleLuminanceDelta === 'number' ? { halfCycleLuminanceDelta } : {}),
       ...(clonedLocomotionDetected ? { clonedLocomotionDetected: true } : {}),
       ...(typeof locomotionSimilarity === 'number' ? { locomotionSimilarity } : {}),
+      ...(clippedPoses.length > 0 ? { clippedPoses } : {}),
       ...(pwaToken ? { pwaToken } : {}),
     });
   } catch (error) {

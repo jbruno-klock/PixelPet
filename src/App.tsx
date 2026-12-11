@@ -813,6 +813,7 @@ function PixelPetApp() {
           halfCycleLuminanceDelta?: number;
           clonedLocomotionDetected: boolean;
           locomotionSimilarity?: number;
+          clippedPoses: string[];
           colorStats?: CroppedSheetApiResponse['colorStats'];
           rawPreview?: RawSpriteSheetPreview;
         }) => void;
@@ -950,6 +951,7 @@ function PixelPetApp() {
           halfCycleLuminanceDelta: cropRes.halfCycleLuminanceDelta,
           clonedLocomotionDetected: Boolean(cropRes.clonedLocomotionDetected),
           locomotionSimilarity: cropRes.locomotionSimilarity,
+          clippedPoses: Array.isArray(cropRes.clippedPoses) ? cropRes.clippedPoses : [],
           colorStats: cropRes.colorStats,
           rawPreview: preview || undefined,
         });
@@ -1227,6 +1229,7 @@ function PixelPetApp() {
               halfCycleLuminanceDelta?: number;
               clonedLocomotionDetected: boolean;
               locomotionSimilarity?: number;
+              clippedPoses: string[];
               colorStats?: CroppedSheetApiResponse['colorStats'];
               rawPreview?: RawSpriteSheetPreview;
             };
@@ -1239,6 +1242,7 @@ function PixelPetApp() {
               grayMannequinPoses: [],
               halfCycleBrightnessMismatch: false,
               clonedLocomotionDetected: false,
+              clippedPoses: [],
             };
 
             let croppedSprites = await cropSingleSheet({
@@ -1281,7 +1285,8 @@ function PixelPetApp() {
             const maxValidationRetries = initialHasMannequinIssue
               ? 2
               : bestValidation.halfCycleBrightnessMismatch ||
-                  bestValidation.clonedLocomotionDetected
+                  bestValidation.clonedLocomotionDetected ||
+                  bestValidation.clippedPoses.length > 0
                 ? 1
                 : 0;
 
@@ -1291,8 +1296,9 @@ function PixelPetApp() {
                 bestValidation.grayMannequinPoses.length > 0;
               const hasBrightnessIssue = bestValidation.halfCycleBrightnessMismatch;
               const hasCloneIssue = bestValidation.clonedLocomotionDetected;
+              const hasClippedIssue = bestValidation.clippedPoses.length > 0;
 
-              if (!hasMannequinIssue && !hasBrightnessIssue && !hasCloneIssue) {
+              if (!hasMannequinIssue && !hasBrightnessIssue && !hasCloneIssue && !hasClippedIssue) {
                 break;
               }
               if (retryIdx > 1 && !hasMannequinIssue) {
@@ -1302,9 +1308,11 @@ function PixelPetApp() {
               try {
                 const retryReasonMsg = hasMannequinIssue
                   ? `Repintando pelagem fiel em ${spec.labelPt} de ${petLabel} (retry ${retryIdx}/${maxValidationRetries})...`
-                  : hasBrightnessIssue
-                    ? `Equalizando tom da pelagem em ${spec.labelPt} contra ${resolvedChainAnchor.anchorPoseLabel || 'metade A'} (retry 1/1)...`
-                    : `Refinando movimento das patas em ${spec.labelPt} de ${petLabel} (retry 1/1)...`;
+                  : hasClippedIssue
+                    ? `Corrigindo enquadramento dos quadros em ${spec.labelPt} de ${petLabel} (retry 1/1)...`
+                    : hasBrightnessIssue
+                      ? `Equalizando tom da pelagem em ${spec.labelPt} contra ${resolvedChainAnchor.anchorPoseLabel || 'metade A'} (retry 1/1)...`
+                      : `Refinando movimento das patas em ${spec.labelPt} de ${petLabel} (retry 1/1)...`;
                 patchLocal({
                   status: 'cleaning',
                   pipelineStatusMessage: retryReasonMsg,
@@ -1354,6 +1362,7 @@ function PixelPetApp() {
                   grayMannequinPoses: [],
                   halfCycleBrightnessMismatch: false,
                   clonedLocomotionDetected: false,
+                  clippedPoses: [],
                 };
 
                 const retrySprites = await cropSingleSheet({
@@ -1415,8 +1424,15 @@ function PixelPetApp() {
                   (!retryValidation.clonedLocomotionDetected ||
                     (retryValidation.locomotionSimilarity ?? 1) <
                       (bestValidation.locomotionSimilarity ?? 1));
+                const improvedClipped =
+                  hasClippedIssue &&
+                  noMannequinRegression &&
+                  retryValidation.clippedPoses.length < bestValidation.clippedPoses.length;
 
-                if (retrySprites.length > 0 && (improvedMannequin || improvedBrightness || improvedClone)) {
+                if (
+                  retrySprites.length > 0 &&
+                  (improvedMannequin || improvedBrightness || improvedClone || improvedClipped)
+                ) {
                   params.sheetCache.rawSheets[spec.sheet] = retryRaw;
                   params.sheetCache.croppedSprites[spec.sheet] = retrySprites;
                   if (retryValidation.rawPreview) {
@@ -1442,6 +1458,27 @@ function PixelPetApp() {
                 // Fallback seguro: mantém o melhor resultado já obtido da folha se o retry falhar
                 break;
               }
+            }
+
+            // Proteção final pós-retry: nunca propagar walk5..8/run5..8 partidos ao meio nem poses cinza-manequim na folha de personalidade
+            if (
+              (spec.sheet === 'base_walk_b' || spec.sheet === 'base_run_b') &&
+              bestValidation.clippedPoses.length > 0
+            ) {
+              const clippedSet = new Set(bestValidation.clippedPoses);
+              const unclipped = croppedSprites.filter((s) => !clippedSet.has(s.name));
+              croppedSprites = unclipped;
+              params.sheetCache.croppedSprites[spec.sheet] = unclipped;
+              syncCroppedProgress();
+            } else if (
+              spec.sheet === 'personality' &&
+              bestValidation.grayMannequinPoses.length > 0
+            ) {
+              const badSet = new Set(bestValidation.grayMannequinPoses);
+              const painted = croppedSprites.filter((s) => !badSet.has(s.name));
+              croppedSprites = painted;
+              params.sheetCache.croppedSprites[spec.sheet] = painted;
+              syncCroppedProgress();
             }
 
             // TRAVA DE ÂNCORA SEGURA: nunca propagar um idle1 por pintar como IMAGE 3!
