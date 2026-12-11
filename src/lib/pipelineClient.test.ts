@@ -13,7 +13,10 @@ import {
   computeConstrainedDimensions,
   fetchPipelineJsonWithAutoRetry,
   isRetryableSheetStatus,
+  prioritizeNextCleanAnchorSheet,
   resolveOrderPetsForPipeline,
+  resolveTemplateSheetAnchorForChaining,
+  selectSafeAnchorFromCroppedSheet,
   splitDuoCombinedName,
   splitPhotosForDuoPets,
 } from './pipelineClient';
@@ -251,5 +254,102 @@ test('splitDuoCombinedName, resolveOrderPetsForPipeline, and splitPhotosForDuoPe
   const compressed = await compressPhotosForAnalysis(photos, 768, 0.8);
   assert.equal(compressed.length, 3);
   assert.equal(compressed[0].base64, 'AAA');
+});
+
+test('Safe anchor lock never propagates unpainted idle1, prioritizes base_tap/base_core_b, and chains walk1->walk_b & run1->run_b', () => {
+  const sprites = [
+    { name: 'idle1', dataUrl: 'data:image/png;base64,IDLE1', width: 64, height: 64, bottomY: 60, sheet: 'base_core_a' as const },
+    { name: 'idle2', dataUrl: 'data:image/png;base64,IDLE2', width: 64, height: 64, bottomY: 60, sheet: 'base_core_a' as const },
+  ];
+
+  // 1. All-blank base_core_a (validAnchorPoseName === null or sheetAverageFailed) -> NEVER propagate idle1
+  assert.equal(
+    selectSafeAnchorFromCroppedSheet({
+      sprites,
+      validAnchorPoseName: null,
+      mannequinRecolorFailed: true,
+      sheetAverageFailed: true,
+    }),
+    null
+  );
+
+  // 2. Only idle1 failed, idle2 passed -> pick idle2 instead of broken idle1
+  const fallbackAnchor = selectSafeAnchorFromCroppedSheet({
+    sprites,
+    validAnchorPoseName: 'idle2',
+    mannequinRecolorFailed: true,
+    sheetAverageFailed: false,
+  });
+  assert.deepEqual(fallbackAnchor, {
+    base64: 'IDLE2',
+    mimeType: 'image/png',
+    poseLabel: 'idle2',
+  });
+
+  // 3. prioritizeNextCleanAnchorSheet moves base_tap right after failed base_core_a
+  const queue = [
+    { spec: { sheetKey: 'base_core_a' } },
+    { spec: { sheetKey: 'base_core_b' } },
+    { spec: { sheetKey: 'base_tap' } },
+    { spec: { sheetKey: 'base_walk_a' } },
+  ];
+  const reordered = prioritizeNextCleanAnchorSheet(queue, 1);
+  assert.deepEqual(
+    reordered.map((x) => x.spec.sheetKey),
+    ['base_core_a', 'base_tap', 'base_core_b', 'base_walk_a']
+  );
+
+  // 4. Direct half-cycle chaining: base_walk_b uses walk1, base_run_b uses run1, others use cleanAnchor
+  const cleanAnchor = { base64: 'CLEAN_IDLE', mimeType: 'image/png', poseLabel: 'idle1' };
+  const walk1Anchor = { base64: 'WALK1_NEUTRAL', mimeType: 'image/jpeg', poseLabel: 'walk1' };
+  const run1Anchor = { base64: 'RUN1_NEUTRAL', mimeType: 'image/jpeg', poseLabel: 'run1' };
+
+  assert.deepEqual(
+    resolveTemplateSheetAnchorForChaining({
+      sheetKey: 'base_walk_b',
+      isFirstTemplateSheet: false,
+      cleanAnchor,
+      walk1Anchor,
+      walk1TorsoLuminance: 74,
+      run1Anchor,
+      run1TorsoLuminance: 68,
+    }),
+    {
+      anchorBase64: 'WALK1_NEUTRAL',
+      anchorMimeType: 'image/jpeg',
+      anchorPoseLabel: 'walk1',
+      referenceTorsoLuminance: 74,
+    }
+  );
+
+  assert.deepEqual(
+    resolveTemplateSheetAnchorForChaining({
+      sheetKey: 'base_run_b',
+      isFirstTemplateSheet: false,
+      cleanAnchor,
+      walk1Anchor,
+      walk1TorsoLuminance: 74,
+      run1Anchor,
+      run1TorsoLuminance: 68,
+    }),
+    {
+      anchorBase64: 'RUN1_NEUTRAL',
+      anchorMimeType: 'image/jpeg',
+      anchorPoseLabel: 'run1',
+      referenceTorsoLuminance: 68,
+    }
+  );
+
+  assert.deepEqual(
+    resolveTemplateSheetAnchorForChaining({
+      sheetKey: 'personality',
+      isFirstTemplateSheet: false,
+      cleanAnchor: null,
+      walk1Anchor,
+      run1Anchor,
+    }),
+    {},
+    'When cleanAnchor is null, never inject a poisoned anchor into unrelated sheets'
+  );
 });
 

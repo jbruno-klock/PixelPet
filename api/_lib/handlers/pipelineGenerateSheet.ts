@@ -181,7 +181,10 @@ export default async function pipelineGenerateSheetHandler(req: ApiRequest, res:
       templateCols,
       templateRows,
       templatePoses,
+      anchorPoseLabel,
       recolorRetryPoses,
+      fullSheetRecolorRetry,
+      brightnessMismatchRetry,
       cloneRetry,
       secondaryPet,
       secondaryPalette,
@@ -214,7 +217,10 @@ export default async function pipelineGenerateSheetHandler(req: ApiRequest, res:
       templateCols?: number;
       templateRows?: number;
       templatePoses?: string[];
+      anchorPoseLabel?: string;
       recolorRetryPoses?: string[];
+      fullSheetRecolorRetry?: boolean;
+      brightnessMismatchRetry?: boolean;
       cloneRetry?: boolean;
       secondaryPet?: BackendPetInput;
       secondaryPalette?: Partial<PetPalette>;
@@ -558,7 +564,13 @@ export default async function pipelineGenerateSheetHandler(req: ApiRequest, res:
         speciesProfile: safeSpeciesProfile,
         selectedAccessory: effectiveSelectedAccessory,
         hasAnchorSprite,
+        anchorPoseLabel:
+          typeof anchorPoseLabel === 'string' && anchorPoseLabel.trim()
+            ? anchorPoseLabel.trim()
+            : undefined,
         recolorRetryPoses: Array.isArray(recolorRetryPoses) ? recolorRetryPoses : undefined,
+        fullSheetRecolorRetry: Boolean(fullSheetRecolorRetry),
+        brightnessMismatchRetry: Boolean(brightnessMismatchRetry),
         cloneRetry: Boolean(cloneRetry),
       });
     } else {

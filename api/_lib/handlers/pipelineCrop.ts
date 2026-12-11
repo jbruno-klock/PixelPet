@@ -25,8 +25,12 @@ import {
   type TemplateArchetypeId,
 } from '../poseTemplates.js';
 import {
+  HALF_CYCLE_LUMINANCE_MAX_DELTA,
+  compareHalfCycleLuminance,
   detectClonedWalkRunFrames,
   detectGrayMannequinCells,
+  detectUnrecoloredMannequinSheet,
+  isExpectedDarkOrColoredPet,
   measurePngDataUrlColorMetrics,
   type SpriteCellColorMetric,
 } from '../templateColorCheck.js';
@@ -116,6 +120,10 @@ export default async function pipelineCropHandler(req: ApiRequest, res: ApiRespo
       templateRows,
       templatePoses,
       anchorSaturation,
+      characterSheet,
+      visualTraits,
+      dominantColors,
+      referenceTorsoLuminance,
     } = parsedBody as {
       orderId?: string;
       accessToken?: string;
@@ -135,6 +143,10 @@ export default async function pipelineCropHandler(req: ApiRequest, res: ApiRespo
       templateRows?: number;
       templatePoses?: string[];
       anchorSaturation?: number;
+      characterSheet?: string;
+      visualTraits?: string[];
+      dominantColors?: string[];
+      referenceTorsoLuminance?: number;
     };
 
     if (!sheet || !VALID_SHEETS.has(sheet)) {
@@ -267,12 +279,22 @@ export default async function pipelineCropHandler(req: ApiRequest, res: ApiRespo
       await markOrderStatusReady(auth.order.id);
     }
 
-    // Post-crop anti-mannequin color validation for template-reskinned sheets (zero impact on spriteProcessor.ts)
+    // Post-crop anti-mannequin color validation based on the customer's REAL palette / multimodal profile
+    // (NEVER relying on generated idle1 to decide whether the pet is dark/colored!)
     let resolvedAnchorSaturation: number | undefined =
       typeof anchorSaturation === 'number' && Number.isFinite(anchorSaturation)
         ? anchorSaturation
         : undefined;
     let grayMannequinPoses: string[] = [];
+    let expectedDarkOrColored = false;
+    let mannequinRecolorFailed = false;
+    let sheetAverageFailed = false;
+    let idle1PassedMannequinCheck = true;
+    let validAnchorPoseName: string | null = null;
+    let sheetMeanTorsoLuminance: number | undefined;
+    let torsoLuminanceByPose: Record<string, number> | undefined;
+    let halfCycleBrightnessMismatch = false;
+    let halfCycleLuminanceDelta: number | undefined;
 
     if (isTemplateSheetKind(sheet) && sheet !== 'tumble' && processed.sprites.length > 0) {
       const cellMetrics: SpriteCellColorMetric[] = [];
@@ -282,18 +304,68 @@ export default async function pipelineCropHandler(req: ApiRequest, res: ApiRespo
           cellMetrics.push({ name: sprite.name, ...metric });
         }
       }
-      if (sheet === 'base_core_a') {
-        const idleMetric = cellMetrics.find((c) => c.name === 'idle1') || cellMetrics[0];
-        if (idleMetric) {
-          resolvedAnchorSaturation = idleMetric.meanSaturation;
+
+      expectedDarkOrColored = isExpectedDarkOrColoredPet({
+        palette,
+        dominantColors: Array.isArray(dominantColors) ? dominantColors : undefined,
+        characterSheet: typeof characterSheet === 'string' ? characterSheet : undefined,
+        description: pet.customDescription,
+        visualTraits: Array.isArray(visualTraits) ? visualTraits : pet.visualTraits,
+      });
+
+      const realPaletteCheck = detectUnrecoloredMannequinSheet({
+        expectedDarkOrColored,
+        sheet,
+        cells: cellMetrics,
+      });
+      mannequinRecolorFailed = realPaletteCheck.failedRecolor;
+      sheetAverageFailed = realPaletteCheck.sheetAverageFailed;
+      idle1PassedMannequinCheck = realPaletteCheck.idle1PassedMannequinCheck;
+      validAnchorPoseName = realPaletteCheck.validAnchorPoseName;
+      sheetMeanTorsoLuminance = realPaletteCheck.sheetMeanTorsoLuminance;
+      torsoLuminanceByPose = realPaletteCheck.torsoLuminanceByPose;
+
+      const mergedSuspects = new Set<string>(realPaletteCheck.suspectPoses);
+
+      if (sheet === 'base_core_a' && realPaletteCheck.validAnchorPoseName) {
+        const validAnchorMetric = cellMetrics.find(
+          (c) => c.name === realPaletteCheck.validAnchorPoseName
+        );
+        if (validAnchorMetric) {
+          resolvedAnchorSaturation = validAnchorMetric.meanSaturation;
         }
       }
+
+      // Complementary sibling-saturation guard for vibrant colored pets
       if (typeof resolvedAnchorSaturation === 'number' && cellMetrics.length >= 2) {
-        const detection = detectGrayMannequinCells({
+        const legacyDetection = detectGrayMannequinCells({
           anchorSaturation: resolvedAnchorSaturation,
           cells: cellMetrics,
         });
-        grayMannequinPoses = detection.suspectPoses;
+        for (const pose of legacyDetection.suspectPoses) {
+          mergedSuspects.add(pose);
+        }
+      }
+
+      grayMannequinPoses = Array.from(mergedSuspects);
+      if (grayMannequinPoses.length > 0) {
+        mannequinRecolorFailed = true;
+      }
+
+      // Half-cycle torso luminance comparison for base_walk_b (vs walk1) and base_run_b (vs run1)
+      if (
+        (sheet === 'base_walk_b' || sheet === 'base_run_b') &&
+        typeof referenceTorsoLuminance === 'number' &&
+        Number.isFinite(referenceTorsoLuminance) &&
+        cellMetrics.length > 0
+      ) {
+        const halfCycleCheck = compareHalfCycleLuminance({
+          referenceTorsoLuminance,
+          cells: cellMetrics,
+          maxDelta: HALF_CYCLE_LUMINANCE_MAX_DELTA,
+        });
+        halfCycleBrightnessMismatch = halfCycleCheck.brightnessMismatch;
+        halfCycleLuminanceDelta = halfCycleCheck.delta;
       }
     }
 
@@ -327,7 +399,16 @@ export default async function pipelineCropHandler(req: ApiRequest, res: ApiRespo
       ...(typeof resolvedAnchorSaturation === 'number'
         ? { anchorSaturation: resolvedAnchorSaturation }
         : {}),
+      ...(expectedDarkOrColored ? { expectedDarkOrColored: true } : {}),
+      ...(mannequinRecolorFailed ? { mannequinRecolorFailed: true } : {}),
+      ...(sheetAverageFailed ? { sheetAverageFailed: true } : {}),
+      idle1PassedMannequinCheck,
+      validAnchorPoseName,
+      ...(typeof sheetMeanTorsoLuminance === 'number' ? { sheetMeanTorsoLuminance } : {}),
+      ...(torsoLuminanceByPose ? { torsoLuminanceByPose } : {}),
       ...(grayMannequinPoses.length > 0 ? { grayMannequinPoses } : {}),
+      ...(halfCycleBrightnessMismatch ? { halfCycleBrightnessMismatch: true } : {}),
+      ...(typeof halfCycleLuminanceDelta === 'number' ? { halfCycleLuminanceDelta } : {}),
       ...(clonedLocomotionDetected ? { clonedLocomotionDetected: true } : {}),
       ...(typeof locomotionSimilarity === 'number' ? { locomotionSimilarity } : {}),
       ...(pwaToken ? { pwaToken } : {}),

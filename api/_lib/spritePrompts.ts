@@ -1296,6 +1296,15 @@ export function buildTertiarySheetPrompt(params: {
 export const CRITICAL_FULL_SHEET_RECOLOR_RULE =
   'CRITICAL FULL-SHEET RECOLOR RULE: You MUST replace the light-gray mannequin fur in EVERY SINGLE CELL of the grid (especially top-left cell #1 as well as all other cells). ZERO cells may remain light-gray like IMAGE 1. Double-check that every single pose in the sheet has the exact same coat colors, spots/stripes, and markings as IMAGE 2 / IMAGE 3.';
 
+export const BASE_CORE_A_ANTI_MANNEQUIN_WARNING =
+  'WARNING — IMAGE 1 IS A BLANK COLORLESS POSE MANNEQUIN ONLY. DO NOT KEEP ITS WHITE/LIGHT-GRAY FUR COLOR IN ANY OF THE 9 CELLS! Completely repaint EVERY SINGLE CELL (all 9 poses from top-left to bottom-right) with the EXACT fur coat colors, black/dark patches, white chest/paws markings, and eye color of the real pet in IMAGE 2. If IMAGE 2 is a black or black-and-white tuxedo cat, the body, back, head, and tail MUST be rich dark black/charcoal pixel art in ALL 9 poses, NEVER blank white.';
+
+export const WALK_B_CHAINING_RULE =
+  'Match 100% the exact side-profile coat darkness, fur shade, and markings of IMAGE 3 (`walk1`) so frames 5–8 blend seamlessly with frames 1–4.';
+
+export const RUN_B_CHAINING_RULE =
+  'Match 100% the exact side-profile coat darkness, fur shade, and markings of IMAGE 3 (`run1`) — NEVER leave the torso gray!';
+
 export const EXACT_SILHOUETTE_LEG_ANGLE_TRACE_RULE =
   'EXACT SILHOUETTE & LEG-ANGLE TRACE: Copy the EXACT leg bends, lifted bent front paws, crossed legs under the belly, and spine tilt of EVERY SINGLE ONE of the 4 cells in IMAGE 1 pixel-for-pixel. Each of the 4 cells has a DIFFERENT leg posture — NEVER homogenize or clone the 4 poses!';
 
@@ -1310,6 +1319,9 @@ export const GRAB_DANGLING_SILHOUETTE_RULE =
  * IMAGE 1 = Pose & Grid Master Template (PNG or JPEG)
  * IMAGE 2 = Customer's real pet photo
  * IMAGE 3 (optional, from 2nd sheet onward) = Clean cropped 16-bit anchor sprite on neutral #E6E6E6
+ *   - For base_walk_b: walk1 from base_walk_a
+ *   - For base_run_b: run1 from base_run_a
+ *   - For other sheets: validated clean idle1 (or first verified colored/dark sprite)
  */
 export function buildTemplateReskinPrompt(params: {
   pet: BackendPetInput;
@@ -1320,7 +1332,10 @@ export function buildTemplateReskinPrompt(params: {
   speciesProfile?: SpeciesProfile;
   selectedAccessory?: string;
   hasAnchorSprite?: boolean;
+  anchorPoseLabel?: string;
   recolorRetryPoses?: string[];
+  fullSheetRecolorRetry?: boolean;
+  brightnessMismatchRetry?: boolean;
   cloneRetry?: boolean;
 }): string {
   const {
@@ -1331,7 +1346,10 @@ export function buildTemplateReskinPrompt(params: {
     visualTraits,
     selectedAccessory,
     hasAnchorSprite = false,
+    anchorPoseLabel,
     recolorRetryPoses,
+    fullSheetRecolorRetry = false,
+    brightnessMismatchRetry = false,
     cloneRetry = false,
   } = params;
   const profile =
@@ -1356,12 +1374,23 @@ export function buildTemplateReskinPrompt(params: {
     characterSheet,
   });
 
+  const resolvedAnchorLabel = (
+    anchorPoseLabel ||
+    (templateSpec.sheetKey === 'base_walk_b'
+      ? 'walk1'
+      : templateSpec.sheetKey === 'base_run_b'
+        ? 'run1'
+        : 'idle1')
+  )
+    .replace(/[^a-zA-Z0-9_-]/g, '')
+    .slice(0, 32) || 'idle1';
+
   const anchorImageLine = hasAnchorSprite
-    ? `\nIMAGE 3 is the APPROVED 16-BIT PIXEL ART ANCHOR SPRITE (\`idle1\`) of this exact pet on neutral ${NEUTRAL_ANCHOR_HEX} background.`
+    ? `\nIMAGE 3 is the APPROVED 16-BIT PIXEL ART ANCHOR SPRITE (\`${resolvedAnchorLabel}\`) of this exact pet on neutral ${NEUTRAL_ANCHOR_HEX} background.`
     : '';
 
   const anchorRuleLine = hasAnchorSprite
-    ? `\n3. Match IMAGE 3's exact 16-bit pixel art style, palette RGB colors, 1px dark outline, head-to-body ratio, and markings 100% identically across every cell.`
+    ? `\n3. Match IMAGE 3's exact 16-bit pixel art style, palette RGB colors, coat darkness, 1px dark outline, head-to-body ratio, and markings 100% identically across every cell.`
     : '';
 
   const isLocomotionTemplate =
@@ -1373,9 +1402,22 @@ export function buildTemplateReskinPrompt(params: {
     templateSpec.sheetKey === 'base_run';
 
   const sheetSpecificRules: string[] = [];
+  if (templateSpec.sheetKey === 'base_core_a') {
+    sheetSpecificRules.push(BASE_CORE_A_ANTI_MANNEQUIN_WARNING);
+  } else {
+    sheetSpecificRules.push(
+      `WARNING — IMAGE 1 IS A BLANK COLORLESS POSE MANNEQUIN ONLY (silhouette guide, NEVER a color reference). Completely repaint EVERY SINGLE CELL with the real fur coat colors and markings of IMAGE 2${hasAnchorSprite ? ` and IMAGE 3 (\`${resolvedAnchorLabel}\`)` : ''}.`
+    );
+  }
   if (isLocomotionTemplate) {
     sheetSpecificRules.push(EXACT_SILHOUETTE_LEG_ANGLE_TRACE_RULE);
     sheetSpecificRules.push(STRICT_COAT_FIDELITY_RULE);
+  }
+  if (templateSpec.sheetKey === 'base_walk_b' && hasAnchorSprite) {
+    sheetSpecificRules.push(`HALF-CYCLE COLOR CONTINUITY (walk5..walk8): ${WALK_B_CHAINING_RULE}`);
+  }
+  if (templateSpec.sheetKey === 'base_run_b' && hasAnchorSprite) {
+    sheetSpecificRules.push(`HALF-CYCLE COLOR CONTINUITY (run5..run8): ${RUN_B_CHAINING_RULE}`);
   }
   if (templateSpec.sheetKey === 'base_core_b') {
     sheetSpecificRules.push(GRAB_DANGLING_SILHOUETTE_RULE);
@@ -1391,17 +1433,26 @@ export function buildTemplateReskinPrompt(params: {
     ? recolorRetryPoses
         .map((p) => String(p || '').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 32))
         .filter(Boolean)
-        .slice(0, 8)
+        .slice(0, 9)
     : [];
+  const retryAnchorRefText = hasAnchorSprite
+    ? `the ${resolvedAnchorLabel} anchor sprite (IMAGE 3) and customer photo (IMAGE 2)`
+    : `the customer's real pet photo (IMAGE 2) and the Color Palette Guide below`;
   const retryRecolorWarning =
-    cleanRetryPoses.length > 0
-      ? `\n7. MANDATORY RECOLOR CORRECTION FOR POSE(S) [${cleanRetryPoses.join(', ')}]: On the previous attempt, the cell(s) "${cleanRetryPoses.join(', ')}" mistakenly kept the light-gray mannequin fur from IMAGE 1. You MUST fully recolor "${cleanRetryPoses.join(', ')}" (and EVERY other cell in the grid) with the EXACT same fur/coat colors, markings, and shading as the idle1 anchor sprite (IMAGE 3) and customer photo (IMAGE 2).`
-      : '';
+    fullSheetRecolorRetry || cleanRetryPoses.length >= templateSpec.poses.length
+      ? `\n7. MANDATORY FULL-SHEET REPAINT CORRECTION${cleanRetryPoses.length > 0 ? ` FOR POSE(S) [${cleanRetryPoses.join(', ')}]` : ''}: On the previous attempt, the sheet came out BLANK WHITE / LIGHT-GRAY like the unpainted mannequin in IMAGE 1! You MUST completely discard IMAGE 1's white/gray fur color and repaint ALL ${templateSpec.poses.length} CELLS from scratch with rich, accurate fur coat colors, dark/black coat areas, markings, and eye colors matching ${retryAnchorRefText}. ZERO blank white/gray mannequin cells allowed!`
+      : cleanRetryPoses.length > 0
+        ? `\n7. MANDATORY RECOLOR CORRECTION FOR POSE(S) [${cleanRetryPoses.join(', ')}]: On the previous attempt, the cell(s) "${cleanRetryPoses.join(', ')}" mistakenly kept the light-gray/white mannequin fur from IMAGE 1. You MUST fully recolor "${cleanRetryPoses.join(', ')}" (and EVERY other cell in the grid) with the EXACT same fur/coat colors, darkness, markings, and shading as ${retryAnchorRefText}.`
+        : '';
+
+  const brightnessRetryWarning = brightnessMismatchRetry
+    ? `\n8. MANDATORY COAT-DARKNESS & TORSO-SHADE CORRECTION: On the previous attempt, the torso/coat brightness of frames 5–8 drifted noticeably lighter/grayer than IMAGE 3 (\`${resolvedAnchorLabel}\`). You MUST match 100% of IMAGE 3's exact torso darkness, fur hex tones, black/dark patches, and contrast across all 4 cells so frames 5–8 are visually indistinguishable in color from frames 1–4!`
+    : '';
 
   const cloneRetryWarning = cloneRetry
     ? templateSpec.sheetKey === 'base_walk_a'
-      ? `\n8. MANDATORY ANTI-CLONE CORRECTION: On the previous attempt, walk1, walk2, and walk3 came out nearly identical with stiff legs! You MUST trace IMAGE 1's 4 distinct leg silhouettes strictly: walk2 MUST clearly show the front paw lifted and bent forward off the ground, and walk3 MUST clearly show the legs crossed tightly underneath the belly! Every single one of the 4 cells MUST have a visibly different leg silhouette.`
-      : `\n8. MANDATORY ANTI-CLONE CORRECTION: On the previous attempt, the frames came out nearly identical with stiff legs! You MUST trace IMAGE 1's 4 distinct leg bends, lifted paws, crossed legs under the belly, and spine tilt pixel-for-pixel so every single cell has a clearly different motion silhouette.`
+      ? `\n${brightnessMismatchRetry ? '9' : '8'}. MANDATORY ANTI-CLONE CORRECTION: On the previous attempt, walk1, walk2, and walk3 came out nearly identical with stiff legs! You MUST trace IMAGE 1's 4 distinct leg silhouettes strictly: walk2 MUST clearly show the front paw lifted and bent forward off the ground, and walk3 MUST clearly show the legs crossed tightly underneath the belly! Every single one of the 4 cells MUST have a visibly different leg silhouette.`
+      : `\n${brightnessMismatchRetry ? '9' : '8'}. MANDATORY ANTI-CLONE CORRECTION: On the previous attempt, the frames came out nearly identical with stiff legs! You MUST trace IMAGE 1's 4 distinct leg bends, lifted paws, crossed legs under the belly, and spine tilt pixel-for-pixel so every single cell has a clearly different motion silhouette.`
     : '';
 
   const cellOrderList = templateSpec.poses
@@ -1413,17 +1464,17 @@ export function buildTemplateReskinPrompt(params: {
     .join(' | ');
 
   return `PIXEL ART CHARACTER RESKIN — STRICT POSE & GRID LOCK:
-IMAGE 1 is the MASTER POSE & GRID TEMPLATE (${templateSpec.cols} columns x ${templateSpec.rows} rows = ${templateSpec.poses.length} cells).
+IMAGE 1 is the MASTER POSE & GRID TEMPLATE (${templateSpec.cols} columns x ${templateSpec.rows} rows = ${templateSpec.poses.length} cells) — SILHOUETTE & POSE SKELETON ONLY, NEVER A COLOR REFERENCE.
 IMAGE 2 is the CUSTOMER'S REAL PET PHOTO.${anchorImageLine}
 
 ${CRITICAL_FULL_SHEET_RECOLOR_RULE}${sheetSpecificBlock}
 
 RULES:
 1. Preserve 100% of the exact grid layout, cell spacing, margins, facing direction, body orientation, spine curve, head angle, leg/paw/wing/tail positions, and frame-to-frame animation rhythm of IMAGE 1. Do NOT invent new poses, do NOT flip directions, do NOT move sprites out of their cells.
-2. Replace the generic template character with the EXACT real pet from IMAGE 2 (exact breed, fur/coat/feather/scale colors, spots, stripes, ear shape, face, eye color, tail markings) — completely ignoring the sitting/lying posture of IMAGE 2.${anchorRuleLine}
+2. Replace the generic blank mannequin character with the EXACT real pet from IMAGE 2 (exact breed, fur/coat/feather/scale colors, dark/black coat areas, spots, stripes, ear shape, face, eye color, tail markings) — completely ignoring the sitting/lying posture of IMAGE 2.${anchorRuleLine}
 4. Render in crisp 16-bit HD pixel art (SNES/GBA style, clean 1px dark closed outline, 3-to-4 tone cel shading) on a 100% flat solid uniform ${CHROMA_BG_HEX} pure magenta chroma background.
 5. NO grid lines, NO boxes, NO borders, NO frames, NO drop shadows, NO ground lines, NO text or labels.
-6. ACCESSORY LOCK (ALL ${templateSpec.poses.length} CELLS): ${accessoryDirective}${retryRecolorWarning}${cloneRetryWarning}${wingedRuleLine}
+6. ACCESSORY LOCK (ALL ${templateSpec.poses.length} CELLS): ${accessoryDirective}${retryRecolorWarning}${brightnessRetryWarning}${cloneRetryWarning}${wingedRuleLine}
 
 PET IDENTITY & PALETTE REFERENCE:
 - Name: ${pet.name} | Species: ${profile.speciesLabel}

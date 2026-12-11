@@ -24,18 +24,26 @@ import {
   resolveClientTemplateArchetype,
 } from '../src/lib/templateLoader.js';
 import {
+  BASE_CORE_A_ANTI_MANNEQUIN_WARNING,
   CRITICAL_FULL_SHEET_RECOLOR_RULE,
   EXACT_SILHOUETTE_LEG_ANGLE_TRACE_RULE,
   GRAB_DANGLING_SILHOUETTE_RULE,
+  RUN_B_CHAINING_RULE,
   STRICT_COAT_FIDELITY_RULE,
+  WALK_B_CHAINING_RULE,
   buildDuoTumbleReskinPrompt,
   buildTemplateReskinPrompt,
 } from '../api/_lib/spritePrompts.js';
 import {
+  HALF_CYCLE_LUMINANCE_MAX_DELTA,
   WALK_RUN_CLONE_SIMILARITY_THRESHOLD,
+  compareHalfCycleLuminance,
   computeNormalizedAlphaMaskIoU,
   detectClonedWalkRunFrames,
   detectGrayMannequinCells,
+  detectUnrecoloredMannequinSheet,
+  isExpectedDarkOrColoredPet,
+  isUnrecoloredMannequin,
   measurePngDataUrlColorMetrics,
 } from '../api/_lib/templateColorCheck.js';
 import { sliceAndProcessSpriteSheet } from '../api/_lib/spriteProcessor.js';
@@ -693,4 +701,190 @@ test('Vercel ESM isolation: api/_lib/poseTemplates.ts and templateColorCheck.ts 
       assert.ok(imp.endsWith('.js'), `Relative import "${imp}" in api/_lib/${fname} must end with .js`);
     }
   }
+});
+
+test('Real-palette anti-mannequin validator (tuxedo/black/colored vs pure white), half-cycle luminance guard, and base_core_a/walk_b/run_b prompts', () => {
+  // Helper: draw 32x32 sprite with 1px dark outline (#141418) around a 20x20 body
+  function makeOutlinedBodyPng(
+    bodyColorFn: (x: number, y: number) => [number, number, number]
+  ): string {
+    const png = new PNG({ width: 32, height: 32 });
+    for (let y = 6; y <= 25; y++) {
+      for (let x = 6; x <= 25; x++) {
+        const idx = (y * 32 + x) << 2;
+        const isOutline = x === 6 || x === 25 || y === 6 || y === 25;
+        const [r, g, b] = isOutline ? [20, 20, 24] : bodyColorFn(x, y);
+        png.data[idx] = r;
+        png.data[idx + 1] = g;
+        png.data[idx + 2] = b;
+        png.data[idx + 3] = 255;
+      }
+    }
+    return `data:image/png;base64,${PNG.sync.write(png).toString('base64')}`;
+  }
+
+  // 1. Real-palette classification NEVER depends on generated idle1
+  assert.equal(
+    isExpectedDarkOrColoredPet({
+      palette: { primary: '#1e2028', secondary: '#f8fafc', accent: '#22c55e' },
+      characterSheet: 'Gato frajola preto e branco com peito branco e dorso preto.',
+    }),
+    true,
+    'Tuxedo/frajola cat MUST be recognized as expectedDarkOrColored'
+  );
+  assert.equal(
+    isExpectedDarkOrColoredPet({
+      palette: { primary: '#d97706', secondary: '#fef3c7', accent: '#16a34a' },
+      characterSheet: 'Gato laranja tigrado.',
+    }),
+    true,
+    'Orange tabby cat MUST be recognized as expectedDarkOrColored'
+  );
+  assert.equal(
+    isExpectedDarkOrColoredPet({
+      palette: { primary: '#f8fafc', secondary: '#e5e7eb', accent: '#60a5fa' },
+      characterSheet: 'Gato 100% branco liso sem manchas.',
+    }),
+    false,
+    'Solid 100% pure white cat MUST NOT trigger anti-mannequin false positive'
+  );
+
+  // 2. Unpainted white/light-gray mannequin sprite with 1px black outline
+  const blankMannequinPng = makeOutlinedBodyPng(() => [232, 232, 236]);
+  // Painted tuxedo (frajola) cat: rich dark charcoal body (lum ~ 62) with white chest patch (lum ~ 242)
+  const paintedTuxedoPng = makeOutlinedBodyPng((x, y) =>
+    y >= 17 && x >= 12 && x <= 19 ? [242, 242, 245] : [60, 62, 68]
+  );
+  // Washed-out gray torso cat (like broken run5..8 where torso stayed gray lum ~ 155)
+  const paleGrayTorsoPng = makeOutlinedBodyPng(() => [156, 156, 160]);
+  // Painted orange tabby cat
+  const paintedOrangePng = makeOutlinedBodyPng(() => [226, 134, 54]);
+
+  assert.equal(
+    isUnrecoloredMannequin(blankMannequinPng, true),
+    true,
+    'Blank white mannequin with 1px black outline MUST fail isUnrecoloredMannequin for tuxedo/black/colored pets'
+  );
+  assert.equal(
+    isUnrecoloredMannequin(blankMannequinPng, false),
+    false,
+    'Solid 100% white pet MUST pass isUnrecoloredMannequin'
+  );
+  assert.equal(
+    isUnrecoloredMannequin(paintedTuxedoPng, true),
+    false,
+    'Properly painted black-and-white tuxedo cat MUST pass isUnrecoloredMannequin'
+  );
+  assert.equal(
+    isUnrecoloredMannequin(paintedOrangePng, true),
+    false,
+    'Properly painted orange cat MUST pass isUnrecoloredMannequin'
+  );
+
+  // 3. Entire base_core_a (9 poses) coming out blank white for a tuxedo cat -> sheetAverageFailed & validAnchorPoseName === null
+  const blankMetrics = measurePngDataUrlColorMetrics(blankMannequinPng)!;
+  const tuxedoMetrics = measurePngDataUrlColorMetrics(paintedTuxedoPng)!;
+  const paleGrayMetrics = measurePngDataUrlColorMetrics(paleGrayTorsoPng)!;
+
+  assert.ok(blankMetrics.brightNeutralRatio > 0.78);
+  assert.ok(blankMetrics.darkFurRatio < 0.08);
+  assert.ok(blankMetrics.coloredRatio < 0.06);
+  assert.ok(tuxedoMetrics.darkFurRatio > 0.5, 'Tuxedo cat must show strong darkFurRatio');
+
+  const allBlankCoreA = detectUnrecoloredMannequinSheet({
+    expectedDarkOrColored: true,
+    sheet: 'base_core_a',
+    cells: ['idle1', 'idle2', 'idle3', 'happy1', 'happy2', 'happy3', 'sleep1', 'sleep2', 'stretch1'].map(
+      (name) => ({ name, ...blankMetrics })
+    ),
+  });
+  assert.equal(allBlankCoreA.failedRecolor, true);
+  assert.equal(allBlankCoreA.sheetAverageFailed, true);
+  assert.equal(allBlankCoreA.idle1PassedMannequinCheck, false);
+  assert.equal(allBlankCoreA.validAnchorPoseName, null, 'NEVER return unpainted idle1 as valid anchor');
+  assert.equal(allBlankCoreA.suspectPoses.length, 9);
+
+  // Partial failure (only idle1 unpainted, idle2..stretch1 painted tuxedo) -> validAnchorPoseName picks 'idle2', NOT 'idle1'
+  const partialCoreA = detectUnrecoloredMannequinSheet({
+    expectedDarkOrColored: true,
+    sheet: 'base_core_a',
+    cells: [
+      { name: 'idle1', ...blankMetrics },
+      { name: 'idle2', ...tuxedoMetrics },
+      { name: 'idle3', ...tuxedoMetrics },
+    ],
+  });
+  assert.equal(partialCoreA.failedRecolor, true);
+  assert.equal(partialCoreA.idle1PassedMannequinCheck, false);
+  assert.equal(partialCoreA.validAnchorPoseName, 'idle2');
+  assert.deepEqual(partialCoreA.suspectPoses, ['idle1']);
+
+  // 4. Half-cycle torso luminance comparison (max delta 35 pts) catches pale-gray run5..8 vs dark tuxedo run1
+  assert.equal(HALF_CYCLE_LUMINANCE_MAX_DELTA, 35);
+  const mismatchRunB = compareHalfCycleLuminance({
+    referenceTorsoLuminance: tuxedoMetrics.torsoMeanLuminance,
+    cells: ['run5', 'run6', 'run7', 'run8'].map((name) => ({ name, ...paleGrayMetrics })),
+  });
+  assert.equal(mismatchRunB.brightnessMismatch, true);
+  assert.ok(mismatchRunB.delta > 35);
+
+  const consistentRunB = compareHalfCycleLuminance({
+    referenceTorsoLuminance: tuxedoMetrics.torsoMeanLuminance,
+    cells: ['run5', 'run6', 'run7', 'run8'].map((name) => ({ name, ...tuxedoMetrics })),
+  });
+  assert.equal(consistentRunB.brightnessMismatch, false);
+  assert.ok(consistentRunB.delta <= 35);
+
+  // 5. Prompt reinforcements on base_core_a, base_walk_b (walk1), and base_run_b (run1)
+  const catProfile = buildDefaultSpeciesProfile('gato', 'Gato');
+  const catSheets = getArchetypeTemplateSheets('quadruped_cat', 'carinhoso');
+  const byKey = new Map(catSheets.map((s) => [s.sheetKey, s]));
+  const tuxedoPalette = {
+    ...DEFAULT_PALETTES.gato,
+    primary: '#1e2028',
+    secondary: '#f8fafc',
+    accent: '#22c55e',
+    belly: '#f8fafc',
+    eyes: '#eab308',
+    pattern: 'tuxedo' as const,
+  };
+
+  const coreAPrompt = buildTemplateReskinPrompt({
+    pet: { name: 'Frajola', animalType: 'gato', personality: 'carinhoso', accessories: [] },
+    characterSheet: 'Gato frajola preto e branco.',
+    palette: tuxedoPalette,
+    templateSpec: byKey.get('base_core_a')!,
+    speciesProfile: catProfile,
+    hasAnchorSprite: false,
+  });
+  assert.ok(coreAPrompt.includes(BASE_CORE_A_ANTI_MANNEQUIN_WARNING));
+  assert.ok(
+    coreAPrompt.includes('WARNING — IMAGE 1 IS A BLANK COLORLESS POSE MANNEQUIN ONLY. DO NOT KEEP ITS WHITE/LIGHT-GRAY FUR COLOR IN ANY OF THE 9 CELLS!')
+  );
+
+  const walkBPrompt = buildTemplateReskinPrompt({
+    pet: { name: 'Frajola', animalType: 'gato', personality: 'carinhoso', accessories: [] },
+    characterSheet: 'Gato frajola preto e branco.',
+    palette: tuxedoPalette,
+    templateSpec: byKey.get('base_walk_b')!,
+    speciesProfile: catProfile,
+    hasAnchorSprite: true,
+    anchorPoseLabel: 'walk1',
+  });
+  assert.ok(walkBPrompt.includes('ANCHOR SPRITE (`walk1`)'));
+  assert.ok(walkBPrompt.includes(WALK_B_CHAINING_RULE));
+
+  const runBPrompt = buildTemplateReskinPrompt({
+    pet: { name: 'Frajola', animalType: 'gato', personality: 'carinhoso', accessories: [] },
+    characterSheet: 'Gato frajola preto e branco.',
+    palette: tuxedoPalette,
+    templateSpec: byKey.get('base_run_b')!,
+    speciesProfile: catProfile,
+    hasAnchorSprite: true,
+    anchorPoseLabel: 'run1',
+    brightnessMismatchRetry: true,
+  });
+  assert.ok(runBPrompt.includes('ANCHOR SPRITE (`run1`)'));
+  assert.ok(runBPrompt.includes(RUN_B_CHAINING_RULE));
+  assert.ok(runBPrompt.includes('MANDATORY COAT-DARKNESS & TORSO-SHADE CORRECTION'));
 });

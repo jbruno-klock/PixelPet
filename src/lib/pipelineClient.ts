@@ -47,7 +47,16 @@ export interface CroppedSheetApiResponse {
   neutralAnchorWidth?: number;
   neutralAnchorHeight?: number;
   anchorSaturation?: number;
+  expectedDarkOrColored?: boolean;
+  mannequinRecolorFailed?: boolean;
+  sheetAverageFailed?: boolean;
+  idle1PassedMannequinCheck?: boolean;
+  validAnchorPoseName?: string | null;
+  sheetMeanTorsoLuminance?: number;
+  torsoLuminanceByPose?: Record<string, number>;
   grayMannequinPoses?: string[];
+  halfCycleBrightnessMismatch?: boolean;
+  halfCycleLuminanceDelta?: number;
   clonedLocomotionDetected?: boolean;
   locomotionSimilarity?: number;
   pwaToken?: string | null;
@@ -620,3 +629,142 @@ export async function fetchPipelineJsonWithAutoRetry<T>(
 
   throw new Error(`${stagePrefix}${options.fallbackError}`);
 }
+
+export interface SafeAnchorCandidate {
+  base64: string;
+  mimeType: string;
+  poseLabel: string;
+}
+
+/**
+ * Selects a SAFE clean anchor sprite from a cropped sheet — NEVER returning an unpainted
+ * mannequin idle1. Uses the server's real-palette `validAnchorPoseName` check so only a
+ * verified painted pose can be propagated as IMAGE 3.
+ */
+export function selectSafeAnchorFromCroppedSheet(params: {
+  sprites: GeneratedSpriteAsset[];
+  validAnchorPoseName?: string | null;
+  mannequinRecolorFailed?: boolean;
+  sheetAverageFailed?: boolean;
+}): SafeAnchorCandidate | null {
+  if (!Array.isArray(params.sprites) || params.sprites.length === 0) {
+    return null;
+  }
+  if (params.sheetAverageFailed) {
+    return null;
+  }
+  // If validAnchorPoseName is explicitly null, ZERO cells passed the real-palette check -> never propagate!
+  if (params.validAnchorPoseName === null) {
+    return null;
+  }
+  const targetSprite =
+    typeof params.validAnchorPoseName === 'string' && params.validAnchorPoseName.trim()
+      ? params.sprites.find((s) => s.name === params.validAnchorPoseName)
+      : params.mannequinRecolorFailed
+        ? undefined
+        : params.sprites.find((s) => s.name === 'idle1') || params.sprites[0];
+
+  if (!targetSprite?.dataUrl) {
+    return null;
+  }
+  const cleanBase64 = targetSprite.dataUrl
+    .replace(/^data:image\/[a-zA-Z0-9.+-]+;base64,/, '')
+    .trim();
+  if (!cleanBase64) return null;
+
+  return {
+    base64: cleanBase64,
+    mimeType: 'image/png',
+    poseLabel: targetSprite.name,
+  };
+}
+
+/**
+ * If base_core_a fails to yield a clean painted anchor even after retries, promotes
+ * `base_tap` or `base_core_b` to run NEXT in the remaining queue so we acquire a clean
+ * painted anchor sprite before locomotion sheets run.
+ */
+export function prioritizeNextCleanAnchorSheet<T extends { spec: { sheetKey: string } }>(
+  queue: T[],
+  nextIndex: number
+): T[] {
+  if (nextIndex >= queue.length - 1) return queue;
+  const remaining = queue.slice(nextIndex);
+  const preferredIdx = remaining.findIndex((item) => item.spec.sheetKey === 'base_tap');
+  const fallbackIdx =
+    preferredIdx >= 0
+      ? preferredIdx
+      : remaining.findIndex((item) => item.spec.sheetKey === 'base_core_b');
+  if (fallbackIdx <= 0) {
+    return queue;
+  }
+  const reorderedRemaining = [
+    remaining[fallbackIdx],
+    ...remaining.slice(0, fallbackIdx),
+    ...remaining.slice(fallbackIdx + 1),
+  ];
+  return [...queue.slice(0, nextIndex), ...reorderedRemaining];
+}
+
+/**
+ * Resolves IMAGE 3 anchor + reference torso luminance for a template sheet:
+ * - `base_walk_b` chains directly from `walk1` of `base_walk_a` (with walk1 torso luminance)
+ * - `base_run_b` chains directly from `run1` of `base_run_a` (with run1 torso luminance)
+ * - All other sheets (after sheet 0) use the verified safe `cleanAnchor` (never an unpainted idle1!)
+ */
+export function resolveTemplateSheetAnchorForChaining(params: {
+  sheetKey: string;
+  isFirstTemplateSheet: boolean;
+  cleanAnchor?: SafeAnchorCandidate | null;
+  walk1Anchor?: SafeAnchorCandidate | null;
+  walk1TorsoLuminance?: number;
+  run1Anchor?: SafeAnchorCandidate | null;
+  run1TorsoLuminance?: number;
+}): {
+  anchorBase64?: string;
+  anchorMimeType?: string;
+  anchorPoseLabel?: string;
+  referenceTorsoLuminance?: number;
+} {
+  if (params.isFirstTemplateSheet) {
+    return {};
+  }
+  if (params.sheetKey === 'base_walk_b' && params.walk1Anchor?.base64) {
+    return {
+      anchorBase64: params.walk1Anchor.base64,
+      anchorMimeType: params.walk1Anchor.mimeType,
+      anchorPoseLabel: 'walk1',
+      referenceTorsoLuminance: params.walk1TorsoLuminance,
+    };
+  }
+  if (params.sheetKey === 'base_run_b' && params.run1Anchor?.base64) {
+    return {
+      anchorBase64: params.run1Anchor.base64,
+      anchorMimeType: params.run1Anchor.mimeType,
+      anchorPoseLabel: 'run1',
+      referenceTorsoLuminance: params.run1TorsoLuminance,
+    };
+  }
+  if (params.cleanAnchor?.base64) {
+    return {
+      anchorBase64: params.cleanAnchor.base64,
+      anchorMimeType: params.cleanAnchor.mimeType,
+      anchorPoseLabel: params.cleanAnchor.poseLabel,
+      ...(params.sheetKey === 'base_walk_b' && typeof params.walk1TorsoLuminance === 'number'
+        ? { referenceTorsoLuminance: params.walk1TorsoLuminance }
+        : {}),
+      ...(params.sheetKey === 'base_run_b' && typeof params.run1TorsoLuminance === 'number'
+        ? { referenceTorsoLuminance: params.run1TorsoLuminance }
+        : {}),
+    };
+  }
+  return {
+    ...(params.sheetKey === 'base_walk_b' && typeof params.walk1TorsoLuminance === 'number'
+      ? { referenceTorsoLuminance: params.walk1TorsoLuminance }
+      : {}),
+    ...(params.sheetKey === 'base_run_b' && typeof params.run1TorsoLuminance === 'number'
+      ? { referenceTorsoLuminance: params.run1TorsoLuminance }
+      : {}),
+  };
+}
+
